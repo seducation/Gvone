@@ -1,0 +1,136 @@
+import { useEffect, useRef, useState } from 'react';
+import { Search } from 'lucide-react';
+
+interface EmojiPickerProps {
+  onSelect: (emoji: string) => void;
+  onClose: () => void;
+  className?: string;
+}
+
+const CATEGORIES: { label: string; emojis: { char: string; keywords: string }[] }[] = [
+  {
+    label: 'Smileys',
+    emojis: [
+      { char: '😀', keywords: 'happy smile' },
+      { char: '😂', keywords: 'laugh joy' },
+      { char: '🥹', keywords: 'happy tear' },
+      { char: '😊', keywords: 'warm blush' },
+      { char: '😍', keywords: 'love heart eyes' },
+      { char: '🥳', keywords: 'party celebrate' },
+      { char: '😎', keywords: 'cool sunglasses' },
+      { char: '🤔', keywords: 'think' },
+      { char: '😅', keywords: 'sweat relief' },
+      { char: '😴', keywords: 'sleep tired' },
+      { char: '🙏', keywords: 'thanks please' },
+      { char: '🫡', keywords: 'salute respect' },
+      { char: '😭', keywords: 'cry sad' },
+      { char: '😮', keywords: 'wow surprised' },
+      { char: '🤗', keywords: 'hug' },
+      { char: '😌', keywords: 'calm relaxed' },
+    ],
+  },
+  {
+    label: 'Gestures',
+    emojis: [
+      { char: '👍', keywords: 'thumbs up ok yes' },
+      { char: '👎', keywords: 'thumbs down no' },
+      { char: '👏', keywords: 'clap bravo' },
+      { char: '🙌', keywords: 'hands celebrate' },
+      { char: '🤝', keywords: 'handshake agree' },
+      { char: '✌️', keywords: 'peace victory' },
+      { char: '👌', keywords: 'ok perfect' },
+      { char: '💪', keywords: 'strong muscle' },
+      { char: '👋', keywords: 'wave hello bye' },
+      { char: '🫶', keywords: 'heart hands love' },
+    ],
+  },
+  {
+    label: 'Hearts & Symbols',
+    emojis: [
+      { char: '❤️', keywords: 'red heart love' },
+      { char: '💚', keywords: 'green heart' },
+      { char: '💙', keywords: 'blue heart' },
+      { char: '✨', keywords: 'sparkle stars' },
+      { char: '🔥', keywords: 'fire lit hot' },
+      { char: '🎉', keywords: 'confetti party' },
+      { char: '⭐', keywords: 'star' },
+      { char: '✅', keywords: 'check done' },
+      { char: '🚀', keywords: 'rocket launch' },
+      { char: '☕', keywords: 'coffee break' },
+      { char: '📌', keywords: 'pin note' },
+      { char: '💬', keywords: 'chat message' },
+    ],
+  },
+];
+
+export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+
+export function EmojiPicker({ onSelect, onClose, className = '' }: EmojiPickerProps) {
+  const [query, setQuery] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onPointer = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  const trimmed = query.trim().toLowerCase();
+
+  return (
+    <div
+      ref={ref}
+      className={`panel-enter w-72 rounded-xl bg-white dark:bg-[#202C33] border border-[#E9EDEF] dark:border-[#2F3B43] shadow-xl overflow-hidden ${className}`}
+    >
+      <div className="p-2.5 border-b border-[#E9EDEF] dark:border-[#2F3B43]">
+        <div className="relative">
+          <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#667781] dark:text-[#8696A0]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search emoji"
+            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[#F0F2F5] dark:bg-[#111B21] text-[#111B21] dark:text-[#E9EDEF] placeholder-[#667781] dark:placeholder-[#8696A0] outline-none focus:ring-1 focus:ring-[#008069] dark:focus:ring-[#00A884]"
+          />
+        </div>
+      </div>
+      <div className="max-h-60 overflow-y-auto relay-scroll p-2.5 space-y-3">
+        {CATEGORIES.map((cat) => {
+          const items = trimmed
+            ? cat.emojis.filter((e) => e.keywords.includes(trimmed) || e.char === trimmed)
+            : cat.emojis;
+          if (items.length === 0) return null;
+          return (
+            <div key={cat.label}>
+              <div className="text-[11px] font-medium text-[#667781] dark:text-[#8696A0] px-1 mb-1.5">
+                {cat.label}
+              </div>
+              <div className="grid grid-cols-8 gap-0.5">
+                {items.map((item) => (
+                  <button
+                    key={item.char}
+                    type="button"
+                    onClick={() => onSelect(item.char)}
+                    className="h-8 w-8 flex items-center justify-center rounded-md text-lg hover:bg-[#F0F2F5] dark:hover:bg-[#2A3942] transition-colors"
+                    title={item.keywords}
+                  >
+                    {item.char}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

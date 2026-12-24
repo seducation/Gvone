@@ -1,0 +1,122 @@
+export type TransportMode = 'appwrite' | 'local';
+
+export interface AppwriteConfig {
+  endpoint: string;
+  projectId: string;
+  databaseId: string;
+  profilesCollectionId: string;
+  conversationsCollectionId: string;
+  messagesCollectionId: string;
+  bucketId: string;
+}
+
+export interface ChatUser {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  about: string;
+  avatarUrl: string;
+  isOnline: boolean;
+  lastSeen: string;
+  /** Document $id inside Appwrite profiles collection (when using Appwrite mode) */
+  profileDocId?: string;
+}
+
+export interface SnapMeta {
+  isSnap: true;
+  mediaKind: 'image' | 'video';
+  /** Maximum views per recipient (1 normally, up to 2 with one replay) */
+  maxViews: number;
+  /** Number of times each userId has viewed this snap */
+  views: Record<string, number>;
+  /** Users who have used their single replay */
+  replayedBy?: string[];
+}
+
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  url: string;
+  duration?: number;
+  snap?: SnapMeta;
+}
+
+export type MessageType = 'text' | 'image' | 'file' | 'audio';
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  type: MessageType;
+  attachment?: MessageAttachment;
+  replyToId?: string;
+  replyPreview?: string;
+  replySenderName?: string;
+  reactions: Record<string, string[]>;
+  readBy: string[];
+  starredBy: string[];
+  edited: boolean;
+  deleted: boolean;
+  /** For text messages: disappears after being viewed and leaving the chat (default: true) */
+  deleteAfterViewing?: boolean;
+  /** User IDs for whom this ephemeral message has already disappeared */
+  expiredBy?: string[];
+  createdAt: string;
+  pending?: boolean;
+  failed?: boolean;
+}
+
+export interface ChatConversation {
+  id: string;
+  type: 'direct' | 'group';
+  title: string;
+  description: string;
+  avatarUrl: string;
+  participantIds: string[];
+  directKey: string;
+  createdBy: string;
+  lastMessageText: string;
+  lastMessageSenderId: string;
+  lastMessageAt: string;
+  lastMessageStatus: 'sent' | 'delivered' | 'read';
+  pinnedBy: string[];
+  mutedBy: string[];
+  archivedBy: string[];
+  createdAt: string;
+}
+
+export interface TypingState {
+  userId: string;
+  userName: string;
+  expiresAt: number;
+}
+
+export interface ProfilePost {
+  id: string;
+  authorId: string;
+  authorName: string;
+  caption: string;
+  media?: MessageAttachment;
+  likes: string[];
+  createdAt: string;
+}
+
+export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'archived';
+
+export interface RealtimeCallbacks {
+  onProfileUpsert: (profile: ChatUser) => void;
+  onConversationUpsert: (conversation: ChatConversation) => void;
+  onConversationCleared: (conversationId: string, updatedConversation: ChatConversation) => void;
+  onMessageCreate: (message: ChatMessage) => void;
+  onMessageUpdate: (message: ChatMessage) => void;
+  onMessagesRead: (conversationId: string, userId: string, messageIds: string[]) => void;
+  onTypingUpdate: (conversationId: string, userId: string, userName: string, isTyping: boolean) => void;
+  onProfilePostUpsert?: (post: ProfilePost) => void;
+  onProfilePostDelete?: (postId: string) => void;
+  onConnectionChange: (connected: boolean) => void;
+}
