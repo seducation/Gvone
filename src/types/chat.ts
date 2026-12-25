@@ -34,6 +34,44 @@ export interface SnapMeta {
   replayedBy?: string[];
 }
 
+export interface RssItemMeta {
+  isRss: true;
+  guid: string;
+  title: string;
+  link: string;
+  summary: string;
+  sourceName: string;
+  imageUrl?: string;
+  pubDate?: string;
+}
+
+export type BotProvider = 'gemini' | 'openai' | 'mcp';
+
+export interface BotConversationConfig {
+  provider: BotProvider;
+  botName: string;
+  model?: string;
+  endpoint?: string;
+  systemPrompt?: string;
+  mcpRouterProvider?: 'gemini' | 'openai';
+  mcpRouterModel?: string;
+}
+
+export interface BotMessageMeta {
+  isBot: true;
+  provider: BotProvider;
+  botName: string;
+  model?: string;
+  toolName?: string;
+  isError?: boolean;
+}
+
+export interface McpToolSummary {
+  name: string;
+  description: string;
+  inputSchema?: Record<string, unknown>;
+}
+
 export interface MessageAttachment {
   id: string;
   name: string;
@@ -42,6 +80,8 @@ export interface MessageAttachment {
   url: string;
   duration?: number;
   snap?: SnapMeta;
+  rss?: RssItemMeta;
+  bot?: BotMessageMeta;
 }
 
 export type MessageType = 'text' | 'image' | 'file' | 'audio';
@@ -106,6 +146,21 @@ export interface ProfilePost {
   createdAt: string;
 }
 
+export type StatusBgKey = 'obsidian' | 'ocean' | 'emerald' | 'sunset' | 'violet' | 'rose';
+
+export interface UserStatus {
+  id: string;
+  authorId: string;
+  authorName: string;
+  caption: string;
+  media?: MessageAttachment;
+  bgColor?: StatusBgKey;
+  viewedBy: string[];
+  likes: string[];
+  createdAt: string;
+  expiresAt: string;
+}
+
 export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'archived';
 
 export interface RealtimeCallbacks {
@@ -118,5 +173,7 @@ export interface RealtimeCallbacks {
   onTypingUpdate: (conversationId: string, userId: string, userName: string, isTyping: boolean) => void;
   onProfilePostUpsert?: (post: ProfilePost) => void;
   onProfilePostDelete?: (postId: string) => void;
+  onStatusUpsert?: (status: UserStatus) => void;
+  onStatusDelete?: (statusId: string) => void;
   onConnectionChange: (connected: boolean) => void;
 }

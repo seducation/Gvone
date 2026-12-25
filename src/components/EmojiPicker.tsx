@@ -89,17 +89,17 @@ export function EmojiPicker({ onSelect, onClose, className = '' }: EmojiPickerPr
   return (
     <div
       ref={ref}
-      className={`panel-enter w-72 rounded-xl bg-white dark:bg-[#202C33] border border-[#E9EDEF] dark:border-[#2F3B43] shadow-xl overflow-hidden ${className}`}
+      className={`panel-enter w-72 rounded-xl bg-white dark:bg-[#1F2937] border border-[#E1E6EB] dark:border-white/[0.1] shadow-xl overflow-hidden ${className}`}
     >
-      <div className="p-2.5 border-b border-[#E9EDEF] dark:border-[#2F3B43]">
+      <div className="p-2.5 border-b border-[#E1E6EB] dark:border-white/[0.1]">
         <div className="relative">
-          <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#667781] dark:text-[#8696A0]" />
+          <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#6E7781] dark:text-[#8B949E]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search emoji"
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[#F0F2F5] dark:bg-[#111B21] text-[#111B21] dark:text-[#E9EDEF] placeholder-[#667781] dark:placeholder-[#8696A0] outline-none focus:ring-1 focus:ring-[#008069] dark:focus:ring-[#00A884]"
+            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#161B22] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] outline-none focus:ring-1 focus:ring-[#0284C7]/50 dark:focus:ring-[#00F2FE]/50"
           />
         </div>
       </div>
@@ -111,7 +111,7 @@ export function EmojiPicker({ onSelect, onClose, className = '' }: EmojiPickerPr
           if (items.length === 0) return null;
           return (
             <div key={cat.label}>
-              <div className="text-[11px] font-medium text-[#667781] dark:text-[#8696A0] px-1 mb-1.5">
+              <div className="text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E] px-1 mb-1.5">
                 {cat.label}
               </div>
               <div className="grid grid-cols-8 gap-0.5">
@@ -120,7 +120,7 @@ export function EmojiPicker({ onSelect, onClose, className = '' }: EmojiPickerPr
                     key={item.char}
                     type="button"
                     onClick={() => onSelect(item.char)}
-                    className="h-8 w-8 flex items-center justify-center rounded-md text-lg hover:bg-[#F0F2F5] dark:hover:bg-[#2A3942] transition-colors"
+                    className="h-8 w-8 flex items-center justify-center rounded-md text-lg hover:bg-[#F0F3F6] dark:hover:bg-[#253041] transition-colors"
                     title={item.keywords}
                   >
                     {item.char}

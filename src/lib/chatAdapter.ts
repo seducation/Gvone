@@ -6,6 +6,8 @@ import type {
   MessageType,
   ProfilePost,
   RealtimeCallbacks,
+  StatusBgKey,
+  UserStatus,
 } from '../types/chat';
 
 export interface AuthBootstrapResult {
@@ -44,6 +46,16 @@ export interface ChatAdapter {
     title: string,
     starterMessage?: string
   ) => Promise<ChatConversation>;
+  createRssConversation?: (
+    title: string,
+    feedUrl: string,
+    participantIds: string[]
+  ) => Promise<ChatConversation>;
+  createBotConversation?: (
+    title: string,
+    configJson: string,
+    participantIds: string[]
+  ) => Promise<ChatConversation>;
   getFollowedThreadIds?: () => Promise<string[]>;
   setThreadFollowed?: (threadId: string, followed: boolean) => Promise<string[]>;
   toggleConversationPref: (
@@ -66,6 +78,11 @@ export interface ChatAdapter {
   createProfilePost?: (caption: string, file?: File) => Promise<ProfilePost>;
   toggleLikeProfilePost?: (postId: string) => Promise<ProfilePost | null>;
   deleteProfilePost?: (postId: string) => Promise<void>;
+  listStatuses?: () => Promise<UserStatus[]>;
+  createStatus?: (input: { caption: string; file?: File; bgColor?: StatusBgKey }) => Promise<UserStatus>;
+  markStatusViewed?: (statusId: string) => Promise<UserStatus | null>;
+  toggleLikeStatus?: (statusId: string) => Promise<UserStatus | null>;
+  deleteStatus?: (statusId: string) => Promise<void>;
   subscribe: (callbacks: RealtimeCallbacks) => () => void;
   disconnect: () => void;
 }

@@ -7,25 +7,45 @@ import { FloatingBottomNav, type NavTab } from './components/FloatingBottomNav';
 import { HomeView } from './components/HomeView';
 import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
-import { NewChatModal } from './components/NewChatModal';
+import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
 import { PostModal } from './components/PostModal';
 import { ProfileView } from './components/ProfileView';
 import { Sidebar } from './components/Sidebar';
 import { SnapModal } from './components/SnapModal';
+import { StatusComposerModal } from './components/StatusComposerModal';
+import { StatusViewerModal, type StatusAuthorGroup } from './components/StatusViewerModal';
 import { ThreadsDrawer } from './components/ThreadsDrawer';
 import { ThreadsView } from './components/ThreadsView';
 import { createAppwriteAdapter } from './lib/appwriteAdapter';
 import {
+  getBotConfig,
   getConversationDisplay,
+  getRssFeedUrl,
   getThreadParentId,
   isAppwriteConfigured,
+  isBotConversation,
+  isRssConversation,
   loadAppwriteConfig,
   loadStoredTheme,
   makeThreadDirectKey,
   saveStoredTheme,
+  serializeBotConfig,
 } from './lib/appwriteConfig';
+import {
+  fetchMcpTools,
+  isBotKeyRemembered,
+  loadBotKey,
+  loadBotRouterKey,
+  loadCachedMcpTools,
+  removeBotKey,
+  saveBotKey,
+  saveBotRouterKey,
+  saveCachedMcpTools,
+  sendBotChat,
+} from './lib/botClient';
 import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
+import { fetchRssFeed, type FetchedRssItem } from './lib/rssClient';
 import {
   loadSavedProfiles,
   rememberProfile,
@@ -37,9 +57,12 @@ import type {
   ChatConversation,
   ChatMessage,
   ChatUser,
+  McpToolSummary,
   ProfilePost,
+  StatusBgKey,
   TransportMode,
   TypingState,
+  UserStatus,
 } from './types/chat';
 
 function generateClientId(): string {
@@ -69,6 +92,9 @@ export default function App() {
   const [followedThreadIds, setFollowedThreadIds] = useState<string[]>([]);
   const [profilePosts, setProfilePosts] = useState<ProfilePost[]>([]);
   const [activePostModalId, setActivePostModalId] = useState<string | null>(null);
+  const [statuses, setStatuses] = useState<UserStatus[]>([]);
+  const [statusComposerOpen, setStatusComposerOpen] = useState(false);
+  const [statusViewerAuthorId, setStatusViewerAuthorId] = useState<string | null>(null);
   const [savedProfiles, setSavedProfiles] = useState<SavedProfileEntry[]>(() => loadSavedProfiles(mode));
   const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [authPrefill, setAuthPrefill] = useState<{ email?: string; phone?: string; name?: string } | null>(null);
@@ -90,23 +116,74 @@ export default function App() {
     conversationId: string | null;
     snapMessageId: string | null;
     isReplay: boolean;
+    autoStartCamera?: boolean;
+    showRecipientPicker?: boolean;
   }>({
     open: false,
     mode: 'send',
     conversationId: null,
     snapMessageId: null,
     isReplay: false,
+    autoStartCamera: false,
+    showRecipientPicker: false,
   });
+
+  const [syncingRssIds, setSyncingRssIds] = useState<string[]>([]);
+  const [botThinkingIds, setBotThinkingIds] = useState<string[]>([]);
+  const [botKeyVersion, setBotKeyVersion] = useState(0);
+  const [infoInitialTab, setInfoInitialTab] = useState<'grid' | 'settings' | undefined>(undefined);
+  const [mcpToolsByConv, setMcpToolsByConv] = useState<Record<string, McpToolSummary[]>>({});
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('relay_sidebar_width'));
+      if (Number.isFinite(saved) && saved >= 280 && saved <= 480) return saved;
+    } catch {
+      // Ignore
+    }
+    return 356;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
 
   const adapterRef = useRef<ChatAdapter | null>(null);
   const activeConvRef = useRef<string | null>(null);
   const currentUserRef = useRef<ChatUser | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
+  const followedThreadIdsRef = useRef<string[]>([]);
   const prevViewedConvRef = useRef<string | null>(null);
+  const lastRssSyncRef = useRef<Map<string, number>>(new Map());
+  const syncingRssRef = useRef<Set<string>>(new Set());
 
   activeConvRef.current = activeConversationId;
   currentUserRef.current = currentUser;
   messagesRef.current = messages;
+  followedThreadIdsRef.current = followedThreadIds;
+
+  const startSidebarResize = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsResizingSidebar(true);
+      const startX = e.clientX;
+      const startWidth = sidebarWidth;
+      const onMove = (ev: MouseEvent) => {
+        const next = Math.min(480, Math.max(280, startWidth + (ev.clientX - startX)));
+        setSidebarWidth(next);
+      };
+      const onUp = (ev: MouseEvent) => {
+        const finalWidth = Math.min(480, Math.max(280, startWidth + (ev.clientX - startX)));
+        setIsResizingSidebar(false);
+        try {
+          localStorage.setItem('relay_sidebar_width', String(finalWidth));
+        } catch {
+          // Ignore
+        }
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [sidebarWidth]
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -175,6 +252,17 @@ export default function App() {
         ?.listProfilePosts?.()
         .then((list) => {
           setProfilePosts([...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        })
+        .catch(() => {});
+      adapterRef.current
+        ?.listStatuses?.()
+        .then((list) => {
+          const now = Date.now();
+          setStatuses(
+            list
+              .filter((s) => new Date(s.expiresAt).getTime() > now)
+              .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          );
         })
         .catch(() => {});
     },
@@ -268,6 +356,20 @@ export default function App() {
           setProfilePosts((prev) => prev.filter((p) => p.id !== postId));
           setActivePostModalId((cur) => (cur === postId ? null : cur));
         },
+        onStatusUpsert: (status) => {
+          if (new Date(status.expiresAt).getTime() <= Date.now()) {
+            setStatuses((prev) => prev.filter((s) => s.id !== status.id));
+            return;
+          }
+          setStatuses((prev) => {
+            const exists = prev.some((s) => s.id === status.id);
+            const next = exists ? prev.map((s) => (s.id === status.id ? status : s)) : [...prev, status];
+            return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          });
+        },
+        onStatusDelete: (statusId) => {
+          setStatuses((prev) => prev.filter((s) => s.id !== statusId));
+        },
       });
 
       setBooting(true);
@@ -283,6 +385,9 @@ export default function App() {
             setMessages([]);
             setProfilePosts([]);
             setActivePostModalId(null);
+            setStatuses([]);
+            setStatusViewerAuthorId(null);
+            setStatusComposerOpen(false);
             setActiveConversationId(null);
           }
         })
@@ -304,12 +409,13 @@ export default function App() {
     };
   }, [mode, config, attachAdapter]);
 
-  // Mark messages read when switching active conversation
+  // Mark regular chat messages read when switching active conversation (Snaps stay unread until viewed on profile icon)
   useEffect(() => {
     if (!activeConversationId || !currentUser || !adapterRef.current) return;
     const hasUnread = messages.some(
       (m) =>
         m.conversationId === activeConversationId &&
+        !m.attachment?.snap?.isSnap &&
         m.senderId !== currentUser.id &&
         !m.readBy.includes(currentUser.id)
     );
@@ -328,6 +434,8 @@ export default function App() {
         !m.deleted &&
         m.type === 'text' &&
         !m.attachment?.snap?.isSnap &&
+        !m.attachment?.rss?.isRss &&
+        !m.attachment?.bot?.isBot &&
         m.deleteAfterViewing !== false &&
         !m.starredBy.includes(userId) &&
         !(m.expiredBy || []).includes(userId) &&
@@ -410,7 +518,7 @@ export default function App() {
     const unread = new Map<string, number>();
     const myId = currentUser?.id;
     for (const m of messages) {
-      if (m.deleted) continue;
+      if (m.deleted || m.attachment?.snap?.isSnap) continue;
       counts.set(m.conversationId, (counts.get(m.conversationId) || 0) + 1);
       if (myId && m.senderId !== myId && !m.readBy.includes(myId)) {
         unread.set(m.conversationId, (unread.get(m.conversationId) || 0) + 1);
@@ -420,6 +528,10 @@ export default function App() {
   }, [messages, currentUser?.id]);
 
   const followedThreadSet = useMemo(() => new Set(followedThreadIds), [followedThreadIds]);
+  const activeFollowingCount = useMemo(() => {
+    const existingIds = new Set(conversations.map((c) => c.id));
+    return followedThreadIds.filter((id) => existingIds.has(id)).length;
+  }, [conversations, followedThreadIds]);
 
   const handleToggleFollowThread = useCallback(
     (targetId: string) => {
@@ -427,25 +539,42 @@ export default function App() {
       if (!userId) return;
       const target = conversations.find((c) => c.id === targetId);
       const label = target
-        ? getThreadParentId(target)
+        ? isRssConversation(target)
+          ? 'RSS feed'
+          : getThreadParentId(target)
           ? 'thread'
           : target.type === 'group'
           ? 'group'
           : 'chat'
         : 'thread';
       const localKey = `relay_followed_threads_${mode}_${userId}`;
-      setFollowedThreadIds((prev) => {
-        const isCurrentlyFollowed = prev.includes(targetId);
-        const next = isCurrentlyFollowed ? prev.filter((id) => id !== targetId) : [...prev, targetId];
-        try {
-          localStorage.setItem(localKey, JSON.stringify(next));
-        } catch {
-          // Ignore
-        }
-        adapterRef.current?.setThreadFollowed?.(targetId, !isCurrentlyFollowed).catch(() => {});
-        showToast(isCurrentlyFollowed ? `Unfollowed ${label}.` : `Following ${label}.`);
-        return next;
-      });
+      const isCurrentlyFollowed = followedThreadIdsRef.current.includes(targetId);
+      const next = isCurrentlyFollowed
+        ? followedThreadIdsRef.current.filter((id) => id !== targetId)
+        : Array.from(new Set([...followedThreadIdsRef.current, targetId]));
+
+      followedThreadIdsRef.current = next;
+      setFollowedThreadIds(next);
+      try {
+        localStorage.setItem(localKey, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      showToast(isCurrentlyFollowed ? `Unfollowed ${label}.` : `Following ${label}.`);
+
+      adapterRef.current
+        ?.setThreadFollowed?.(targetId, !isCurrentlyFollowed)
+        .then((synced) => {
+          if (currentUserRef.current?.id !== userId) return;
+          followedThreadIdsRef.current = synced;
+          setFollowedThreadIds(synced);
+          try {
+            localStorage.setItem(localKey, JSON.stringify(synced));
+          } catch {
+            // Ignore
+          }
+        })
+        .catch(() => {});
     },
     [conversations, mode, showToast]
   );
@@ -454,23 +583,46 @@ export default function App() {
     () =>
       activeConversationId
         ? messages
-            .filter((m) => m.conversationId === activeConversationId)
+            .filter((m) => m.conversationId === activeConversationId && !m.attachment?.snap?.isSnap)
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         : [],
     [messages, activeConversationId]
   );
 
+  const activeHeaderSnapStatus = useMemo<'unopened' | 'replay' | 'sent' | null>(() => {
+    if (!activeConversationId || !currentUser) return null;
+    let status: 'unopened' | 'replay' | 'sent' | null = null;
+    for (const m of messages) {
+      if (m.conversationId !== activeConversationId || m.deleted) continue;
+      const snap = m.attachment?.snap;
+      if (!snap?.isSnap || !m.attachment?.url) continue;
+      if (m.senderId === currentUser.id) {
+        if (!status) status = 'sent';
+        continue;
+      }
+      const views = snap.views[currentUser.id] || 0;
+      const replayed = Boolean(snap.replayedBy?.includes(currentUser.id));
+      if (views === 0) return 'unopened';
+      if (views === 1 && !replayed) status = 'replay';
+    }
+    return status;
+  }, [messages, activeConversationId, currentUser]);
+
   const starredMessages = useMemo(() => {
     if (!currentUser) return [];
     return messages
-      .filter((m) => m.starredBy.includes(currentUser.id))
+      .filter((m) => !m.attachment?.snap?.isSnap && m.starredBy.includes(currentUser.id))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [messages, currentUser]);
 
   const totalUnreadCount = useMemo(() => {
     if (!currentUser) return 0;
     return messages.filter(
-      (m) => m.senderId !== currentUser.id && !m.deleted && !m.readBy.includes(currentUser.id)
+      (m) =>
+        m.senderId !== currentUser.id &&
+        !m.deleted &&
+        !m.attachment?.snap?.isSnap &&
+        !m.readBy.includes(currentUser.id)
     ).length;
   }, [messages, currentUser]);
 
@@ -485,13 +637,52 @@ export default function App() {
   );
 
   const activePeerPosts = useMemo(() => {
-    if (!activeConversation || !currentUser || activeConversation.type !== 'direct') return [];
+    if (!activeConversation || !currentUser || isRssConversation(activeConversation)) return [];
+    if (activeConversation.type === 'group') {
+      const memberSet = new Set(activeConversation.participantIds);
+      return profilePosts
+        .filter((p) => memberSet.has(p.authorId))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
     const display = getConversationDisplay(activeConversation, currentUser.id, profilesMap);
     if (!display.peer) return [];
     return profilePosts
       .filter((p) => p.authorId === display.peer!.id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [activeConversation, currentUser, profilesMap, profilePosts]);
+
+  const statusGroups = useMemo<StatusAuthorGroup[]>(() => {
+    if (!currentUser) return [];
+    const now = Date.now();
+    const byAuthor = new Map<string, UserStatus[]>();
+    for (const s of statuses) {
+      if (new Date(s.expiresAt).getTime() <= now) continue;
+      const list = byAuthor.get(s.authorId) || [];
+      list.push(s);
+      byAuthor.set(s.authorId, list);
+    }
+    const groups: StatusAuthorGroup[] = [];
+    for (const [authorId, list] of byAuthor.entries()) {
+      const sorted = [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const user = profilesMap.get(authorId) || (authorId === currentUser.id ? currentUser : undefined);
+      groups.push({
+        authorId,
+        authorName: user?.name || sorted[0].authorName || 'Member',
+        avatarUrl: user?.avatarUrl || '',
+        statuses: sorted,
+      });
+    }
+    return groups.sort((a, b) => {
+      if (a.authorId === currentUser.id) return -1;
+      if (b.authorId === currentUser.id) return 1;
+      const aUnseen = a.statuses.some((s) => !s.viewedBy.includes(currentUser.id));
+      const bUnseen = b.statuses.some((s) => !s.viewedBy.includes(currentUser.id));
+      if (aUnseen !== bUnseen) return aUnseen ? -1 : 1;
+      const aLatest = a.statuses[a.statuses.length - 1]?.createdAt || '';
+      const bLatest = b.statuses[b.statuses.length - 1]?.createdAt || '';
+      return bLatest.localeCompare(aLatest);
+    });
+  }, [statuses, profilesMap, currentUser]);
 
   const handleRequestPhoneOtp = async (phone: string) => {
     if (!adapterRef.current) throw new Error('Backend not ready.');
@@ -534,6 +725,9 @@ export default function App() {
     setFollowedThreadIds([]);
     setProfilePosts([]);
     setActivePostModalId(null);
+    setStatuses([]);
+    setStatusViewerAuthorId(null);
+    setStatusComposerOpen(false);
   };
 
   const handleUpdateProfile = async (name: string, about: string) => {
@@ -556,6 +750,103 @@ export default function App() {
     });
     showToast('Post shared to your profile.');
   };
+
+  const handleCreateStatus = async (input: { caption: string; file?: File; bgColor?: StatusBgKey }) => {
+    if (!adapterRef.current?.createStatus) {
+      throw new Error('Statuses are not available right now.');
+    }
+    const created = await adapterRef.current.createStatus(input);
+    setStatuses((prev) => {
+      const exists = prev.some((s) => s.id === created.id);
+      const next = exists ? prev.map((s) => (s.id === created.id ? created : s)) : [...prev, created];
+      return next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    });
+    showToast('Status shared for 24 hours.');
+  };
+
+  const handleMarkStatusViewed = useCallback((statusId: string) => {
+    const myId = currentUserRef.current?.id;
+    if (!myId || !adapterRef.current?.markStatusViewed) return;
+    setStatuses((prev) =>
+      prev.map((s) =>
+        s.id === statusId && !s.viewedBy.includes(myId)
+          ? { ...s, viewedBy: [...s.viewedBy, myId] }
+          : s
+      )
+    );
+    adapterRef.current
+      .markStatusViewed(statusId)
+      .then((updated) => {
+        if (updated) {
+          setStatuses((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleLikeStatus = useCallback((statusId: string) => {
+    const myId = currentUserRef.current?.id;
+    if (!myId || !adapterRef.current?.toggleLikeStatus) return;
+    setStatuses((prev) =>
+      prev.map((s) => {
+        if (s.id !== statusId) return s;
+        const liked = s.likes.includes(myId);
+        return {
+          ...s,
+          likes: liked ? s.likes.filter((id) => id !== myId) : [...s.likes, myId],
+        };
+      })
+    );
+    adapterRef.current
+      .toggleLikeStatus(statusId)
+      .then((updated) => {
+        if (updated) {
+          setStatuses((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleDeleteStatus = useCallback(
+    async (statusId: string) => {
+      if (!adapterRef.current?.deleteStatus) return;
+      await adapterRef.current.deleteStatus(statusId);
+      setStatuses((prev) => prev.filter((s) => s.id !== statusId));
+      showToast('Status deleted.');
+    },
+    [showToast]
+  );
+
+  const handleReplyToStatus = useCallback(
+    async (authorId: string, status: UserStatus, text: string) => {
+      const adapter = adapterRef.current;
+      const myUser = currentUserRef.current;
+      if (!adapter || !myUser) return;
+      const conv = await adapter.ensureDirectConversation(authorId);
+      setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+      const clientId = generateClientId();
+      const author = profilesMap.get(authorId);
+      const snippet = status.caption?.trim()
+        ? status.caption.trim().slice(0, 72)
+        : status.media?.mimeType?.startsWith('video/')
+          ? 'Video status'
+          : 'Photo status';
+      const confirmed = await adapter.sendMessage({
+        id: clientId,
+        conversationId: conv.id,
+        text,
+        type: 'text',
+        replyPreview: `Status · ${snippet}`,
+        replySenderName: author?.name || status.authorName,
+        deleteAfterViewing: false,
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+      );
+      showToast(`Reply sent to ${(author?.name || status.authorName).split(' ')[0]}.`);
+    },
+    [profilesMap, showToast]
+  );
 
   const handleToggleLikePost = useCallback(
     (postId: string) => {
@@ -653,6 +944,326 @@ export default function App() {
     setActiveTab('chat');
   };
 
+  const handleSyncRssFeed = useCallback(
+    async (
+      conv: ChatConversation,
+      opts?: { silent?: boolean; maxNew?: number; prefetchedItems?: FetchedRssItem[] }
+    ) => {
+      const adapter = adapterRef.current;
+      const feedUrl = getRssFeedUrl(conv);
+      if (!adapter || !feedUrl || syncingRssRef.current.has(conv.id)) return;
+
+      syncingRssRef.current.add(conv.id);
+      setSyncingRssIds((prev) => (prev.includes(conv.id) ? prev : [...prev, conv.id]));
+      lastRssSyncRef.current.set(conv.id, Date.now());
+
+      try {
+        const items = opts?.prefetchedItems ?? (await fetchRssFeed(feedUrl)).items;
+        const existingKeys = new Set<string>();
+        for (const m of messagesRef.current) {
+          if (m.conversationId !== conv.id) continue;
+          const rss = m.attachment?.rss;
+          if (!rss?.isRss) continue;
+          if (rss.guid) existingKeys.add(rss.guid);
+          if (rss.link) existingKeys.add(rss.link);
+        }
+
+        const maxNew = opts?.maxNew ?? 8;
+        const unseen = items
+          .filter((item) => {
+            const key = item.guid || item.link;
+            if (!key) return false;
+            return !existingKeys.has(item.guid) && !existingKeys.has(item.link);
+          })
+          .slice(0, maxNew)
+          .reverse();
+
+        if (unseen.length === 0) {
+          if (!opts?.silent) showToast('RSS feed is already up to date.');
+          return;
+        }
+
+        let posted = 0;
+        for (const item of unseen) {
+          try {
+            const confirmed = await adapter.sendMessage({
+              id: generateClientId(),
+              conversationId: conv.id,
+              text: item.title,
+              type: 'text',
+              deleteAfterViewing: false,
+              attachment: {
+                id: (item.guid || item.link || generateClientId()).slice(0, 80),
+                name: item.title,
+                mimeType: 'application/rss+xml',
+                size: 0,
+                url: item.link,
+                rss: {
+                  isRss: true,
+                  guid: item.guid,
+                  title: item.title,
+                  link: item.link,
+                  summary: item.summary,
+                  sourceName: conv.title || 'RSS Feed',
+                  imageUrl: item.imageUrl,
+                  pubDate: item.pubDate,
+                },
+              },
+            });
+            setMessages((prev) =>
+              prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+            );
+            posted += 1;
+          } catch {
+            // Continue posting remaining feed items
+          }
+        }
+
+        if (!opts?.silent && posted > 0) {
+          showToast(`Posted ${posted} new ${posted === 1 ? 'article' : 'articles'}.`);
+        }
+      } catch (err) {
+        if (!opts?.silent) {
+          showToast(err instanceof Error ? err.message : 'Could not fetch RSS feed.');
+        }
+      } finally {
+        syncingRssRef.current.delete(conv.id);
+        setSyncingRssIds((prev) => prev.filter((id) => id !== conv.id));
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreateRss = async (
+    title: string,
+    feedUrl: string,
+    participantIds: string[],
+    prefetchedItems?: FetchedRssItem[]
+  ) => {
+    if (!adapterRef.current) return;
+    const conv = adapterRef.current.createRssConversation
+      ? await adapterRef.current.createRssConversation(title, feedUrl, participantIds)
+      : await adapterRef.current.createGroupConversation(title, feedUrl, participantIds);
+    setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+    setActiveConversationId(conv.id);
+    setActiveTab('chat');
+    showToast(`RSS bot "${conv.title}" created.`);
+    handleSyncRssFeed(conv, { maxNew: 5, prefetchedItems }).catch(() => {});
+  };
+
+  const handleRefreshMcpTools = useCallback(
+    async (conv: ChatConversation) => {
+      const cfg = getBotConfig(conv);
+      if (!cfg || cfg.provider !== 'mcp' || !cfg.endpoint) return;
+      try {
+        const apiKey = loadBotKey(conv.id) || undefined;
+        const res = await fetchMcpTools({ endpoint: cfg.endpoint, apiKey });
+        saveCachedMcpTools(conv.id, res.tools);
+        setMcpToolsByConv((prev) => ({ ...prev, [conv.id]: res.tools }));
+        showToast(`Loaded ${res.tools.length} MCP ${res.tools.length === 1 ? 'tool' : 'tools'}.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not refresh MCP tools.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreateBot = async (input: CreateBotInput) => {
+    const adapter = adapterRef.current;
+    if (!adapter) return;
+    const configJson = serializeBotConfig(input.config);
+    const conv = adapter.createBotConversation
+      ? await adapter.createBotConversation(input.config.botName, configJson, input.participantIds)
+      : await adapter.createGroupConversation(input.config.botName, configJson, input.participantIds);
+
+    if (input.apiKey) {
+      saveBotKey(conv.id, input.apiKey, input.rememberOnDevice);
+    }
+    if (input.mcpRouterApiKey) {
+      saveBotRouterKey(conv.id, input.mcpRouterApiKey, input.rememberOnDevice);
+    }
+    if (input.mcpTools && input.mcpTools.length > 0) {
+      saveCachedMcpTools(conv.id, input.mcpTools);
+      setMcpToolsByConv((prev) => ({ ...prev, [conv.id]: input.mcpTools! }));
+    }
+    setBotKeyVersion((v) => v + 1);
+    setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+    setActiveConversationId(conv.id);
+    setInfoOpen(false);
+    setActiveTab('chat');
+    showToast(`AI Bot "${conv.title}" created.`);
+
+    // Post a concise welcome message from the bot
+    const welcomeText =
+      input.config.provider === 'mcp'
+        ? input.mcpTools && input.mcpTools.length > 0
+          ? `Connected with ${input.mcpTools.length} MCP ${
+              input.mcpTools.length === 1 ? 'tool' : 'tools'
+            }. Tap a tool below the composer or send a message to get started.`
+          : 'MCP Server connected. Send /tools to discover available tools.'
+        : `Hi! I'm ${input.config.botName} (${input.config.model || 'default'}). Send a message to start chatting.`;
+    try {
+      const welcome = await adapter.sendMessage({
+        id: generateClientId(),
+        conversationId: conv.id,
+        text: welcomeText,
+        type: 'text',
+        deleteAfterViewing: false,
+        attachment: {
+          id: generateClientId(),
+          name: input.config.botName,
+          mimeType: 'application/json',
+          size: 0,
+          url: '',
+          bot: {
+            isBot: true,
+            provider: input.config.provider,
+            botName: input.config.botName,
+            model: input.config.model,
+          },
+        },
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.id === welcome.id) ? prev : [...prev, { ...welcome, pending: false }]
+      );
+    } catch {
+      // Non-fatal welcome message
+    }
+  };
+
+  const handleTriggerBotReply = useCallback(
+    async (conv: ChatConversation, userPrompt: string) => {
+      const adapter = adapterRef.current;
+      const cfg = getBotConfig(conv);
+      if (!adapter || !cfg) return;
+
+      const apiKey = loadBotKey(conv.id);
+      const routerKey = loadBotRouterKey(conv.id);
+
+      setBotThinkingIds((prev) => (prev.includes(conv.id) ? prev : [...prev, conv.id]));
+      try {
+        let toolCall: { name: string; arguments: Record<string, unknown> } | undefined;
+        if (cfg.provider === 'mcp') {
+          const callMatch = userPrompt.match(/^\/call\s+([^\s]+)(?:\s+([\s\S]+))?$/i);
+          if (callMatch) {
+            let parsedArgs: Record<string, unknown> = {};
+            if (callMatch[2]?.trim()) {
+              try {
+                const parsed = JSON.parse(callMatch[2].trim());
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  parsedArgs = parsed as Record<string, unknown>;
+                }
+              } catch {
+                throw new Error('Invalid JSON arguments for /call. Example: /call search {"query":"hello"}');
+              }
+            }
+            toolCall = { name: callMatch[1], arguments: parsedArgs };
+          }
+        }
+
+        const history = messagesRef.current
+          .filter((m) => m.conversationId === conv.id && !m.deleted && m.text.trim())
+          .slice(-14)
+          .map((m) => ({
+            role: (m.attachment?.bot?.isBot ? 'assistant' : 'user') as 'user' | 'assistant',
+            content: m.text,
+          }));
+        if (!history.some((h) => h.role === 'user' && h.content === userPrompt)) {
+          history.push({ role: 'user', content: userPrompt });
+        }
+
+        const res = await sendBotChat({
+          provider: cfg.provider,
+          apiKey: apiKey || undefined,
+          model: cfg.model,
+          endpoint: cfg.endpoint,
+          systemPrompt: cfg.systemPrompt,
+          messages: history,
+          toolCall,
+          mcpRouterProvider: cfg.mcpRouterProvider,
+          mcpRouterApiKey: routerKey || undefined,
+          mcpRouterModel: cfg.mcpRouterModel,
+        });
+
+        if (res.tools) {
+          saveCachedMcpTools(conv.id, res.tools);
+          setMcpToolsByConv((prev) => ({ ...prev, [conv.id]: res.tools! }));
+        }
+
+        const botReply = await adapter.sendMessage({
+          id: generateClientId(),
+          conversationId: conv.id,
+          text: res.text,
+          type: 'text',
+          deleteAfterViewing: false,
+          attachment: {
+            id: generateClientId(),
+            name: cfg.botName,
+            mimeType: 'application/json',
+            size: 0,
+            url: '',
+            bot: {
+              isBot: true,
+              provider: cfg.provider,
+              botName: cfg.botName,
+              model: res.model || cfg.model,
+              toolName: res.toolName,
+            },
+          },
+        });
+        setMessages((prev) =>
+          prev.some((m) => m.id === botReply.id) ? prev : [...prev, { ...botReply, pending: false }]
+        );
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Could not reach the bot.';
+        try {
+          const errorReply = await adapter.sendMessage({
+            id: generateClientId(),
+            conversationId: conv.id,
+            text: errMsg,
+            type: 'text',
+            deleteAfterViewing: false,
+            attachment: {
+              id: generateClientId(),
+              name: cfg.botName,
+              mimeType: 'application/json',
+              size: 0,
+              url: '',
+              bot: {
+                isBot: true,
+                provider: cfg.provider,
+                botName: cfg.botName,
+                model: cfg.model,
+                isError: true,
+              },
+            },
+          });
+          setMessages((prev) =>
+            prev.some((m) => m.id === errorReply.id)
+              ? prev
+              : [...prev, { ...errorReply, pending: false }]
+          );
+        } catch {
+          showToast(errMsg);
+        }
+      } finally {
+        setBotThinkingIds((prev) => prev.filter((id) => id !== conv.id));
+      }
+    },
+    [showToast]
+  );
+
+  // Auto-sync active RSS feed conversation when opened (cooldown: 3 minutes)
+  useEffect(() => {
+    if (activeTab !== 'chat' || !activeConversationId || !currentUser) return;
+    const conv = conversations.find((c) => c.id === activeConversationId);
+    if (!conv || !isRssConversation(conv)) return;
+    const last = lastRssSyncRef.current.get(conv.id) || 0;
+    if (Date.now() - last > 3 * 60 * 1000) {
+      handleSyncRssFeed(conv, { silent: true, maxNew: 6 }).catch(() => {});
+    }
+  }, [activeTab, activeConversationId, conversations, currentUser, handleSyncRssFeed]);
+
   const handleCreateThread = async (parentConversationId: string, title: string, starterMessage?: string) => {
     if (!adapterRef.current || !currentUser) return;
     const thread = await adapterRef.current.createThreadConversation(parentConversationId, title, starterMessage);
@@ -660,16 +1271,16 @@ export default function App() {
     setActiveConversationId(thread.id);
     setActiveTab('chat');
     if (window.innerWidth < 768) setThreadsOpen(false);
-    setFollowedThreadIds((prev) => {
-      if (prev.includes(thread.id)) return prev;
-      const next = [...prev, thread.id];
+    if (!followedThreadIdsRef.current.includes(thread.id)) {
+      const next = [...followedThreadIdsRef.current, thread.id];
+      followedThreadIdsRef.current = next;
+      setFollowedThreadIds(next);
       try {
         localStorage.setItem(`relay_followed_threads_${mode}_${currentUser.id}`, JSON.stringify(next));
       } catch {
         // Ignore
       }
-      return next;
-    });
+    }
     adapterRef.current.setThreadFollowed?.(thread.id, true).catch(() => {});
 
     const firstText = (starterMessage || '').trim();
@@ -715,11 +1326,6 @@ export default function App() {
     (conv: ChatConversation) => {
       const userId = currentUserRef.current?.id;
       if (!userId) return;
-      if (conv.id !== activeConvRef.current) {
-        setActiveConversationId(conv.id);
-        setInfoOpen(false);
-      }
-      setActiveTab('chat');
       const snapsFromOthers = messagesRef.current
         .filter(
           (m) =>
@@ -759,6 +1365,26 @@ export default function App() {
         });
         return;
       }
+      const latestSentSnap = messagesRef.current
+        .filter(
+          (m) =>
+            m.conversationId === conv.id &&
+            !m.deleted &&
+            m.senderId === userId &&
+            m.attachment?.snap?.isSnap &&
+            Boolean(m.attachment?.url)
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (latestSentSnap) {
+        setSnapModal({
+          open: true,
+          mode: 'view',
+          conversationId: conv.id,
+          snapMessageId: latestSentSnap.id,
+          isReplay: false,
+        });
+        return;
+      }
       setSnapModal({
         open: true,
         mode: 'send',
@@ -790,41 +1416,57 @@ export default function App() {
   }, []);
 
   const handleSendSnap = useCallback(
-    async (file: File, mediaKind: 'image' | 'video', caption: string) => {
-      const targetConvId = snapModal.conversationId || activeConvRef.current;
-      if (!adapterRef.current || !currentUserRef.current || !targetConvId) {
-        throw new Error('No conversation selected.');
+    async (file: File, mediaKind: 'image' | 'video', caption: string, targetConvIds?: string[]) => {
+      const targets =
+        targetConvIds && targetConvIds.length > 0
+          ? targetConvIds
+          : (() => {
+              const single = snapModal.conversationId || activeConvRef.current;
+              return single ? [single] : [];
+            })();
+      if (!adapterRef.current || !currentUserRef.current || targets.length === 0) {
+        throw new Error('Select a conversation to send your Snap.');
       }
       const uploaded = await adapterRef.current.uploadAttachment(file);
-      const clientId = generateClientId();
-      const confirmed = await adapterRef.current.sendMessage({
-        id: clientId,
-        conversationId: targetConvId,
-        text: caption,
-        type: mediaKind === 'video' ? 'file' : 'image',
-        attachment: {
-          ...uploaded,
-          snap: {
-            isSnap: true,
-            mediaKind,
-            maxViews: 1,
-            views: {},
-            replayedBy: [],
+      let sentCount = 0;
+      for (const convId of targets) {
+        const clientId = generateClientId();
+        const confirmed = await adapterRef.current.sendMessage({
+          id: clientId,
+          conversationId: convId,
+          text: caption,
+          type: mediaKind === 'video' ? 'file' : 'image',
+          attachment: {
+            ...uploaded,
+            snap: {
+              isSnap: true,
+              mediaKind,
+              maxViews: 1,
+              views: {},
+              replayedBy: [],
+            },
           },
-        },
-        deleteAfterViewing: false,
-      });
-      setMessages((prev) =>
-        prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+          deleteAfterViewing: false,
+        });
+        setMessages((prev) =>
+          prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+        );
+        sentCount += 1;
+      }
+      showToast(
+        sentCount > 1
+          ? `Snap sent to ${sentCount} chats — viewable on profile icons.`
+          : 'Snap sent — viewable on profile icon.'
       );
-      showToast('Snap sent.');
     },
     [snapModal.conversationId, showToast]
   );
 
   const handleSendText = async (text: string, replyTo?: ChatMessage) => {
     if (!adapterRef.current || !currentUser || !activeConversationId) return;
-    const shouldDeleteAfterViewing = !keepChatsMap[activeConversationId];
+    const activeConvObj = conversations.find((c) => c.id === activeConversationId) || null;
+    const isBotChat = Boolean(activeConvObj && isBotConversation(activeConvObj));
+    const shouldDeleteAfterViewing = isBotChat ? false : !keepChatsMap[activeConversationId];
     const clientId = generateClientId();
     const optimistic: ChatMessage = {
       id: clientId,
@@ -861,6 +1503,9 @@ export default function App() {
         deleteAfterViewing: shouldDeleteAfterViewing,
       });
       setMessages((prev) => prev.map((m) => (m.id === clientId ? { ...confirmed, pending: false } : m)));
+      if (isBotChat && activeConvObj) {
+        handleTriggerBotReply(activeConvObj, text).catch(() => {});
+      }
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== clientId));
       showToast(err instanceof Error ? err.message : 'Failed to send message.');
@@ -921,9 +1566,9 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="h-dvh w-screen flex flex-col items-center justify-center bg-[#F0F2F5] dark:bg-[#0B141A] gap-3">
-        <Loader2 className="h-6 w-6 animate-spin text-[#008069] dark:text-[#00A884]" />
-        <p className="text-xs text-[#667781] dark:text-[#8696A0]">Loading Relay...</p>
+      <div className="h-dvh w-screen flex flex-col items-center justify-center bg-[#F6F8FA] dark:bg-[#0D1117] gap-3">
+        <Loader2 className="h-6 w-6 animate-spin text-[#0284C7] dark:text-[#00F2FE]" />
+        <p className="text-xs text-[#667781] dark:text-[#8B949E]">Loading Relay...</p>
       </div>
     );
   }
@@ -959,7 +1604,7 @@ export default function App() {
           onSignUp={handleSignUp}
         />
       ) : (
-        <div className="h-dvh w-screen overflow-hidden relative bg-[#FAFAFB] dark:bg-[#0B141A]">
+        <div className="h-dvh w-screen overflow-hidden relative bg-[#F6F8FA] dark:bg-[#0D1117]">
           {activeTab === 'home' && (
             <HomeView
               currentUser={currentUser}
@@ -969,6 +1614,7 @@ export default function App() {
               profiles={profiles}
               profilesMap={profilesMap}
               posts={profilePosts}
+              statuses={statuses}
               onOpenChat={(id) => {
                 setActiveConversationId(id);
                 setInfoOpen(false);
@@ -988,6 +1634,8 @@ export default function App() {
               onOpenPost={(post) => setActivePostModalId(post.id)}
               onToggleLikePost={handleToggleLikePost}
               onCreatePost={handleCreatePost}
+              onOpenStatusComposer={() => setStatusComposerOpen(true)}
+              onOpenStatusViewer={(authorId) => setStatusViewerAuthorId(authorId)}
             />
           )}
 
@@ -1016,7 +1664,7 @@ export default function App() {
               projectId={config.projectId}
               theme={theme}
               posts={profilePosts}
-              followingCount={followedThreadIds.length}
+              followingCount={activeFollowingCount}
               contactsCount={contactsCount}
               savedProfiles={savedProfiles}
               switchingProfileId={switchingProfileId}
@@ -1034,9 +1682,16 @@ export default function App() {
           )}
 
           {activeTab === 'chat' && (
-            <div className={`h-full w-full flex bg-[#F0F2F5] dark:bg-[#0B141A] ${activeConversationId ? 'md:pb-24' : 'pb-24'}`}>
-              {/* Sidebar (hidden on mobile when a chat is open) */}
-              <div className={`${activeConversationId ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full shrink-0`}>
+            <div
+              className={`h-full w-full flex bg-[#F6F8FA] dark:bg-[#0D1117] ${
+                activeConversationId ? 'md:pb-24' : 'pb-24'
+              } ${isResizingSidebar ? 'select-none cursor-col-resize' : ''}`}
+            >
+              {/* Resizable Sidebar (hidden on mobile when a chat is open) */}
+              <div
+                className={`${activeConversationId ? 'hidden md:flex' : 'flex'} w-full md:w-[var(--sidebar-w)] h-full shrink-0 relative`}
+                style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
+              >
                 <Sidebar
                   currentUser={currentUser}
                   mode={mode}
@@ -1065,6 +1720,18 @@ export default function App() {
                   onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
                   onSnapProfile={handleOpenSnapForConversation}
                   onSignOut={handleSignOut}
+                />
+                {/* Desktop resize handle */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize conversation sidebar"
+                  onMouseDown={startSidebarResize}
+                  className={`hidden md:block absolute top-0 right-0 bottom-0 w-1 cursor-col-resize z-20 transition-colors ${
+                    isResizingSidebar
+                      ? 'bg-[#0284C7] dark:bg-[#00F2FE]'
+                      : 'bg-transparent hover:bg-[#0284C7]/50 dark:hover:bg-[#00F2FE]/50'
+                  }`}
                 />
               </div>
 
@@ -1136,6 +1803,7 @@ export default function App() {
                   onOpenSnapProfile={() => {
                     if (activeConversation) handleOpenSnapForConversation(activeConversation);
                   }}
+                  headerSnapStatus={activeHeaderSnapStatus}
                   onOpenSnapMessage={handleOpenSnapMessage}
                   onOpenSnapCamera={() => {
                     if (!activeConversationId) return;
@@ -1147,8 +1815,44 @@ export default function App() {
                       isReplay: false,
                     });
                   }}
-                  deleteAfterViewing={activeConversationId ? !keepChatsMap[activeConversationId] : true}
+                  deleteAfterViewing={
+                    activeConversation &&
+                    (isRssConversation(activeConversation) || isBotConversation(activeConversation))
+                      ? false
+                      : activeConversationId
+                        ? !keepChatsMap[activeConversationId]
+                        : true
+                  }
                   onToggleDeleteAfterViewing={handleToggleDeleteAfterViewing}
+                  isRssSyncing={Boolean(activeConversationId && syncingRssIds.includes(activeConversationId))}
+                  onSyncRssFeed={
+                    activeConversation && isRssConversation(activeConversation)
+                      ? () => {
+                          handleSyncRssFeed(activeConversation, { maxNew: 8 }).catch(() => {});
+                        }
+                      : undefined
+                  }
+                  botThinking={Boolean(activeConversationId && botThinkingIds.includes(activeConversationId))}
+                  botHasKey={Boolean(
+                    activeConversationId && (botKeyVersion >= 0) && loadBotKey(activeConversationId)
+                  )}
+                  mcpTools={
+                    activeConversationId
+                      ? mcpToolsByConv[activeConversationId] || loadCachedMcpTools(activeConversationId)
+                      : []
+                  }
+                  onRefreshMcpTools={
+                    activeConversation && isBotConversation(activeConversation)
+                      ? () => {
+                          handleRefreshMcpTools(activeConversation).catch(() => {});
+                        }
+                      : undefined
+                  }
+                  onOpenBotSettings={() => {
+                    setThreadsOpen(false);
+                    setInfoInitialTab('settings');
+                    setInfoOpen(true);
+                  }}
                 />
 
                 <ThreadsDrawer
@@ -1172,10 +1876,16 @@ export default function App() {
                 <InfoDrawer
                   open={infoOpen}
                   conversation={activeConversation}
+                  parentConversation={activeThreadParent}
+                  parentMessageCount={
+                    activeThreadParent ? messageCountsByConv.get(activeThreadParent.id) || 0 : 0
+                  }
                   currentUserId={currentUser.id}
                   profilesMap={profilesMap}
                   messages={activeMessages}
                   posts={activePeerPosts}
+                  childThreads={childThreads}
+                  threadMessageCounts={messageCountsByConv}
                   isFollowed={Boolean(activeConversation && followedThreadSet.has(activeConversation.id))}
                   onToggleFollow={
                     activeConversation
@@ -1183,7 +1893,59 @@ export default function App() {
                       : undefined
                   }
                   onOpenPost={(post) => setActivePostModalId(post.id)}
-                  onClose={() => setInfoOpen(false)}
+                  onOpenThread={(threadId) => {
+                    setActiveConversationId(threadId);
+                    setInfoOpen(false);
+                  }}
+                  onOpenConversation={(convId, openInfo) => {
+                    setActiveConversationId(convId);
+                    setInfoOpen(Boolean(openInfo));
+                  }}
+                  onStartDirect={(userId) => {
+                    setInfoOpen(false);
+                    handleStartDirect(userId).catch(() => {});
+                  }}
+                  onJumpToMessage={(msgId) => {
+                    setInfoOpen(false);
+                    handleJumpToMessage(msgId);
+                  }}
+                  onClose={() => {
+                    setInfoOpen(false);
+                    setInfoInitialTab(undefined);
+                  }}
+                  initialTab={infoInitialTab}
+                  botApiKeyValue={
+                    activeConversationId && botKeyVersion >= 0 ? loadBotKey(activeConversationId) : ''
+                  }
+                  botKeyRemembered={
+                    activeConversationId && botKeyVersion >= 0
+                      ? isBotKeyRemembered(activeConversationId)
+                      : false
+                  }
+                  onSaveBotKey={(key, remember) => {
+                    if (!activeConversationId) return;
+                    saveBotKey(activeConversationId, key, remember);
+                    setBotKeyVersion((v) => v + 1);
+                    showToast(key.trim() ? 'Bot API key saved on this device.' : 'Bot API key cleared.');
+                  }}
+                  onRemoveBotKey={() => {
+                    if (!activeConversationId) return;
+                    removeBotKey(activeConversationId);
+                    setBotKeyVersion((v) => v + 1);
+                    showToast('Bot API key removed from this device.');
+                  }}
+                  mcpTools={
+                    activeConversationId
+                      ? mcpToolsByConv[activeConversationId] || loadCachedMcpTools(activeConversationId)
+                      : []
+                  }
+                  onRefreshMcpTools={
+                    activeConversation && isBotConversation(activeConversation)
+                      ? () => {
+                          handleRefreshMcpTools(activeConversation).catch(() => {});
+                        }
+                      : undefined
+                  }
                   onTogglePref={(field, active) => {
                     if (activeConversationId) {
                       adapterRef.current?.toggleConversationPref(activeConversationId, field, active).catch(() => {});
@@ -1208,6 +1970,21 @@ export default function App() {
               setActiveTab(tab);
               setInfoOpen(false);
               setThreadsOpen(false);
+            }}
+            onOpenCamera={() => {
+              const nonRssActive =
+                activeConversation && !isRssConversation(activeConversation)
+                  ? activeConversation.id
+                  : null;
+              setSnapModal({
+                open: true,
+                mode: 'send',
+                conversationId: nonRssActive,
+                snapMessageId: null,
+                isReplay: false,
+                autoStartCamera: true,
+                showRecipientPicker: true,
+              });
             }}
             unreadCount={totalUnreadCount}
             className={activeTab === 'chat' && activeConversationId ? 'hidden md:flex' : 'flex'}
@@ -1234,6 +2011,8 @@ export default function App() {
         onClose={() => setNewChatOpen(false)}
         onStartDirect={handleStartDirect}
         onCreateGroup={handleCreateGroup}
+        onCreateRss={handleCreateRss}
+        onCreateBot={handleCreateBot}
       />
 
       <LightboxModal
@@ -1251,6 +2030,25 @@ export default function App() {
         onDelete={handleDeletePost}
       />
 
+      <StatusComposerModal
+        open={statusComposerOpen && Boolean(currentUser)}
+        onClose={() => setStatusComposerOpen(false)}
+        onCreateStatus={handleCreateStatus}
+      />
+
+      <StatusViewerModal
+        groups={statusGroups}
+        initialAuthorId={currentUser ? statusViewerAuthorId : null}
+        currentUserId={currentUser?.id || ''}
+        profilesMap={profilesMap}
+        onClose={() => setStatusViewerAuthorId(null)}
+        onMarkViewed={handleMarkStatusViewed}
+        onToggleLike={handleToggleLikeStatus}
+        onDeleteStatus={handleDeleteStatus}
+        onReplyToStatus={handleReplyToStatus}
+        onAddStatus={() => setStatusComposerOpen(true)}
+      />
+
       {(() => {
         const snapConv = snapModal.conversationId
           ? conversations.find((c) => c.id === snapModal.conversationId) || null
@@ -1262,6 +2060,20 @@ export default function App() {
         const snapMsg = snapModal.snapMessageId
           ? messages.find((m) => m.id === snapModal.snapMessageId) || null
           : null;
+        const recipientOptions =
+          snapModal.showRecipientPicker && currentUser
+            ? conversations
+                .filter((c) => !isRssConversation(c) && !getThreadParentId(c))
+                .map((c) => {
+                  const d = getConversationDisplay(c, currentUser.id, profilesMap);
+                  return {
+                    id: c.id,
+                    title: d.title,
+                    peer: d.peer,
+                    isGroup: c.type === 'group',
+                  };
+                })
+            : undefined;
         return (
           <SnapModal
             open={snapModal.open && Boolean(currentUser)}
@@ -1271,7 +2083,21 @@ export default function App() {
             currentUserId={currentUser?.id || ''}
             snapMessage={snapMsg}
             isReplayView={snapModal.isReplay}
-            onClose={() => setSnapModal((prev) => ({ ...prev, open: false }))}
+            autoStartCamera={Boolean(snapModal.autoStartCamera)}
+            recipientOptions={recipientOptions}
+            initialSelectedConvIds={
+              snapModal.showRecipientPicker && snapModal.conversationId
+                ? [snapModal.conversationId]
+                : undefined
+            }
+            onClose={() =>
+              setSnapModal((prev) => ({
+                ...prev,
+                open: false,
+                autoStartCamera: false,
+                showRecipientPicker: false,
+              }))
+            }
             onSendSnap={handleSendSnap}
             onRecordView={handleRecordSnapView}
             onSwitchToSend={() =>
@@ -1289,6 +2115,8 @@ export default function App() {
                 conversationId: msg.conversationId,
                 snapMessageId: msg.id,
                 isReplay: true,
+                autoStartCamera: false,
+                showRecipientPicker: false,
               })
             }
           />
@@ -1298,7 +2126,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="panel-enter fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-[#111B21] dark:bg-[#233138] text-white text-xs font-medium shadow-xl border border-white/10"
+          className="toast-enter fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#0D1117]/95 dark:bg-[#1F2937]/95 backdrop-blur-md text-[#F0F6FC] text-xs font-medium shadow-[0_8px_24px_rgba(0,0,0,0.35)] border border-white/10"
         >
           {toast}
         </div>

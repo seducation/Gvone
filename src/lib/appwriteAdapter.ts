@@ -6,11 +6,9 @@ import {
   Databases,
   ID,
   Query,
-  Realtime,
   Storage,
   TablesDB,
   type Models,
-  type RealtimeSubscription,
 } from 'appwrite';
 import type {
   AppwriteConfig,
@@ -20,11 +18,15 @@ import type {
   MessageAttachment,
   ProfilePost,
   RealtimeCallbacks,
+  StatusBgKey,
+  UserStatus,
 } from '../types/chat';
 import type { AuthBootstrapResult, ChatAdapter, SendMessageInput } from './chatAdapter';
 
 type AnyRecord = Models.Row & Record<string, any>;
 const PROFILE_POSTS_CONV_ID = 'profile_posts';
+const STATUSES_CONV_ID = 'user_statuses';
+const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
 
 function safeParseJson<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== 'string' || !raw) return fallback;
@@ -134,7 +136,13 @@ function mapMessage(doc: AnyRecord): ChatMessage {
     (doc.senderId && doc.receiverId ? makeDirectKey(String(doc.senderId), String(doc.receiverId)) : 'general');
   const rawReactions = safeParseJson<Record<string, any>>(doc.reactionsJson, {});
   const { reactions, deleteAfterViewing, expiredBy } = splitReactionsAndMeta(rawReactions);
-  const hasAttachment = Boolean(parsedAttachment && (parsedAttachment.url || parsedAttachment.snap?.isSnap));
+  const hasAttachment = Boolean(
+    parsedAttachment &&
+      (parsedAttachment.url ||
+        parsedAttachment.snap?.isSnap ||
+        parsedAttachment.rss?.isRss ||
+        parsedAttachment.bot?.isBot)
+  );
   const type: ChatMessage['type'] =
     doc.type === 'image' || doc.type === 'file' || doc.type === 'audio' ? doc.type : 'text';
   return {
@@ -174,10 +182,41 @@ function mapProfilePost(doc: AnyRecord): ProfilePost {
   };
 }
 
+function mapUserStatus(doc: AnyRecord): UserStatus {
+  const parsedMedia = safeParseJson<MessageAttachment | undefined>(doc.attachmentJson, undefined);
+  const reactions = safeParseJson<Record<string, string[]>>(doc.reactionsJson, {});
+  const likes = Array.isArray(reactions.like) ? reactions.like.map(String).filter(Boolean) : [];
+  const viewedBy = parseStringArray(doc.readBy);
+  const createdAt = String(doc.createdAt || doc.$createdAt || new Date().toISOString());
+  const createdMs = new Date(createdAt).getTime();
+  const expiresAt = new Date(
+    (Number.isFinite(createdMs) ? createdMs : Date.now()) + STATUS_TTL_MS
+  ).toISOString();
+  const rawBg = String(doc.replyPreview || 'obsidian') as StatusBgKey;
+  return {
+    id: doc.$id,
+    authorId: String(doc.senderId || ''),
+    authorName: String(doc.senderName || 'User'),
+    caption: String(doc.text || ''),
+    media: parsedMedia && parsedMedia.url ? parsedMedia : undefined,
+    bgColor: rawBg || 'obsidian',
+    viewedBy,
+    likes,
+    createdAt,
+    expiresAt,
+  };
+}
+
 function previewText(input: { type: string; text: string; attachment?: MessageAttachment; deleted?: boolean }): string {
   if (input.deleted) return 'This message was deleted';
   if (input.attachment?.snap?.isSnap) {
     return input.attachment.snap.mediaKind === 'video' ? 'Snap video' : 'Snap photo';
+  }
+  if (input.attachment?.rss?.isRss) {
+    return input.attachment.rss.title || input.text || 'New RSS article';
+  }
+  if (input.attachment?.bot?.isBot) {
+    return input.text.slice(0, 120) || `${input.attachment.bot.botName} replied`;
   }
   if (input.type === 'image') return input.text ? `Photo · ${input.text}` : 'Photo';
   if (input.type === 'audio') return 'Voice message';
@@ -262,14 +301,17 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
   const tablesDB = new TablesDB(client);
   const databases = new Databases(client);
   const storage = new Storage(client);
-  const realtime = new Realtime(client);
 
   let currentUser: ChatUser | null = null;
-  let subscription: RealtimeSubscription | null = null;
   let activeCallbacks: RealtimeCallbacks | null = null;
+  let rtSocket: WebSocket | null = null;
+  let rtHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let rtRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let rtSubSeq = 0;
   let realtimeStarted = false;
   let realtimeErrorCount = 0;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let followSyncChain: Promise<unknown> = Promise.resolve();
   let isDisposed = false;
   let useTablesApi = true;
   let hasConversationsTable = Boolean(config.conversationsCollectionId.trim());
@@ -347,16 +389,46 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     }, 6000);
   }
 
+  function clearRealtimeTimers() {
+    if (rtHeartbeatTimer) {
+      clearInterval(rtHeartbeatTimer);
+      rtHeartbeatTimer = null;
+    }
+    if (rtRetryTimer) {
+      clearTimeout(rtRetryTimer);
+      rtRetryTimer = null;
+    }
+  }
+
+  function closeRealtimeSocket() {
+    if (rtHeartbeatTimer) {
+      clearInterval(rtHeartbeatTimer);
+      rtHeartbeatTimer = null;
+    }
+    if (rtSocket) {
+      const ws = rtSocket;
+      rtSocket = null;
+      // Detach handlers first so closing a CONNECTING socket never emits a phantom error
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close(1000);
+        }
+      } catch {
+        // Ignore close errors
+      }
+    }
+  }
+
   function stopRealtime() {
     stopPolling();
+    clearRealtimeTimers();
     realtimeStarted = false;
     realtimeErrorCount = 0;
-    if (subscription) {
-      const sub = subscription;
-      subscription = null;
-      sub.unsubscribe().catch(() => {});
-    }
-    realtime.disconnect().catch(() => {});
+    closeRealtimeSocket();
   }
 
   function handleRealtimeEvent(event: { events?: string[]; payload?: AnyRecord }) {
@@ -415,6 +487,19 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         }
         return;
       }
+      if (doc.conversationId === STATUSES_CONV_ID) {
+        if (isDeleteEvent || doc.deleted) {
+          cbs.onStatusDelete?.(doc.$id);
+        } else {
+          const mappedStatus = mapUserStatus(doc);
+          if (new Date(mappedStatus.expiresAt).getTime() > Date.now()) {
+            cbs.onStatusUpsert?.(mappedStatus);
+          } else {
+            cbs.onStatusDelete?.(doc.$id);
+          }
+        }
+        return;
+      }
 
       const m = mapMessage(doc);
       if (isDeleteEvent) {
@@ -448,47 +533,11 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     }
   }
 
-  let realtimeHandlersBound = false;
-  function ensureRealtimeStarted() {
-    if (isDisposed || !currentUser || !activeCallbacks || realtimeStarted) return;
-    realtimeStarted = true;
-    realtimeErrorCount = 0;
-
-    if (!realtimeHandlersBound) {
-      realtimeHandlersBound = true;
-      realtime.onOpen(() => {
-        if (isDisposed || !activeCallbacks) return;
-        realtimeErrorCount = 0;
-        stopPolling();
-        activeCallbacks.onConnectionChange(true);
-      });
-      realtime.onClose(() => {
-        if (isDisposed || !activeCallbacks) return;
-        if (!pollTimer) activeCallbacks.onConnectionChange(false);
-      });
-      realtime.onError(() => {
-        if (isDisposed) return;
-        realtimeErrorCount += 1;
-        if (realtimeErrorCount >= 2) {
-          // Stop noisy infinite reconnect loops and gracefully fall back to REST polling
-          realtimeStarted = false;
-          if (subscription) {
-            const sub = subscription;
-            subscription = null;
-            sub.unsubscribe().catch(() => {});
-          }
-          realtime.disconnect().catch(() => {});
-          startPollingFallback();
-        } else {
-          activeCallbacks?.onConnectionChange(false);
-        }
-      });
-    }
-
-    const channels: (string | ReturnType<typeof Channel.prototype.row>)[] = useTablesApi
+  function getRealtimeChannels(): string[] {
+    const channels: string[] = useTablesApi
       ? [
-          Channel.tablesdb(config.databaseId).table(config.profilesCollectionId).row(),
-          Channel.tablesdb(config.databaseId).table(config.messagesCollectionId).row(),
+          String(Channel.tablesdb(config.databaseId).table(config.profilesCollectionId).row()),
+          String(Channel.tablesdb(config.databaseId).table(config.messagesCollectionId).row()),
         ]
       : [
           `databases.${config.databaseId}.collections.${config.profilesCollectionId}.documents`,
@@ -498,32 +547,127 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     if (config.conversationsCollectionId.trim()) {
       channels.push(
         useTablesApi
-          ? Channel.tablesdb(config.databaseId).table(config.conversationsCollectionId).row()
+          ? String(Channel.tablesdb(config.databaseId).table(config.conversationsCollectionId).row())
           : `databases.${config.databaseId}.collections.${config.conversationsCollectionId}.documents`
       );
     }
+    return channels;
+  }
 
-    realtime
-      .subscribe<AnyRecord>(channels as any, handleRealtimeEvent)
-      .then((sub) => {
-        if (isDisposed || !currentUser || !realtimeStarted) {
-          sub.unsubscribe().catch(() => {});
-        } else {
-          subscription = sub;
-          activeCallbacks?.onConnectionChange(true);
+  function getRealtimeUrl(): string {
+    const base = config.endpoint
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/^https:\/\//i, 'wss://')
+      .replace(/^http:\/\//i, 'ws://');
+    return `${base}/realtime?project=${encodeURIComponent(config.projectId.trim())}`;
+  }
+
+  function handleRealtimeFailure() {
+    if (isDisposed || !currentUser || !activeCallbacks) return;
+    closeRealtimeSocket();
+    realtimeStarted = false;
+    realtimeErrorCount += 1;
+    // Always keep REST polling running seamlessly when WebSocket is unavailable
+    startPollingFallback();
+    if (realtimeErrorCount <= 1 && !rtRetryTimer) {
+      rtRetryTimer = setTimeout(() => {
+        rtRetryTimer = null;
+        if (!isDisposed && currentUser && activeCallbacks && !realtimeStarted) {
+          ensureRealtimeStarted();
         }
-      })
-      .catch(() => {
-        if (isDisposed) return;
-        realtimeErrorCount += 1;
-        if (realtimeErrorCount >= 2) {
-          realtimeStarted = false;
-          realtime.disconnect().catch(() => {});
-          startPollingFallback();
-        } else {
-          activeCallbacks?.onConnectionChange(false);
+      }, 5000);
+    }
+  }
+
+  function ensureRealtimeStarted() {
+    if (isDisposed || !currentUser || !activeCallbacks || realtimeStarted) return;
+    if (typeof WebSocket === 'undefined') {
+      startPollingFallback();
+      return;
+    }
+
+    realtimeStarted = true;
+    closeRealtimeSocket();
+
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(getRealtimeUrl());
+    } catch {
+      handleRealtimeFailure();
+      return;
+    }
+    rtSocket = ws;
+    const channels = getRealtimeChannels();
+
+    ws.onopen = () => {
+      if (isDisposed || ws !== rtSocket) return;
+      if (rtHeartbeatTimer) clearInterval(rtHeartbeatTimer);
+      rtHeartbeatTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          } catch {
+            // Ignore transient send error
+          }
         }
-      });
+      }, 20000);
+    };
+
+    ws.onmessage = (ev) => {
+      if (isDisposed || ws !== rtSocket || typeof ev.data !== 'string') return;
+      let packet: { type?: string; data?: any };
+      try {
+        packet = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+
+      if (packet.type === 'connected') {
+        realtimeErrorCount = 0;
+        stopPolling();
+        rtSubSeq += 1;
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'subscribe',
+              data: [
+                {
+                  subscriptionId: `relay-sub-${rtSubSeq}`,
+                  channels,
+                  queries: [],
+                },
+              ],
+            })
+          );
+        } catch {
+          handleRealtimeFailure();
+          return;
+        }
+        activeCallbacks?.onConnectionChange(true);
+        return;
+      }
+
+      if (packet.type === 'event' && packet.data) {
+        handleRealtimeEvent(packet.data);
+      }
+    };
+
+    ws.onerror = () => {
+      if (isDisposed || ws !== rtSocket) return;
+      handleRealtimeFailure();
+    };
+
+    ws.onclose = (ev) => {
+      if (isDisposed || ws !== rtSocket) return;
+      if (ev.code === 1000) {
+        rtSocket = null;
+        realtimeStarted = false;
+        if (!pollTimer) activeCallbacks?.onConnectionChange(false);
+        return;
+      }
+      handleRealtimeFailure();
+    };
   }
 
   function loadLocalPrefs(): Record<string, { pinned?: boolean; muted?: boolean; archived?: boolean }> {
@@ -680,7 +824,8 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
 
   function buildDerivedConversation(convId: string, convMessages: ChatMessage[], meId: string): ChatConversation {
     const sorted = [...convMessages].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    const last = sorted[sorted.length - 1];
+    const chatOnly = sorted.filter((m) => !m.attachment?.snap?.isSnap);
+    const last = chatOnly[chatOnly.length - 1];
     const parsedPair = parseDirectParticipantsFromConvId(convId);
     const participantSet = new Set<string>(parsedPair || [meId]);
     for (const m of sorted) {
@@ -853,7 +998,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         const allMsgRows = await listRows(config.messagesCollectionId, [Query.limit(200)]);
         const byConv = new Map<string, ChatMessage[]>();
         for (const row of allMsgRows) {
-          if (row.conversationId === PROFILE_POSTS_CONV_ID) continue;
+          if (row.conversationId === PROFILE_POSTS_CONV_ID || row.conversationId === STATUSES_CONV_ID) continue;
           const mapped = mapMessage(row);
           const pair = parseDirectParticipantsFromConvId(mapped.conversationId);
           const involvesMe =
@@ -1134,62 +1279,151 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       return mapped;
     },
 
+    async createRssConversation(title, feedUrl, participantIds) {
+      if (!currentUser) throw new Error('Not signed in.');
+      if (!hasConversationsTable || !config.conversationsCollectionId.trim()) {
+        throw new Error('Conversations table is required in Appwrite to create RSS feed groups.');
+      }
+      const cleanUrl = feedUrl.trim();
+      if (!/^https?:\/\/.+/i.test(cleanUrl)) {
+        throw new Error('Enter a valid RSS feed URL.');
+      }
+      const cleanTitle = title.trim() || 'RSS Feed';
+      const members = Array.from(new Set([currentUser.id, ...participantIds]));
+      const now = new Date().toISOString();
+      const created = await writeRowResilient('create', config.conversationsCollectionId, ID.unique(), {
+        type: 'group',
+        title: cleanTitle,
+        description: cleanUrl,
+        avatarUrl: '',
+        participantIds: members,
+        directKey: 'rss',
+        createdBy: currentUser.id,
+        lastMessageText: 'RSS Bot connected',
+        lastMessageSenderId: currentUser.id,
+        lastMessageAt: now,
+        lastMessageStatus: 'sent',
+        pinnedBy: [],
+        mutedBy: [],
+        archivedBy: [],
+        typingJson: '{}',
+      });
+      const mapped = mapConversation(created);
+      conversationsCache.set(mapped.id, mapped);
+      return mapped;
+    },
+
+    async createBotConversation(title, configJson, participantIds) {
+      if (!currentUser) throw new Error('Not signed in.');
+      if (!hasConversationsTable || !config.conversationsCollectionId.trim()) {
+        throw new Error('Conversations table is required in Appwrite to create AI Bot chats.');
+      }
+      if (/sk-[a-zA-Z0-9_-]{16,}|AIza[a-zA-Z0-9_-]{20,}/i.test(configJson)) {
+        throw new Error('API keys cannot be stored in conversation metadata.');
+      }
+      const cleanTitle = title.trim() || 'AI Bot';
+      const members = Array.from(new Set([currentUser.id, ...participantIds]));
+      const now = new Date().toISOString();
+      const created = await writeRowResilient('create', config.conversationsCollectionId, ID.unique(), {
+        type: 'group',
+        title: cleanTitle,
+        description: configJson.slice(0, 2000),
+        avatarUrl: '',
+        participantIds: members,
+        directKey: 'bot',
+        createdBy: currentUser.id,
+        lastMessageText: 'AI Bot connected',
+        lastMessageSenderId: currentUser.id,
+        lastMessageAt: now,
+        lastMessageStatus: 'sent',
+        pinnedBy: [],
+        mutedBy: [],
+        archivedBy: [],
+        typingJson: '{}',
+      });
+      const mapped = mapConversation(created);
+      conversationsCache.set(mapped.id, mapped);
+      return mapped;
+    },
+
     async getFollowedThreadIds() {
       const storageKey = `relay_followed_threads_${config.projectId}_${currentUser?.id || 'anon'}`;
-      try {
-        const prefs = await account.getPrefs<{ followedThreadIds?: unknown }>();
-        const list = Array.isArray(prefs?.followedThreadIds)
-          ? prefs.followedThreadIds.map(String).filter(Boolean)
-          : [];
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(list));
-        } catch {
-          // Ignore storage error
-        }
-        return list;
-      } catch {
+      const readLocal = (): string[] => {
         try {
           const cached = JSON.parse(localStorage.getItem(storageKey) || '[]');
-          return Array.isArray(cached) ? cached.map(String).filter(Boolean) : [];
+          return Array.isArray(cached) ? Array.from(new Set(cached.map(String).filter(Boolean))) : [];
         } catch {
           return [];
         }
+      };
+      try {
+        const prefs = await account.getPrefs<{ followedThreadIds?: unknown }>();
+        if (Array.isArray(prefs?.followedThreadIds)) {
+          const list = Array.from(new Set(prefs.followedThreadIds.map(String).filter(Boolean)));
+          try {
+            localStorage.setItem(storageKey, JSON.stringify(list));
+          } catch {
+            // Ignore storage error
+          }
+          return list;
+        }
+        // Key missing in Appwrite prefs — preserve local cache instead of wiping to []
+        return readLocal();
+      } catch {
+        return readLocal();
       }
     },
 
     async setThreadFollowed(threadId, followed) {
       const storageKey = `relay_followed_threads_${config.projectId}_${currentUser?.id || 'anon'}`;
-      let existingPrefs: Record<string, any> = {};
-      try {
-        existingPrefs = (await account.getPrefs()) || {};
-      } catch {
-        existingPrefs = {};
-      }
-      const currentList = Array.isArray(existingPrefs.followedThreadIds)
-        ? existingPrefs.followedThreadIds.map(String).filter(Boolean)
-        : (() => {
-            try {
-              const cached = JSON.parse(localStorage.getItem(storageKey) || '[]');
-              return Array.isArray(cached) ? cached.map(String).filter(Boolean) : [];
-            } catch {
-              return [];
-            }
-          })();
-      const set = new Set<string>(currentList);
-      if (followed) set.add(threadId);
-      else set.delete(threadId);
-      const next = Array.from(set);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Ignore
-      }
-      try {
-        await account.updatePrefs({ ...existingPrefs, followedThreadIds: next });
-      } catch (err) {
-        console.warn('Could not sync followed threads to Appwrite prefs:', err);
-      }
-      return next;
+      const readLocal = (): string[] => {
+        try {
+          const cached = JSON.parse(localStorage.getItem(storageKey) || '[]');
+          return Array.isArray(cached) ? Array.from(new Set(cached.map(String).filter(Boolean))) : [];
+        } catch {
+          return [];
+        }
+      };
+      // Run mutations sequentially via a shared promise chain on the client instance
+      const run = async () => {
+        const localSet = new Set<string>(readLocal());
+        if (followed) localSet.add(threadId);
+        else localSet.delete(threadId);
+        const optimisticNext = Array.from(localSet);
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(optimisticNext));
+        } catch {
+          // Ignore
+        }
+
+        let existingPrefs: Record<string, any> = {};
+        try {
+          existingPrefs = (await account.getPrefs()) || {};
+        } catch {
+          existingPrefs = {};
+        }
+        const serverSet = new Set<string>(
+          Array.isArray(existingPrefs.followedThreadIds)
+            ? existingPrefs.followedThreadIds.map(String).filter(Boolean)
+            : optimisticNext
+        );
+        if (followed) serverSet.add(threadId);
+        else serverSet.delete(threadId);
+        const next = Array.from(serverSet);
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        try {
+          await account.updatePrefs({ ...existingPrefs, followedThreadIds: next });
+        } catch {
+          // Local cache remains authoritative if prefs update fails
+        }
+        return next;
+      };
+      const queued = (followSyncChain = followSyncChain.then(run, run));
+      return queued;
     },
 
     async toggleConversationPref(conversationId, field, active) {
@@ -1237,10 +1471,16 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       const now = new Date().toISOString();
       const rowId = input.id.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 36) || ID.unique();
       try {
+        const isRssBot = Boolean(input.attachment?.rss?.isRss);
+        const isAiBot = Boolean(input.attachment?.bot?.isBot);
         const created = await writeRowResilient('create', config.messagesCollectionId, rowId, {
           conversationId: input.conversationId,
           senderId: currentUser.id,
-          senderName: currentUser.name,
+          senderName: isRssBot
+            ? input.attachment!.rss!.sourceName || currentUser.name
+            : isAiBot
+              ? input.attachment!.bot!.botName || 'AI Bot'
+              : currentUser.name,
           text: input.text,
           type: input.type,
           attachmentJson: input.attachment ? JSON.stringify(input.attachment) : '',
@@ -1248,7 +1488,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           replyPreview: input.replyPreview || '',
           replySenderName: input.replySenderName || '',
           reactionsJson:
-            input.type === 'text' && input.deleteAfterViewing === false
+            isRssBot || isAiBot || (input.type === 'text' && input.deleteAfterViewing === false)
               ? JSON.stringify({ __keep: true })
               : '{}',
           readBy: [currentUser.id],
@@ -1260,23 +1500,26 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         const mapped = mapMessage(created);
         messagesCache.set(mapped.id, mapped);
 
-        if (hasConversationsTable && config.conversationsCollectionId.trim()) {
-          await updateRow(config.conversationsCollectionId, input.conversationId, {
-            lastMessageText: previewText(mapped),
-            lastMessageSenderId: currentUser.id,
-            lastMessageAt: now,
-            lastMessageStatus: 'sent',
-          });
-        } else {
-          const conv = conversationsCache.get(input.conversationId);
-          if (conv) {
-            conversationsCache.set(conv.id, {
-              ...conv,
+        // Keep Snaps strictly out of main chat previews — they are viewed on the profile icon
+        if (!mapped.attachment?.snap?.isSnap) {
+          if (hasConversationsTable && config.conversationsCollectionId.trim()) {
+            await updateRow(config.conversationsCollectionId, input.conversationId, {
               lastMessageText: previewText(mapped),
               lastMessageSenderId: currentUser.id,
               lastMessageAt: now,
               lastMessageStatus: 'sent',
             });
+          } else {
+            const conv = conversationsCache.get(input.conversationId);
+            if (conv) {
+              conversationsCache.set(conv.id, {
+                ...conv,
+                lastMessageText: previewText(mapped),
+                lastMessageSenderId: currentUser.id,
+                lastMessageAt: now,
+                lastMessageStatus: 'sent',
+              });
+            }
           }
         }
         return mapped;
@@ -1351,7 +1594,10 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     async markConversationRead(conversationId) {
       if (!currentUser) return;
       const unread = Array.from(messagesCache.values()).filter(
-        (m) => m.conversationId === conversationId && !m.readBy.includes(currentUser!.id)
+        (m) =>
+          m.conversationId === conversationId &&
+          !m.attachment?.snap?.isSnap &&
+          !m.readBy.includes(currentUser!.id)
       );
       if (unread.length === 0) return;
       for (const m of unread) {
@@ -1594,6 +1840,121 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         });
       } catch (err) {
         throw friendlyAppwriteError(err, 'Deleting post');
+      }
+    },
+
+    async listStatuses() {
+      try {
+        const rows = await listRows(config.messagesCollectionId, [
+          Query.equal('conversationId', STATUSES_CONV_ID),
+          Query.limit(100),
+        ]);
+        const now = Date.now();
+        return rows
+          .filter((r) => !r.deleted)
+          .map(mapUserStatus)
+          .filter((s) => new Date(s.expiresAt).getTime() > now)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      } catch (err) {
+        console.warn('Could not load statuses:', err);
+        return [];
+      }
+    },
+
+    async createStatus({ caption, file, bgColor = 'obsidian' }) {
+      if (!currentUser) throw new Error('Not signed in.');
+      const cleanCaption = caption.trim();
+      if (!cleanCaption && !file) {
+        throw new Error('Add a photo, video, or write a status update.');
+      }
+      let media: MessageAttachment | undefined;
+      if (file) {
+        if (!config.bucketId.trim()) {
+          throw new Error('Add a Storage Bucket ID in Appwrite Settings to share media status.');
+        }
+        try {
+          const uploaded = await storage.createFile(config.bucketId, ID.unique(), file);
+          const url = storage.getFileView(config.bucketId, uploaded.$id);
+          media = {
+            id: uploaded.$id,
+            name: file.name || 'status-media',
+            mimeType: file.type || 'image/jpeg',
+            size: file.size,
+            url,
+          };
+        } catch (err) {
+          throw friendlyAppwriteError(err, 'Uploading status media');
+        }
+      }
+      const now = new Date().toISOString();
+      try {
+        const created = await writeRowResilient('create', config.messagesCollectionId, ID.unique(), {
+          conversationId: STATUSES_CONV_ID,
+          senderId: currentUser.id,
+          senderName: currentUser.name,
+          text: cleanCaption,
+          type: media ? (media.mimeType.startsWith('image/') ? 'image' : 'file') : 'text',
+          attachmentJson: media ? JSON.stringify(media) : '',
+          replyToId: '',
+          replyPreview: bgColor,
+          replySenderName: '',
+          reactionsJson: JSON.stringify({ like: [] }),
+          readBy: [currentUser.id],
+          starredBy: [],
+          edited: false,
+          deleted: false,
+          createdAt: now,
+        });
+        return mapUserStatus(created);
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Sharing status');
+      }
+    },
+
+    async markStatusViewed(statusId) {
+      if (!currentUser) return null;
+      try {
+        const doc = await getRow(config.messagesCollectionId, statusId);
+        const existing = parseStringArray(doc.readBy);
+        if (existing.includes(currentUser.id)) return mapUserStatus(doc);
+        const updated = await updateRow(config.messagesCollectionId, statusId, {
+          readBy: Array.from(new Set([...existing, currentUser.id])),
+        });
+        return mapUserStatus(updated);
+      } catch (err) {
+        console.warn('Could not mark status viewed:', err);
+        return null;
+      }
+    },
+
+    async toggleLikeStatus(statusId) {
+      if (!currentUser) return null;
+      try {
+        const doc = await getRow(config.messagesCollectionId, statusId);
+        const reactions = safeParseJson<Record<string, string[]>>(doc.reactionsJson, {});
+        const set = new Set<string>(Array.isArray(reactions.like) ? reactions.like.map(String) : []);
+        if (set.has(currentUser.id)) set.delete(currentUser.id);
+        else set.add(currentUser.id);
+        const updated = await updateRow(config.messagesCollectionId, statusId, {
+          reactionsJson: JSON.stringify({ ...reactions, like: Array.from(set) }),
+        });
+        return mapUserStatus(updated);
+      } catch (err) {
+        console.warn('Could not toggle like on status:', err);
+        return null;
+      }
+    },
+
+    async deleteStatus(statusId) {
+      if (!currentUser) return;
+      try {
+        await updateRow(config.messagesCollectionId, statusId, {
+          deleted: true,
+          text: '',
+          attachmentJson: '',
+        });
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Deleting status');
       }
     },
 

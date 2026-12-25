@@ -1,11 +1,15 @@
 import { useRef, useState } from 'react';
 import {
+  AlertCircle,
   Ban,
+  Bot,
   Camera,
   Check,
   CheckCheck,
   Clock,
+  Copy,
   Download,
+  ExternalLink,
   FileText,
   Flame,
   Pause,
@@ -13,6 +17,7 @@ import {
   Play,
   Reply,
   RotateCcw,
+  Rss,
   SmilePlus,
   Star,
   Trash2,
@@ -91,23 +96,23 @@ function AudioBubblePlayer({ url, duration, isOwn }: { url: string; duration?: n
       <button
         type="button"
         onClick={togglePlay}
-        className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+        className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 transition-colors active:scale-95 ${
           isOwn
-            ? 'bg-[#008069] dark:bg-[#00A884] text-white dark:text-[#0B141A]'
-            : 'bg-[#008069]/12 dark:bg-[#00A884]/20 text-[#008069] dark:text-[#00A884]'
+            ? 'bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117]'
+            : 'bg-[#0284C7]/12 dark:bg-[#00F2FE]/15 text-[#0284C7] dark:text-[#00F2FE]'
         }`}
         aria-label={playing ? 'Pause voice note' : 'Play voice note'}
       >
-        {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+        {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
       </button>
       <div className="flex-1 min-w-0 space-y-1">
-        <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
+        <div className="h-1 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden">
           <div
-            className="h-full bg-[#008069] dark:bg-[#00A884] transition-all duration-100"
+            className="h-full bg-[#0284C7] dark:bg-[#00F2FE] transition-all duration-100"
             style={{ width: `${Math.min(100, progress)}%` }}
           />
         </div>
-        <div className="text-[11px] font-mono tabular-nums text-[#667781] dark:text-[#AEBAC1]">
+        <div className="text-[10.5px] font-mono tabular-nums text-[#57606A] dark:text-[#8B949E]">
           {formatDuration(playing ? currentTime : total)}
         </div>
       </div>
@@ -134,6 +139,7 @@ export function MessageBubble({
   onOpenSnap,
 }: MessageBubbleProps) {
   const [reactOpen, setReactOpen] = useState(false);
+  const [copiedBot, setCopiedBot] = useState(false);
 
   const isStarred = message.starredBy.includes(currentUserId);
   const readByOthersCount = message.readBy.filter((uid) => uid !== message.senderId).length;
@@ -141,10 +147,15 @@ export function MessageBubble({
   const isDelivered = readByOthersCount > 0 || !message.pending;
   const reactionsEntries = Object.entries(message.reactions).filter(([, ids]) => ids.length > 0);
   const snapMeta = message.attachment?.snap?.isSnap ? message.attachment.snap : null;
+  const rssMeta = message.attachment?.rss?.isRss ? message.attachment.rss : null;
+  const botMeta = message.attachment?.bot?.isBot ? message.attachment.bot : null;
+  const alignOwn = isOwn && !botMeta;
   const isExpiredText = Boolean(message.deleted && message.expiredBy && message.expiredBy.length > 0);
   const isEphemeralText = Boolean(
     !message.deleted &&
       !snapMeta &&
+      !rssMeta &&
+      !botMeta &&
       message.type === 'text' &&
       message.deleteAfterViewing !== false
   );
@@ -153,21 +164,21 @@ export function MessageBubble({
     <div
       id={`msg-${message.id}`}
       className={`group flex w-full px-3 sm:px-6 md:px-10 ${showTail ? 'mt-2.5' : 'mt-0.5'} ${
-        isOwn ? 'justify-end' : 'justify-start'
+        alignOwn ? 'justify-end' : 'justify-start'
       } ${isHighlighted ? 'message-flash rounded-lg' : ''}`}
     >
-      <div className={`relative max-w-[82%] sm:max-w-[68%] lg:max-w-[58%] flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}>
+      <div className={`relative max-w-[82%] sm:max-w-[68%] lg:max-w-[58%] flex flex-col ${alignOwn ? 'items-end' : 'items-start'}`}>
         {/* Hover Action Toolbar */}
         {!message.deleted && (
           <div
-            className={`absolute top-1 z-20 flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-white dark:bg-[#233138] border border-[#E9EDEF] dark:border-[#2F3B43] shadow-sm transition-opacity ${
+            className={`absolute top-0.5 z-20 flex items-center gap-0.5 p-0.5 rounded-lg bg-white dark:bg-[#1F2937] border border-black/[0.08] dark:border-white/[0.1] shadow-md transition-opacity ${
               reactOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-            } ${isOwn ? 'right-full mr-1.5' : 'left-full ml-1.5'}`}
+            } ${alignOwn ? 'right-full mr-1.5' : 'left-full ml-1.5'}`}
           >
             <button
               type="button"
               onClick={() => setReactOpen((v) => !v)}
-              className="h-7 w-7 rounded flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-[#F0F2F5] dark:hover:bg-[#2F3B43]"
+              className="h-7 w-7 rounded flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#30363D]"
               title="React"
               aria-label="React to message"
             >
@@ -176,7 +187,7 @@ export function MessageBubble({
             <button
               type="button"
               onClick={() => onReply(message)}
-              className="h-7 w-7 rounded flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-[#F0F2F5] dark:hover:bg-[#2F3B43]"
+              className="h-7 w-7 rounded flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#30363D]"
               title="Reply"
               aria-label="Reply to message"
             >
@@ -185,8 +196,8 @@ export function MessageBubble({
             <button
               type="button"
               onClick={() => onStar(message.id)}
-              className={`h-7 w-7 rounded flex items-center justify-center hover:bg-[#F0F2F5] dark:hover:bg-[#2F3B43] ${
-                isStarred ? 'text-[#D97706]' : 'text-[#54656F] dark:text-[#AEBAC1]'
+              className={`h-7 w-7 rounded flex items-center justify-center hover:bg-[#F0F3F6] dark:hover:bg-[#30363D] ${
+                isStarred ? 'text-[#D97706]' : 'text-[#57606A] dark:text-[#8B949E]'
               }`}
               title={isStarred ? 'Unstar' : 'Star'}
               aria-label="Star message"
@@ -197,7 +208,7 @@ export function MessageBubble({
               <button
                 type="button"
                 onClick={() => onEdit(message)}
-                className="h-7 w-7 rounded flex items-center justify-center text-[#54656F] dark:text-[#AEBAC1] hover:bg-[#F0F2F5] dark:hover:bg-[#2F3B43]"
+                className="h-7 w-7 rounded flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#30363D]"
                 title="Edit"
                 aria-label="Edit message"
               >
@@ -221,8 +232,8 @@ export function MessageBubble({
         {/* Quick Reactions Popover */}
         {reactOpen && !message.deleted && (
           <div
-            className={`absolute -top-11 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-white dark:bg-[#233138] border border-[#E9EDEF] dark:border-[#2F3B43] shadow-lg ${
-              isOwn ? 'right-0' : 'left-0'
+            className={`panel-enter absolute -top-11 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-white dark:bg-[#1F2937] border border-black/[0.08] dark:border-white/[0.1] shadow-lg ${
+              alignOwn ? 'right-0' : 'left-0'
             }`}
           >
             {QUICK_REACTIONS.map((emoji) => (
@@ -233,7 +244,7 @@ export function MessageBubble({
                   onReact(message.id, emoji);
                   setReactOpen(false);
                 }}
-                className="h-7 w-7 rounded-full text-base flex items-center justify-center hover:bg-[#F0F2F5] dark:hover:bg-[#2F3B43] transition-transform hover:scale-110"
+                className="h-7 w-7 rounded-full text-base flex items-center justify-center hover:bg-[#F0F3F6] dark:hover:bg-[#30363D] transition-transform hover:scale-110"
               >
                 {emoji}
               </button>
@@ -243,20 +254,20 @@ export function MessageBubble({
 
         {/* Main Bubble */}
         <div
-          className={`relative rounded-xl px-3 pt-2 pb-1.5 shadow-[0_1px_0.5px_rgba(11,20,26,0.09)] text-[14.5px] leading-[1.42] ${
-            isOwn
-              ? 'bg-[#D9FDD3] dark:bg-[#005C4B] text-[#111B21] dark:text-[#E9EDEF]'
-              : 'bg-white dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF]'
-          } ${showTail && isOwn ? 'rounded-tr-[4px]' : ''} ${showTail && !isOwn ? 'rounded-tl-[4px]' : ''}`}
+          className={`relative rounded-2xl px-3.5 pt-2 pb-1.5 text-[14px] leading-[1.48] border ${
+            alignOwn
+              ? 'bg-[#E0F2FE] dark:bg-[#102A36] border-[#BAE6FD]/80 dark:border-[#00F2FE]/20 text-[#0D1117] dark:text-[#F0F6FC]'
+              : 'bg-white dark:bg-[#161B22] border-black/[0.07] dark:border-white/[0.07] text-[#0D1117] dark:text-[#F0F6FC]'
+          } ${showTail && alignOwn ? 'rounded-tr-[5px]' : ''} ${showTail && !alignOwn ? 'rounded-tl-[5px]' : ''}`}
         >
-          {isGroup && showSenderName && !isOwn && !message.deleted && (
+          {isGroup && showSenderName && !alignOwn && !botMeta && !message.deleted && (
             <div className={`text-xs font-semibold mb-0.5 ${getSenderNameColor(message.senderId)}`}>
               {message.senderName}
             </div>
           )}
 
           {message.deleted ? (
-            <div className="flex items-center gap-1.5 italic text-[#667781] dark:text-[#8696A0] text-[13.5px] pr-12">
+            <div className="flex items-center gap-1.5 italic text-[#6E7781] dark:text-[#8B949E] text-[13.5px] pr-12">
               {isExpiredText ? (
                 <>
                   <Flame className="h-3.5 w-3.5 shrink-0 text-rose-500/80" />
@@ -311,7 +322,7 @@ export function MessageBubble({
                       <div className="text-[13.5px] font-semibold leading-tight">
                         Sent Snap {isVideoSnap ? 'video' : 'photo'}
                       </div>
-                      <div className="text-[11.5px] text-[#667781] dark:text-[#AEBAC1] truncate">
+                      <div className="text-[11.5px] text-[#6E7781] dark:text-[#8B949E] truncate">
                         {statusLabel}
                         {hasUrl ? ' · Tap to preview' : ' · Expired'}
                       </div>
@@ -347,7 +358,7 @@ export function MessageBubble({
                       >
                         New Snap
                       </div>
-                      <div className="text-[11.5px] text-[#667781] dark:text-[#AEBAC1]">
+                      <div className="text-[11.5px] text-[#6E7781] dark:text-[#8B949E]">
                         {isVideoSnap ? 'Video' : 'Photo'} · Tap to view
                       </div>
                     </div>
@@ -363,10 +374,10 @@ export function MessageBubble({
                         <SnapIcon className="h-4 w-4" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-[#54656F] dark:text-[#AEBAC1] leading-tight">
+                        <div className="text-[13px] font-semibold text-[#57606A] dark:text-[#8B949E] leading-tight">
                           Opened
                         </div>
-                        <div className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                        <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">
                           1 replay left
                         </div>
                       </div>
@@ -384,12 +395,122 @@ export function MessageBubble({
               }
 
               return (
-                <div className="flex items-center gap-2.5 min-w-[190px] py-0.5 pr-10 text-[#667781] dark:text-[#8696A0]">
+                <div className="flex items-center gap-2.5 min-w-[190px] py-0.5 pr-10 text-[#6E7781] dark:text-[#8B949E]">
                   <Flame className="h-4 w-4 shrink-0 opacity-65" />
                   <span className="text-[13px] italic">Snap disappeared</span>
                 </div>
               );
             })()
+          ) : rssMeta ? (
+            <div className="w-full min-w-[230px] max-w-[360px] space-y-2 pr-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                <Rss className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{rssMeta.sourceName}</span>
+                {rssMeta.pubDate && (
+                  <span className="font-normal text-[#6E7781] dark:text-[#8B949E] truncate">
+                    · {(() => {
+                      const d = new Date(rssMeta.pubDate);
+                      return Number.isNaN(d.getTime())
+                        ? ''
+                        : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                    })()}
+                  </span>
+                )}
+              </div>
+              {rssMeta.imageUrl && (
+                <a
+                  href={rssMeta.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block rounded-lg overflow-hidden bg-black/5 max-h-44"
+                >
+                  <img
+                    src={rssMeta.imageUrl}
+                    alt={rssMeta.title}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    className="w-full h-40 object-cover"
+                  />
+                </a>
+              )}
+              <a
+                href={rssMeta.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block text-[14.5px] font-semibold leading-snug text-[#0D1117] dark:text-[#F0F6FC] hover:text-amber-600 dark:hover:text-amber-400 transition-colors"
+              >
+                {rssMeta.title}
+              </a>
+              {rssMeta.summary && (
+                <p className="text-[12.5px] leading-relaxed text-[#57606A] dark:text-[#8B949E] line-clamp-3">
+                  {rssMeta.summary}
+                </p>
+              )}
+              <a
+                href={rssMeta.link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-amber-700 dark:text-amber-400 hover:underline pt-0.5"
+              >
+                <span>Read article</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          ) : botMeta ? (
+            <div className="w-full min-w-[200px] max-w-[460px] space-y-2 pr-1">
+              <div className="flex items-center justify-between gap-3">
+                <div
+                  className={`flex items-center gap-1.5 text-[11px] font-semibold min-w-0 ${
+                    botMeta.isError
+                      ? 'text-rose-500 dark:text-rose-400'
+                      : 'text-[#0284C7] dark:text-[#00F2FE]'
+                  }`}
+                >
+                  {botMeta.isError ? (
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Bot className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">{botMeta.botName}</span>
+                  {(botMeta.toolName || botMeta.model) && (
+                    <span className="font-mono font-normal text-[10.5px] text-[#6E7781] dark:text-[#8B949E] truncate">
+                      · {botMeta.toolName || botMeta.model}
+                    </span>
+                  )}
+                </div>
+                {message.text && !botMeta.isError && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(message.text).catch(() => {});
+                      setCopiedBot(true);
+                      setTimeout(() => setCopiedBot(false), 1400);
+                    }}
+                    title="Copy response"
+                    aria-label="Copy bot response"
+                    className="h-6 w-6 rounded flex items-center justify-center text-[#6E7781] dark:text-[#8B949E] hover:bg-black/[0.06] dark:hover:bg-white/10 shrink-0 transition-colors"
+                  >
+                    {copiedBot ? <Check className="h-3 w-3 text-[#10B981]" /> : <Copy className="h-3 w-3" />}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2 text-[13.5px] leading-relaxed text-[#0D1117] dark:text-[#F0F6FC] whitespace-pre-wrap break-words">
+                {message.text.split(/(```[\s\S]*?```)/g).map((segment, idx) => {
+                  if (segment.startsWith('```') && segment.endsWith('```')) {
+                    const inner = segment.slice(3, -3).replace(/^[a-zA-Z0-9_-]+\n/, '');
+                    return (
+                      <pre
+                        key={idx}
+                        className="p-2.5 rounded-lg bg-[#0D1117] text-[#E6EDF3] text-[12px] font-mono overflow-x-auto relay-scroll border border-white/[0.08]"
+                      >
+                        <code>{inner}</code>
+                      </pre>
+                    );
+                  }
+                  return <span key={idx}>{segment}</span>;
+                })}
+              </div>
+            </div>
           ) : (
             <>
               {/* Reply quote block (neutral surface tint, no thick left stripe) */}
@@ -399,10 +520,10 @@ export function MessageBubble({
                   onClick={() => onJumpTo(message.replyToId!)}
                   className="w-full text-left mb-1.5 px-2.5 py-1.5 rounded-lg bg-black/[0.05] dark:bg-black/20 hover:bg-black/[0.08] dark:hover:bg-black/30 transition-colors"
                 >
-                  <div className="text-[11px] font-semibold text-[#008069] dark:text-[#00C29A] truncate">
+                  <div className="text-[11px] font-semibold text-[#0284C7] dark:text-[#00F2FE] truncate">
                     {message.replySenderName || 'Reply'}
                   </div>
-                  <div className="text-xs text-[#54656F] dark:text-[#AEBAC1] truncate">
+                  <div className="text-xs text-[#57606A] dark:text-[#8B949E] truncate">
                     {message.replyPreview}
                   </div>
                 </button>
@@ -442,16 +563,16 @@ export function MessageBubble({
                   download={message.attachment.name}
                   className="flex items-center gap-3 p-2.5 mb-1 rounded-lg bg-black/[0.045] dark:bg-black/20 hover:bg-black/[0.08] transition-colors min-w-[210px]"
                 >
-                  <div className="h-9 w-9 rounded-lg bg-[#008069]/15 dark:bg-[#00A884]/20 text-[#008069] dark:text-[#00A884] flex items-center justify-center shrink-0">
+                  <div className="h-9 w-9 rounded-lg bg-[#0284C7]/15 dark:bg-[#00F2FE]/20 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
                     <FileText className="h-4.5 w-4.5" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium truncate">{message.attachment.name}</div>
-                    <div className="text-[11px] tabular-nums text-[#667781] dark:text-[#AEBAC1]">
+                    <div className="text-[11px] tabular-nums text-[#6E7781] dark:text-[#8B949E]">
                       {formatFileSize(message.attachment.size)}
                     </div>
                   </div>
-                  <Download className="h-4 w-4 text-[#667781] dark:text-[#AEBAC1] shrink-0" />
+                  <Download className="h-4 w-4 text-[#6E7781] dark:text-[#8B949E] shrink-0" />
                 </a>
               )}
 
@@ -465,7 +586,7 @@ export function MessageBubble({
           )}
 
           {/* Timestamp + Receipts */}
-          <div className="flex items-center justify-end gap-1 mt-0.5 -mb-0.5 text-[11px] font-mono tabular-nums text-[#667781] dark:text-[#AEBAC1] select-none float-right">
+          <div className="flex items-center justify-end gap-1 mt-0.5 -mb-0.5 text-[11px] font-mono tabular-nums text-[#6E7781] dark:text-[#8B949E] select-none float-right">
             {isEphemeralText && (
               <span title="Disappears after viewing" className="inline-flex items-center opacity-55">
                 <Flame className="h-2.5 w-2.5 text-rose-500 dark:text-rose-400" />
@@ -480,7 +601,7 @@ export function MessageBubble({
               message.pending ? (
                 <Clock className="h-3 w-3 opacity-70" />
               ) : isRead ? (
-                <CheckCheck className="h-3.5 w-3.5 text-[#53BDEB]" aria-label="Read" />
+                <CheckCheck className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#00F2FE]" aria-label="Read" />
               ) : isDelivered ? (
                 <CheckCheck className="h-3.5 w-3.5 opacity-75" aria-label="Delivered" />
               ) : (
@@ -503,8 +624,8 @@ export function MessageBubble({
                   onClick={() => onReact(message.id, emoji)}
                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs shadow-sm border transition-colors ${
                     mine
-                      ? 'bg-[#D9FDD3] dark:bg-[#005C4B] border-[#008069]/30 dark:border-[#00A884]/40 text-[#111B21] dark:text-white'
-                      : 'bg-white dark:bg-[#233138] border-[#E9EDEF] dark:border-[#2F3B43] text-[#111B21] dark:text-[#E9EDEF]'
+                      ? 'bg-[#E0F2FE] dark:bg-[#102A36] border-[#0284C7]/30 dark:border-[#00F2FE]/40 text-[#0D1117] dark:text-white'
+                      : 'bg-white dark:bg-[#1F2937] border-[#E1E6EB] dark:border-white/[0.1] text-[#0D1117] dark:text-[#F0F6FC]'
                   }`}
                 >
                   <span>{emoji}</span>

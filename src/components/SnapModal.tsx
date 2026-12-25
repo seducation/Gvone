@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Camera,
+  Check,
   Flame,
   ImagePlus,
   Loader2,
@@ -19,6 +20,14 @@ import { Avatar } from './Avatar';
 const PHOTO_SNAP_DURATION_MS = 10000;
 const MAX_SNAP_BYTES = 10 * 1024 * 1024;
 
+export interface SnapRecipientOption {
+  id: string;
+  title: string;
+  subtitle?: string;
+  peer?: ChatUser;
+  isGroup?: boolean;
+}
+
 export interface SnapModalProps {
   open: boolean;
   mode: 'view' | 'send';
@@ -27,8 +36,16 @@ export interface SnapModalProps {
   currentUserId: string;
   snapMessage?: ChatMessage | null;
   isReplayView?: boolean;
+  autoStartCamera?: boolean;
+  recipientOptions?: SnapRecipientOption[];
+  initialSelectedConvIds?: string[];
   onClose: () => void;
-  onSendSnap: (file: File, mediaKind: 'image' | 'video', caption: string) => Promise<void>;
+  onSendSnap: (
+    file: File,
+    mediaKind: 'image' | 'video',
+    caption: string,
+    targetConvIds?: string[]
+  ) => Promise<void>;
   onRecordView: (messageId: string, action: 'view' | 'replay') => Promise<ChatMessage | null>;
   onSwitchToSend: () => void;
   onSwitchToReplay: (message: ChatMessage) => void;
@@ -42,6 +59,9 @@ export function SnapModal({
   currentUserId,
   snapMessage,
   isReplayView = false,
+  autoStartCamera = false,
+  recipientOptions,
+  initialSelectedConvIds,
   onClose,
   onSendSnap,
   onRecordView,
@@ -61,6 +81,8 @@ export function SnapModal({
   const [viewedDone, setViewedDone] = useState(false);
   const [viewRecordedFor, setViewRecordedFor] = useState<string | null>(null);
   const [latestSnapMsg, setLatestSnapMsg] = useState<ChatMessage | null>(snapMessage || null);
+  const [selectedRecipientIds, setSelectedRecipientIds] = useState<string[]>([]);
+  const showRecipientPicker = Boolean(recipientOptions && recipientOptions.length > 0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoPreviewRef = useRef<HTMLVideoElement>(null);
@@ -88,15 +110,31 @@ export function SnapModal({
       setProgress(0);
       setViewedDone(false);
       setViewRecordedFor(null);
+      setSelectedRecipientIds([]);
       if (timerRef.current) clearInterval(timerRef.current);
       return;
+    }
+    if (mode === 'send') {
+      if (initialSelectedConvIds && initialSelectedConvIds.length > 0) {
+        setSelectedRecipientIds(initialSelectedConvIds);
+      } else if (recipientOptions && recipientOptions.length === 1) {
+        setSelectedRecipientIds([recipientOptions[0].id]);
+      } else {
+        setSelectedRecipientIds([]);
+      }
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, mode, onClose]);
+
+  useEffect(() => {
+    if (!open || mode !== 'send' || !autoStartCamera || selectedFile) return;
+    startCamera(facingMode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mode, autoStartCamera]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -222,17 +260,34 @@ export function SnapModal({
     setSelectedFile(file);
   };
 
+  const toggleRecipient = (convId: string) => {
+    setSelectedRecipientIds((prev) =>
+      prev.includes(convId) ? prev.filter((id) => id !== convId) : [...prev, convId]
+    );
+    setError(null);
+  };
+
   const handleSend = async () => {
     if (!selectedFile) {
       setError('Capture or choose a photo or video first.');
       return;
     }
+    if (showRecipientPicker && selectedRecipientIds.length === 0) {
+      setError('Pick at least one chat or friend to send this Snap to.');
+      return;
+    }
     setSending(true);
     setError(null);
     try {
-      await onSendSnap(selectedFile, mediaKind, caption.trim());
+      await onSendSnap(
+        selectedFile,
+        mediaKind,
+        caption.trim(),
+        showRecipientPicker ? selectedRecipientIds : undefined
+      );
       setSelectedFile(null);
       setCaption('');
+      setSelectedRecipientIds([]);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send Snap.');
@@ -287,7 +342,7 @@ export function SnapModal({
                   {isSender ? 'Your Snap' : snapMessage.senderName}
                 </div>
                 <div className="text-[11px] text-white/80 drop-shadow">
-                  {isReplayView ? 'Replay · 2 of 2' : isSender ? 'Preview' : 'View once · 1 of 1'}{' '}
+                  {isReplayView ? 'Replay · 2 of 2' : isSender ? 'Sent Snap · Preview' : 'View once · 1 of 1'}{' '}
                   · {formatSidebarTimestamp(snapMessage.createdAt)}
                 </div>
               </div>
@@ -399,7 +454,7 @@ export function SnapModal({
                 className="h-8 px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <Camera className="h-3.5 w-3.5" />
-                <span>Snap back</span>
+                <span>{isSender ? 'New Snap' : 'Snap back'}</span>
               </button>
             </div>
           )}
@@ -424,14 +479,22 @@ export function SnapModal({
         {/* Top Bar */}
         <div className="px-4 py-3.5 flex items-center justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent z-20 text-white">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Avatar
-              name={conversationTitle}
-              seed={peerUser?.id || conversationTitle}
-              src={peerUser?.avatarUrl || ''}
-              size="sm"
-            />
+            {showRecipientPicker ? (
+              <div className="h-8 w-8 rounded-full bg-[#FFFC00] text-black flex items-center justify-center shrink-0">
+                <Camera className="h-4 w-4" strokeWidth={2.2} />
+              </div>
+            ) : (
+              <Avatar
+                name={conversationTitle}
+                seed={peerUser?.id || conversationTitle}
+                src={peerUser?.avatarUrl || ''}
+                size="sm"
+              />
+            )}
             <div className="min-w-0">
-              <div className="text-sm font-semibold truncate">Snap to {conversationTitle}</div>
+              <div className="text-sm font-semibold truncate">
+                {showRecipientPicker ? 'Snap Camera' : `Snap to ${conversationTitle}`}
+              </div>
               <div className="text-[11px] text-white/75 inline-flex items-center gap-1">
                 <Flame className="h-3 w-3 text-rose-400" />
                 <span>View once · up to 2x with replay</span>
@@ -546,9 +609,53 @@ export function SnapModal({
           />
         </div>
 
-        {/* Bottom Caption + Send Controls */}
+        {/* Bottom Caption + Recipient Picker + Send Controls */}
         {previewUrl && (
           <div className="px-4 py-3.5 bg-[#0E1318] border-t border-white/10 space-y-2.5">
+            {showRecipientPicker && recipientOptions && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-white/70">
+                  <span>Send to</span>
+                  {selectedRecipientIds.length > 0 && (
+                    <span className="text-[#FFFC00] font-medium">
+                      {selectedRecipientIds.length} selected
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {recipientOptions.map((opt) => {
+                    const checked = selectedRecipientIds.includes(opt.id);
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => toggleRecipient(opt.id)}
+                        className={`shrink-0 inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-xs transition-colors ${
+                          checked
+                            ? 'bg-[#FFFC00] text-black border-[#FFFC00] font-semibold'
+                            : 'bg-white/10 text-white border-white/15 hover:bg-white/15'
+                        }`}
+                      >
+                        <span className="relative">
+                          <Avatar
+                            name={opt.title}
+                            seed={opt.peer?.id || opt.id}
+                            src={opt.peer?.avatarUrl || ''}
+                            size="xs"
+                          />
+                          {checked && (
+                            <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full bg-black text-[#FFFC00] flex items-center justify-center">
+                              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                            </span>
+                          )}
+                        </span>
+                        <span className="max-w-[96px] truncate">{opt.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {error && <p className="text-xs text-rose-400">{error}</p>}
             <input
               type="text"
@@ -565,6 +672,9 @@ export function SnapModal({
                   setSelectedFile(null);
                   setCaption('');
                   setError(null);
+                  if (autoStartCamera) {
+                    startCamera(facingMode);
+                  }
                 }}
                 className="h-9 px-3.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-medium transition-colors"
               >
@@ -573,11 +683,21 @@ export function SnapModal({
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={sending}
-                className="h-9 px-5 rounded-full bg-[#FFFC00] hover:opacity-90 text-black text-xs font-bold inline-flex items-center gap-1.5 transition-opacity disabled:opacity-60"
+                disabled={sending || (showRecipientPicker && selectedRecipientIds.length === 0)}
+                className="h-9 px-5 rounded-full bg-[#FFFC00] hover:opacity-90 text-black text-xs font-bold inline-flex items-center gap-1.5 transition-opacity disabled:opacity-50"
               >
                 {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                <span>{sending ? 'Sending...' : 'Send Snap'}</span>
+                <span>
+                  {sending
+                    ? 'Sending...'
+                    : showRecipientPicker
+                      ? selectedRecipientIds.length === 0
+                        ? 'Select chat'
+                        : selectedRecipientIds.length === 1
+                          ? 'Send Snap'
+                          : `Send (${selectedRecipientIds.length})`
+                      : 'Send Snap'}
+                </span>
               </button>
             </div>
           </div>

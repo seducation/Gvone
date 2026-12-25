@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -55,6 +56,26 @@ interface StoredSnapMeta {
   replayedBy?: string[];
 }
 
+interface StoredRssMeta {
+  isRss: true;
+  guid: string;
+  title: string;
+  link: string;
+  summary: string;
+  sourceName: string;
+  imageUrl?: string;
+  pubDate?: string;
+}
+
+interface StoredBotMeta {
+  isBot: true;
+  provider: 'gemini' | 'openai' | 'mcp';
+  botName: string;
+  model?: string;
+  toolName?: string;
+  isError?: boolean;
+}
+
 interface StoredAttachment {
   id: string;
   name: string;
@@ -63,6 +84,8 @@ interface StoredAttachment {
   url: string;
   duration?: number;
   snap?: StoredSnapMeta;
+  rss?: StoredRssMeta;
+  bot?: StoredBotMeta;
 }
 
 interface StoredMessage {
@@ -96,11 +119,25 @@ interface StoredPost {
   createdAt: string;
 }
 
+interface StoredStatus {
+  id: string;
+  authorId: string;
+  authorName: string;
+  caption: string;
+  media?: StoredAttachment;
+  bgColor?: string;
+  viewedBy: string[];
+  likes: string[];
+  createdAt: string;
+  expiresAt: string;
+}
+
 interface StoreState {
   users: StoredUser[];
   conversations: StoredConversation[];
   messages: StoredMessage[];
   posts: StoredPost[];
+  statuses: StoredStatus[];
 }
 
 function loadStore(): StoreState {
@@ -112,12 +149,13 @@ function loadStore(): StoreState {
         conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
         posts: Array.isArray(parsed.posts) ? parsed.posts : [],
+        statuses: Array.isArray(parsed.statuses) ? parsed.statuses : [],
       };
     }
   } catch (err) {
     console.error('Failed to read relay store, starting fresh:', err);
   }
-  return { users: [], conversations: [], messages: [], posts: [] };
+  return { users: [], conversations: [], messages: [], posts: [], statuses: [] };
 }
 
 const store = loadStore();
@@ -198,6 +236,12 @@ function computeMessagePreview(msg: { type: string; text: string; attachment?: S
   if (msg.attachment?.snap?.isSnap) {
     return msg.attachment.snap.mediaKind === 'video' ? 'Snap video' : 'Snap photo';
   }
+  if (msg.attachment?.rss?.isRss) {
+    return msg.attachment.rss.title || msg.text || 'New RSS article';
+  }
+  if (msg.attachment?.bot?.isBot) {
+    return msg.text.slice(0, 120) || `${msg.attachment.bot.botName} replied`;
+  }
   if (msg.type === 'image') return msg.text ? `Photo · ${msg.text}` : 'Photo';
   if (msg.type === 'audio') return 'Voice message';
   if (msg.type === 'file') return msg.attachment?.name || 'Document';
@@ -234,6 +278,698 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, connectedClients: socketUsers.size });
+  });
+
+  function decodeXmlEntities(input: string): string {
+    return input
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const code = Number(dec);
+        return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code < 0x10ffff ? String.fromCodePoint(code) : '';
+      });
+  }
+
+  function stripHtmlTags(raw: string): string {
+    return decodeXmlEntities(raw)
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function extractTagText(block: string, tagName: string): string {
+    const escaped = tagName.replace(':', '\\:');
+    const re = new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i');
+    const m = block.match(re);
+    return m ? decodeXmlEntities(m[1]).trim() : '';
+  }
+
+  function extractFirstImageUrl(block: string, rawDescription: string): string | undefined {
+    const mediaMatch =
+      block.match(/<media:(?:content|thumbnail)[^>]*\burl=["']([^"']+)["']/i) ||
+      block.match(/<enclosure[^>]*\btype=["']image\/[^"']*["'][^>]*\burl=["']([^"']+)["']/i) ||
+      block.match(/<enclosure[^>]*\burl=["']([^"']+)["'][^>]*\btype=["']image\/[^"']*["']/i);
+    if (mediaMatch?.[1] && /^https?:\/\//i.test(mediaMatch[1])) return mediaMatch[1];
+    const decodedDesc = decodeXmlEntities(rawDescription);
+    const imgMatch = decodedDesc.match(/<img[^>]*\bsrc=["'](https?:\/\/[^"']+)["']/i);
+    return imgMatch?.[1];
+  }
+
+  function isSafeExternalUrl(raw: string): URL | null {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^\[?(?:fc|fd|fe80)/i.test(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  }
+
+  function parseRssOrAtom(xml: string, fallbackUrl: string) {
+    const items: Array<{
+      guid: string;
+      title: string;
+      link: string;
+      summary: string;
+      imageUrl?: string;
+      pubDate?: string;
+    }> = [];
+
+    const isAtom = /<feed[\s>]/i.test(xml) && /<entry[\s>]/i.test(xml);
+    const feedTitle = stripHtmlTags(extractTagText(xml.split(/<(?:item|entry)[\s>]/i)[0] || xml, 'title')) || fallbackUrl;
+
+    if (isAtom) {
+      const entries = xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
+      for (const entry of entries.slice(0, 20)) {
+        const title = stripHtmlTags(extractTagText(entry, 'title'));
+        const altLink =
+          entry.match(/<link[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i)?.[1] ||
+          entry.match(/<link[^>]*href=["']([^"']+)["']/i)?.[1] ||
+          '';
+        const link = decodeXmlEntities(altLink).trim();
+        const rawSummary = extractTagText(entry, 'summary') || extractTagText(entry, 'content');
+        const summary = stripHtmlTags(rawSummary).slice(0, 280);
+        const pubDate = extractTagText(entry, 'published') || extractTagText(entry, 'updated') || undefined;
+        const guid = stripHtmlTags(extractTagText(entry, 'id')) || link || title;
+        const imageUrl = extractFirstImageUrl(entry, rawSummary);
+        if (!title && !summary) continue;
+        items.push({
+          guid: guid.slice(0, 240),
+          title: (title || 'Untitled article').slice(0, 220),
+          link: /^https?:\/\//i.test(link) ? link : fallbackUrl,
+          summary,
+          imageUrl,
+          pubDate,
+        });
+      }
+    } else {
+      const rssItems = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) || [];
+      for (const entry of rssItems.slice(0, 20)) {
+        const title = stripHtmlTags(extractTagText(entry, 'title'));
+        const rawLink = stripHtmlTags(extractTagText(entry, 'link'));
+        const rawDesc = extractTagText(entry, 'description') || extractTagText(entry, 'content:encoded');
+        const summary = stripHtmlTags(rawDesc).slice(0, 280);
+        const pubDate = stripHtmlTags(extractTagText(entry, 'pubDate')) || undefined;
+        const guid = stripHtmlTags(extractTagText(entry, 'guid')) || rawLink || title;
+        const imageUrl = extractFirstImageUrl(entry, rawDesc);
+        if (!title && !summary) continue;
+        items.push({
+          guid: guid.slice(0, 240),
+          title: (title || 'Untitled article').slice(0, 220),
+          link: /^https?:\/\//i.test(rawLink) ? rawLink : fallbackUrl,
+          summary,
+          imageUrl,
+          pubDate,
+        });
+      }
+    }
+
+    return { feedTitle: feedTitle.slice(0, 100), items };
+  }
+
+  app.post('/api/rss/fetch', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const safeUrl = isSafeExternalUrl(rawUrl);
+    if (!safeUrl) {
+      res.status(400).json({ error: 'Enter a valid public http:// or https:// RSS feed URL.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+    try {
+      const response = await fetch(safeUrl.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'RelayRSSBot/1.0 (+https://relay.local)',
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+        },
+      });
+      if (!response.ok) {
+        res.status(502).json({ error: `RSS server returned HTTP ${response.status}.` });
+        return;
+      }
+      const xml = (await response.text()).slice(0, 2 * 1024 * 1024);
+      if (!/<(?:rss|feed|rdf:RDF|channel)[\s>]/i.test(xml)) {
+        res.status(400).json({ error: 'That URL does not look like a valid RSS or Atom feed.' });
+        return;
+      }
+      const parsed = parseRssOrAtom(xml, safeUrl.toString());
+      res.json({
+        ok: true,
+        feedTitle: parsed.feedTitle,
+        feedUrl: safeUrl.toString(),
+        items: parsed.items,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'RSS feed timed out. Please try again.'
+          : 'Could not reach that RSS feed URL.';
+      res.status(502).json({ error: msg });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  function redactSecret(message: string, ...secrets: (string | undefined)[]): string {
+    let out = message || 'Bot request failed.';
+    for (const s of secrets) {
+      if (s && s.length >= 6) {
+        out = out.split(s).join('[redacted]');
+      }
+    }
+    return out.slice(0, 320);
+  }
+
+  function buildMcpHeaders(apiKey?: string, sessionId?: string): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      'User-Agent': 'RelayMCPBot/1.0',
+    };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    if (sessionId) {
+      headers['Mcp-Session-Id'] = sessionId;
+    }
+    return headers;
+  }
+
+  async function parseMcpResponse(response: Response): Promise<{ json: any; sessionId?: string }> {
+    const sessionId = response.headers.get('mcp-session-id') || undefined;
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const raw = (await response.text()).slice(0, 1024 * 1024);
+    if (!raw.trim()) return { json: null, sessionId };
+    if (contentType.includes('text/event-stream') || /^event:|^data:/m.test(raw)) {
+      const dataLines = raw
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trim())
+        .filter(Boolean);
+      for (let i = dataLines.length - 1; i >= 0; i--) {
+        try {
+          const parsed = JSON.parse(dataLines[i]);
+          if (parsed && (parsed.result !== undefined || parsed.error !== undefined)) {
+            return { json: parsed, sessionId };
+          }
+        } catch {
+          // Continue scanning SSE events
+        }
+      }
+      throw new Error('MCP server returned an unreadable event stream.');
+    }
+    try {
+      return { json: JSON.parse(raw), sessionId };
+    } catch {
+      throw new Error('MCP server did not return valid JSON-RPC.');
+    }
+  }
+
+  async function mcpRpcCall(
+    endpoint: string,
+    method: string,
+    params: Record<string, unknown> | undefined,
+    id: number | null,
+    apiKey?: string,
+    sessionId?: string
+  ): Promise<{ result: any; sessionId?: string }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const body: Record<string, unknown> = { jsonrpc: '2.0', method };
+      if (params !== undefined) body.params = params;
+      if (id !== null) body.id = id;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: buildMcpHeaders(apiKey, sessionId),
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`MCP server returned HTTP ${res.status}.`);
+      }
+      if (id === null) {
+        return { result: null, sessionId: res.headers.get('mcp-session-id') || sessionId };
+      }
+      const parsed = await parseMcpResponse(res);
+      if (parsed.json?.error) {
+        const msg =
+          typeof parsed.json.error?.message === 'string'
+            ? parsed.json.error.message
+            : 'MCP server returned an error.';
+        throw new Error(msg);
+      }
+      return { result: parsed.json?.result ?? null, sessionId: parsed.sessionId || sessionId };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function initMcpAndListTools(endpoint: string, apiKey?: string) {
+    let sessionId: string | undefined;
+    let serverName: string | undefined;
+    try {
+      const init = await mcpRpcCall(
+        endpoint,
+        'initialize',
+        {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'RelayChatBot', version: '1.0.0' },
+        },
+        1,
+        apiKey
+      );
+      sessionId = init.sessionId;
+      serverName =
+        typeof init.result?.serverInfo?.name === 'string' ? init.result.serverInfo.name : undefined;
+      await mcpRpcCall(endpoint, 'notifications/initialized', undefined, null, apiKey, sessionId).catch(
+        () => {}
+      );
+    } catch {
+      // Some stateless MCP servers accept direct tools/list without initialize
+    }
+    const list = await mcpRpcCall(endpoint, 'tools/list', {}, 2, apiKey, sessionId);
+    const rawTools = Array.isArray(list.result?.tools) ? list.result.tools : [];
+    const tools = rawTools
+      .filter((t: any) => t && typeof t.name === 'string')
+      .slice(0, 40)
+      .map((t: any) => ({
+        name: String(t.name).slice(0, 80),
+        description: typeof t.description === 'string' ? t.description.slice(0, 320) : '',
+        inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined,
+      }));
+    return { serverName, tools, sessionId };
+  }
+
+  function formatMcpToolContent(result: any): string {
+    if (!result) return '(Empty response from MCP tool)';
+    if (Array.isArray(result.content)) {
+      const parts = result.content
+        .map((c: any) => {
+          if (c?.type === 'text' && typeof c.text === 'string') return c.text;
+          if (c?.type === 'resource' && typeof c.resource?.text === 'string') return c.resource.text;
+          return JSON.stringify(c);
+        })
+        .filter(Boolean);
+      if (parts.length > 0) return parts.join('\n\n').slice(0, 4000);
+    }
+    if (typeof result === 'string') return result.slice(0, 4000);
+    return JSON.stringify(result, null, 2).slice(0, 4000);
+  }
+
+  async function runGeminiChat(input: {
+    apiKey: string;
+    model?: string;
+    systemPrompt?: string;
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  }): Promise<{ text: string; model: string }> {
+    const model = (input.model || 'gemini-helium').trim() || 'gemini-helium';
+    const ai = new GoogleGenAI({
+      apiKey: input.apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const history = input.messages.slice(-16).filter((m) => m.content.trim());
+    if (history.length === 0) throw new Error('Message cannot be empty.');
+    const interactionInput =
+      history.length === 1 && history[0].role === 'user'
+        ? history[0].content
+        : history.map((m) =>
+            m.role === 'assistant'
+              ? { type: 'model_output' as const, content: [{ type: 'text' as const, text: m.content }] }
+              : { type: 'user_input' as const, content: [{ type: 'text' as const, text: m.content }] }
+          );
+    const interaction = await ai.interactions.create({
+      model,
+      input: interactionInput,
+      system_instruction: input.systemPrompt || undefined,
+      store: false,
+    });
+    const text = (interaction.output_text || '').trim();
+    if (!text) {
+      throw new Error('Gemini returned an empty response.');
+    }
+    return { text: text.slice(0, 4000), model };
+  }
+
+  async function runOpenAiChat(input: {
+    apiKey: string;
+    model?: string;
+    endpoint?: string;
+    systemPrompt?: string;
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  }): Promise<{ text: string; model: string }> {
+    const model = (input.model || 'gpt-4o-mini').trim() || 'gpt-4o-mini';
+    const baseRaw = (input.endpoint || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    const safeBase = isSafeExternalUrl(baseRaw);
+    if (!safeBase) {
+      throw new Error('Enter a valid public http:// or https:// API base URL.');
+    }
+    const apiUrl = safeBase.pathname.endsWith('/chat/completions')
+      ? safeBase.toString()
+      : `${safeBase.toString().replace(/\/+$/, '')}/chat/completions`;
+
+    const history = input.messages.slice(-16).filter((m) => m.content.trim());
+    if (history.length === 0) throw new Error('Message cannot be empty.');
+    const payloadMessages = [
+      ...(input.systemPrompt ? [{ role: 'system', content: input.systemPrompt }] : []),
+      ...history.map((m) => ({ role: m.role, content: m.content })),
+    ];
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${input.apiKey}`,
+        },
+        body: JSON.stringify({ model, messages: payloadMessages }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const data: any = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const msg =
+          typeof data?.error?.message === 'string'
+            ? data.error.message
+            : `API returned HTTP ${response.status}.`;
+        throw new Error(msg);
+      }
+      const text = String(data?.choices?.[0]?.message?.content || '').trim();
+      if (!text) throw new Error('Model returned an empty response.');
+      return { text: text.slice(0, 4000), model: String(data?.model || model) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  app.post('/api/bot/mcp/tools', async (req, res) => {
+    const rawEndpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : undefined;
+    const safeUrl = isSafeExternalUrl(rawEndpoint);
+    if (!safeUrl) {
+      res.status(400).json({ error: 'Enter a valid public http:// or https:// MCP server URL.' });
+      return;
+    }
+    try {
+      const { serverName, tools } = await initMcpAndListTools(safeUrl.toString(), apiKey);
+      res.json({ ok: true, serverName, tools });
+    } catch (err) {
+      const rawMsg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'MCP server timed out.'
+            : err.message
+          : 'Could not connect to MCP server.';
+      res.status(502).json({ error: redactSecret(rawMsg, apiKey) });
+    }
+  });
+
+  app.post('/api/bot/chat', async (req, res) => {
+    const provider = req.body?.provider;
+    const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const model = typeof req.body?.model === 'string' ? req.body.model.trim() : undefined;
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : undefined;
+    const systemPrompt =
+      typeof req.body?.systemPrompt === 'string' ? req.body.systemPrompt.trim().slice(0, 1200) : undefined;
+    const rawMessages: unknown[] = Array.isArray(req.body?.messages) ? req.body.messages : [];
+    const messages = rawMessages
+      .filter(
+        (m: any) =>
+          m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
+      )
+      .map((m: any) => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content.slice(0, 4000),
+      }))
+      .slice(-20);
+
+    const mcpRouterProvider =
+      req.body?.mcpRouterProvider === 'openai'
+        ? 'openai'
+        : req.body?.mcpRouterProvider === 'gemini'
+          ? 'gemini'
+          : undefined;
+    const mcpRouterApiKey =
+      typeof req.body?.mcpRouterApiKey === 'string' ? req.body.mcpRouterApiKey.trim() : '';
+    const mcpRouterModel =
+      typeof req.body?.mcpRouterModel === 'string' ? req.body.mcpRouterModel.trim() : undefined;
+
+    try {
+      if (provider === 'gemini') {
+        if (!apiKey) {
+          res.status(400).json({ error: 'Add your Gemini API key to talk to this bot.' });
+          return;
+        }
+        const out = await runGeminiChat({ apiKey, model, systemPrompt, messages });
+        res.json({ ok: true, text: out.text, model: out.model });
+        return;
+      }
+
+      if (provider === 'openai') {
+        if (!apiKey) {
+          res.status(400).json({ error: 'Add your OpenAI / ChatGPT API key to talk to this bot.' });
+          return;
+        }
+        const out = await runOpenAiChat({ apiKey, model, endpoint, systemPrompt, messages });
+        res.json({ ok: true, text: out.text, model: out.model });
+        return;
+      }
+
+      if (provider === 'mcp') {
+        const safeUrl = endpoint ? isSafeExternalUrl(endpoint) : null;
+        if (!safeUrl) {
+          res.status(400).json({ error: 'Enter a valid public http:// or https:// MCP server URL.' });
+          return;
+        }
+        const mcpUrl = safeUrl.toString();
+        const explicitTool =
+          req.body?.toolCall && typeof req.body.toolCall.name === 'string'
+            ? {
+                name: req.body.toolCall.name.trim(),
+                arguments:
+                  req.body.toolCall.arguments && typeof req.body.toolCall.arguments === 'object'
+                    ? req.body.toolCall.arguments
+                    : {},
+              }
+            : null;
+
+        if (explicitTool) {
+          const { sessionId } = await initMcpAndListTools(mcpUrl, apiKey || undefined);
+          const called = await mcpRpcCall(
+            mcpUrl,
+            'tools/call',
+            { name: explicitTool.name, arguments: explicitTool.arguments },
+            3,
+            apiKey || undefined,
+            sessionId
+          );
+          res.json({
+            ok: true,
+            text: formatMcpToolContent(called.result),
+            toolName: explicitTool.name,
+          });
+          return;
+        }
+
+        const { serverName, tools, sessionId } = await initMcpAndListTools(
+          mcpUrl,
+          apiKey || undefined
+        );
+        const latestUserText =
+          [...messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+
+        if (tools.length === 0) {
+          res.json({
+            ok: true,
+            text: `Connected to ${serverName || safeUrl.hostname}, but this MCP server exposed no tools.`,
+            tools: [],
+          });
+          return;
+        }
+
+        // If user also configured a Gemini or OpenAI router key, let the model pick and run a tool
+        if (mcpRouterProvider && mcpRouterApiKey) {
+          const toolCatalog = tools
+            .map(
+              (t: { name: string; description: string; inputSchema?: Record<string, unknown> }) =>
+                `- ${t.name}: ${t.description || 'No description'} | schema: ${JSON.stringify(
+                  t.inputSchema || {}
+                ).slice(0, 320)}`
+            )
+            .join('\n');
+          const routerSystem =
+            `You are an MCP tool router. Available tools:\n${toolCatalog}\n\n` +
+            `Return ONLY valid JSON with no markdown: either {"action":"call","tool":"<exact_tool_name>","arguments":{...}} ` +
+            `or {"action":"reply","text":"<direct answer if no tool is needed>"}.`;
+          const routerInput = [
+            { role: 'user' as const, content: latestUserText || 'List what you can help with.' },
+          ];
+          const decisionRaw =
+            mcpRouterProvider === 'openai'
+              ? (
+                  await runOpenAiChat({
+                    apiKey: mcpRouterApiKey,
+                    model: mcpRouterModel || 'gpt-4o-mini',
+                    systemPrompt: routerSystem,
+                    messages: routerInput,
+                  })
+                ).text
+              : (
+                  await runGeminiChat({
+                    apiKey: mcpRouterApiKey,
+                    model: mcpRouterModel || 'gemini-helium',
+                    systemPrompt: routerSystem,
+                    messages: routerInput,
+                  })
+                ).text;
+
+          const cleanedJson = decisionRaw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+          let decision: any = null;
+          try {
+            decision = JSON.parse(cleanedJson);
+          } catch {
+            decision = null;
+          }
+
+          if (decision?.action === 'call' && typeof decision.tool === 'string') {
+            const matched = tools.find((t: { name: string }) => t.name === decision.tool);
+            if (matched) {
+              const called = await mcpRpcCall(
+                mcpUrl,
+                'tools/call',
+                {
+                  name: matched.name,
+                  arguments:
+                    decision.arguments && typeof decision.arguments === 'object'
+                      ? decision.arguments
+                      : {},
+                },
+                3,
+                apiKey || undefined,
+                sessionId
+              );
+              const toolOutput = formatMcpToolContent(called.result);
+              const summaryPrompt = `Tool "${matched.name}" returned:\n${toolOutput}\n\nAnswer the user concisely based on this output.`;
+              const summarized =
+                mcpRouterProvider === 'openai'
+                  ? await runOpenAiChat({
+                      apiKey: mcpRouterApiKey,
+                      model: mcpRouterModel || 'gpt-4o-mini',
+                      systemPrompt,
+                      messages: [
+                        { role: 'user', content: latestUserText },
+                        { role: 'assistant', content: `Called tool ${matched.name}` },
+                        { role: 'user', content: summaryPrompt },
+                      ],
+                    })
+                  : await runGeminiChat({
+                      apiKey: mcpRouterApiKey,
+                      model: mcpRouterModel || 'gemini-helium',
+                      systemPrompt,
+                      messages: [
+                        { role: 'user', content: latestUserText },
+                        { role: 'assistant', content: `Called tool ${matched.name}` },
+                        { role: 'user', content: summaryPrompt },
+                      ],
+                    });
+              res.json({
+                ok: true,
+                text: summarized.text,
+                model: summarized.model,
+                toolName: matched.name,
+                tools,
+              });
+              return;
+            }
+          }
+          if (decision?.action === 'reply' && typeof decision.text === 'string') {
+            res.json({ ok: true, text: decision.text.slice(0, 4000), tools });
+            return;
+          }
+        }
+
+        // Direct fallback when no router model key is attached: match common chat/query tool
+        const chatTool = tools.find((t: { name: string }) =>
+          /^(chat|ask|query|prompt|message|search|answer)$/i.test(t.name)
+        );
+        if (chatTool && latestUserText && !/^\/tools\b/i.test(latestUserText)) {
+          const props = (chatTool.inputSchema as any)?.properties || {};
+          const firstKey =
+            Object.keys(props).find((k) =>
+              /^(query|message|prompt|question|text|input|q)$/i.test(k)
+            ) || Object.keys(props)[0];
+          const args = firstKey ? { [firstKey]: latestUserText } : {};
+          const called = await mcpRpcCall(
+            mcpUrl,
+            'tools/call',
+            { name: chatTool.name, arguments: args },
+            3,
+            apiKey || undefined,
+            sessionId
+          );
+          res.json({
+            ok: true,
+            text: formatMcpToolContent(called.result),
+            toolName: chatTool.name,
+            tools,
+          });
+          return;
+        }
+
+        const listText = [
+          `Connected to ${serverName || safeUrl.hostname} (${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}):`,
+          ...tools.map((t: { name: string; description: string }) => `• ${t.name}${t.description ? ` — ${t.description}` : ''}`),
+          '',
+          'Tip: Tap a tool below the composer or type /call <tool> {"key":"value"} to run it.',
+        ].join('\n');
+        res.json({ ok: true, text: listText, tools });
+        return;
+      }
+
+      res.status(400).json({ error: 'Unsupported bot provider.' });
+    } catch (err) {
+      const rawMsg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'Bot request timed out. Please try again.'
+            : err.message
+          : 'Bot request failed.';
+      res.status(502).json({ error: redactSecret(rawMsg, apiKey, mcpRouterApiKey) });
+    }
   });
 
   app.post('/api/uploads', (req, res) => {
@@ -549,6 +1285,93 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'conversation:rss') {
+        const title = sanitizeText(payload.title, 100) || 'RSS Feed';
+        const feedUrl = sanitizeText(payload.feedUrl, 500);
+        if (!/^https?:\/\/.+/i.test(feedUrl)) {
+          reply('error', { message: 'Enter a valid RSS feed URL.' });
+          return;
+        }
+        const participantIdsRaw: unknown[] = Array.isArray(payload.participantIds) ? payload.participantIds : [];
+        const validSet = new Set<string>([currentUser.id]);
+        for (const id of participantIdsRaw) {
+          if (typeof id === 'string' && store.users.some((u) => u.id === id)) {
+            validSet.add(id);
+          }
+        }
+        const now = new Date().toISOString();
+        const conv: StoredConversation = {
+          id: crypto.randomUUID(),
+          type: 'group',
+          title,
+          description: feedUrl,
+          avatarUrl: '',
+          participantIds: Array.from(validSet),
+          directKey: 'rss',
+          createdBy: currentUser.id,
+          lastMessageText: 'RSS Bot connected',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          createdAt: now,
+        };
+        store.conversations.push(conv);
+        scheduleSave();
+        reply('conversation:upserted', conv);
+        broadcastToParticipants(conv.participantIds, {
+          type: 'conversation:upserted',
+          payload: conv,
+        });
+        return;
+      }
+
+      if (msg.type === 'conversation:bot') {
+        const title = sanitizeText(payload.title, 100) || 'AI Bot';
+        const configJson = sanitizeText(payload.configJson, 2000);
+        // Never allow API keys to be stored inside the shared conversation record
+        if (/sk-[a-zA-Z0-9_-]{16,}|AIza[a-zA-Z0-9_-]{20,}/i.test(configJson)) {
+          reply('error', { message: 'API keys cannot be stored in conversation metadata.' });
+          return;
+        }
+        const participantIdsRaw: unknown[] = Array.isArray(payload.participantIds) ? payload.participantIds : [];
+        const validSet = new Set<string>([currentUser.id]);
+        for (const id of participantIdsRaw) {
+          if (typeof id === 'string' && store.users.some((u) => u.id === id)) {
+            validSet.add(id);
+          }
+        }
+        const now = new Date().toISOString();
+        const conv: StoredConversation = {
+          id: crypto.randomUUID(),
+          type: 'group',
+          title,
+          description: configJson,
+          avatarUrl: '',
+          participantIds: Array.from(validSet),
+          directKey: 'bot',
+          createdBy: currentUser.id,
+          lastMessageText: 'AI Bot connected',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          createdAt: now,
+        };
+        store.conversations.push(conv);
+        scheduleSave();
+        reply('conversation:upserted', conv);
+        broadcastToParticipants(conv.participantIds, {
+          type: 'conversation:upserted',
+          payload: conv,
+        });
+        return;
+      }
+
       if (msg.type === 'conversation:pref') {
         const conv = store.conversations.find((c) => c.id === payload.conversationId);
         if (!conv || !conv.participantIds.includes(currentUser.id)) return;
@@ -609,16 +1432,48 @@ async function startServer() {
               }
             : undefined;
 
+        const rawRss = payload.attachment?.rss;
+        const rssMeta: StoredRssMeta | undefined =
+          rawRss && rawRss.isRss
+            ? {
+                isRss: true,
+                guid: sanitizeText(rawRss.guid, 240) || messageId,
+                title: sanitizeText(rawRss.title, 220) || 'RSS Article',
+                link: sanitizeText(rawRss.link, 500),
+                summary: sanitizeText(rawRss.summary, 400),
+                sourceName: sanitizeText(rawRss.sourceName, 100) || 'RSS Bot',
+                imageUrl: sanitizeText(rawRss.imageUrl, 500) || undefined,
+                pubDate: sanitizeText(rawRss.pubDate, 80) || undefined,
+              }
+            : undefined;
+
+        const rawBot = payload.attachment?.bot;
+        const botMeta: StoredBotMeta | undefined =
+          rawBot && rawBot.isBot
+            ? {
+                isBot: true,
+                provider:
+                  rawBot.provider === 'openai' || rawBot.provider === 'mcp'
+                    ? rawBot.provider
+                    : 'gemini',
+                botName: sanitizeText(rawBot.botName, 80) || 'AI Bot',
+                model: sanitizeText(rawBot.model, 80) || undefined,
+                toolName: sanitizeText(rawBot.toolName, 80) || undefined,
+                isError: Boolean(rawBot.isError),
+              }
+            : undefined;
         const attachment: StoredAttachment | undefined =
-          payload.attachment && typeof payload.attachment.url === 'string'
+          payload.attachment && (typeof payload.attachment.url === 'string' || rssMeta || botMeta)
             ? {
                 id: sanitizeText(payload.attachment.id, 80) || crypto.randomUUID(),
                 name: sanitizeText(payload.attachment.name, 140) || 'Attachment',
                 mimeType: sanitizeText(payload.attachment.mimeType, 100) || 'application/octet-stream',
                 size: Number(payload.attachment.size) || 0,
-                url: sanitizeText(payload.attachment.url, 300),
+                url: sanitizeText(payload.attachment.url, 500),
                 duration: typeof payload.attachment.duration === 'number' ? payload.attachment.duration : undefined,
                 snap: snapMeta,
+                rss: rssMeta,
+                bot: botMeta,
               }
             : undefined;
 
@@ -627,12 +1482,16 @@ async function startServer() {
         const now = new Date().toISOString();
         const othersOnline = conv.participantIds.some((pid) => pid !== currentUser.id && isUserOnline(pid));
         const deleteAfterViewing =
-          msgType === 'text' ? payload.deleteAfterViewing !== false : false;
+          rssMeta || botMeta
+            ? false
+            : msgType === 'text'
+              ? payload.deleteAfterViewing !== false
+              : false;
         const message: StoredMessage = {
           id: messageId,
           conversationId: conv.id,
           senderId: currentUser.id,
-          senderName: currentUser.name,
+          senderName: rssMeta ? rssMeta.sourceName : botMeta ? botMeta.botName : currentUser.name,
           text,
           type: msgType,
           attachment,
@@ -650,20 +1509,25 @@ async function startServer() {
         };
 
         store.messages.push(message);
-        conv.lastMessageText = computeMessagePreview(message);
-        conv.lastMessageSenderId = currentUser.id;
-        conv.lastMessageAt = now;
-        conv.lastMessageStatus = othersOnline ? 'delivered' : 'sent';
+        const isSnapMessage = Boolean(message.attachment?.snap?.isSnap);
+        if (!isSnapMessage) {
+          conv.lastMessageText = computeMessagePreview(message);
+          conv.lastMessageSenderId = currentUser.id;
+          conv.lastMessageAt = now;
+          conv.lastMessageStatus = othersOnline ? 'delivered' : 'sent';
+        }
         scheduleSave();
 
         broadcastToParticipants(conv.participantIds, {
           type: 'message:created',
           payload: message,
         });
-        broadcastToParticipants(conv.participantIds, {
-          type: 'conversation:upserted',
-          payload: conv,
-        });
+        if (!isSnapMessage) {
+          broadcastToParticipants(conv.participantIds, {
+            type: 'conversation:upserted',
+            payload: conv,
+          });
+        }
         return;
       }
 
@@ -823,7 +1687,11 @@ async function startServer() {
         if (!conv || !conv.participantIds.includes(currentUser.id)) return;
         const updatedMessages: StoredMessage[] = [];
         for (const m of store.messages) {
-          if (m.conversationId === conv.id && !m.readBy.includes(currentUser.id)) {
+          if (
+            m.conversationId === conv.id &&
+            !m.attachment?.snap?.isSnap &&
+            !m.readBy.includes(currentUser.id)
+          ) {
             m.readBy.push(currentUser.id);
             updatedMessages.push(m);
           }
@@ -932,6 +1800,95 @@ async function startServer() {
         scheduleSave();
         reply('post:deleted', { ok: true, postId: removed.id });
         broadcastAll({ type: 'post:deleted', payload: { postId: removed.id } });
+        return;
+      }
+
+      if (msg.type === 'status:list') {
+        const now = Date.now();
+        store.statuses = store.statuses.filter((s) => new Date(s.expiresAt).getTime() > now);
+        const sorted = [...store.statuses].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        reply('status:list', { statuses: sorted });
+        return;
+      }
+
+      if (msg.type === 'status:create') {
+        const caption = sanitizeText(payload.caption, 400);
+        const rawMedia = payload.media as StoredAttachment | undefined;
+        const media =
+          rawMedia && typeof rawMedia.url === 'string' && rawMedia.url.startsWith('/api/uploads/')
+            ? {
+                id: sanitizeText(rawMedia.id, 80),
+                name: sanitizeText(rawMedia.name, 140),
+                mimeType: sanitizeText(rawMedia.mimeType, 80),
+                size: Number(rawMedia.size) || 0,
+                url: rawMedia.url,
+              }
+            : undefined;
+        if (!caption && !media) {
+          reply('error', { message: 'Add a photo, video, or text for your status.' });
+          return;
+        }
+        const nowDate = new Date();
+        const status: StoredStatus = {
+          id: crypto.randomUUID(),
+          authorId: currentUser.id,
+          authorName: currentUser.name,
+          caption,
+          media,
+          bgColor: sanitizeText(payload.bgColor, 24) || 'obsidian',
+          viewedBy: [currentUser.id],
+          likes: [],
+          createdAt: nowDate.toISOString(),
+          expiresAt: new Date(nowDate.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+        };
+        store.statuses.push(status);
+        scheduleSave();
+        reply('status:upserted', status);
+        broadcastAll({ type: 'status:upserted', payload: status });
+        return;
+      }
+
+      if (msg.type === 'status:view') {
+        const status = store.statuses.find((s) => s.id === payload.statusId);
+        if (!status) {
+          reply('status:upserted', null);
+          return;
+        }
+        if (!status.viewedBy.includes(currentUser.id)) {
+          status.viewedBy.push(currentUser.id);
+          scheduleSave();
+          broadcastAll({ type: 'status:upserted', payload: status });
+        }
+        reply('status:upserted', status);
+        return;
+      }
+
+      if (msg.type === 'status:like') {
+        const status = store.statuses.find((s) => s.id === payload.statusId);
+        if (!status) {
+          reply('error', { message: 'Status not found.' });
+          return;
+        }
+        const set = new Set(status.likes);
+        if (set.has(currentUser.id)) set.delete(currentUser.id);
+        else set.add(currentUser.id);
+        status.likes = Array.from(set);
+        scheduleSave();
+        reply('status:upserted', status);
+        broadcastAll({ type: 'status:upserted', payload: status });
+        return;
+      }
+
+      if (msg.type === 'status:delete') {
+        const idx = store.statuses.findIndex((s) => s.id === payload.statusId);
+        if (idx === -1 || store.statuses[idx].authorId !== currentUser.id) {
+          reply('error', { message: 'Cannot delete status.' });
+          return;
+        }
+        const [removed] = store.statuses.splice(idx, 1);
+        scheduleSave();
+        reply('status:deleted', { ok: true, statusId: removed.id });
+        broadcastAll({ type: 'status:deleted', payload: { statusId: removed.id } });
       }
     });
 

@@ -5,6 +5,7 @@ import type {
   MessageAttachment,
   ProfilePost,
   RealtimeCallbacks,
+  UserStatus,
 } from '../types/chat';
 import type { AuthBootstrapResult, ChatAdapter, SendMessageInput } from './chatAdapter';
 
@@ -163,6 +164,10 @@ export function createLocalWsAdapter(): ChatAdapter {
           callbacks?.onProfilePostUpsert?.(msg.payload as ProfilePost);
         } else if (msg.type === 'post:deleted' && msg.payload?.postId) {
           callbacks?.onProfilePostDelete?.(String(msg.payload.postId));
+        } else if (msg.type === 'status:upserted' && msg.payload) {
+          callbacks?.onStatusUpsert?.(msg.payload as UserStatus);
+        } else if (msg.type === 'status:deleted' && msg.payload?.statusId) {
+          callbacks?.onStatusDelete?.(String(msg.payload.statusId));
         }
       };
     });
@@ -292,6 +297,22 @@ export function createLocalWsAdapter(): ChatAdapter {
       });
     },
 
+    async createRssConversation(title, feedUrl, participantIds) {
+      return request<ChatConversation>('conversation:rss', {
+        title,
+        feedUrl,
+        participantIds,
+      });
+    },
+
+    async createBotConversation(title, configJson, participantIds) {
+      return request<ChatConversation>('conversation:bot', {
+        title,
+        configJson,
+        participantIds,
+      });
+    },
+
     async toggleConversationPref(conversationId, field, active) {
       sendPacket('conversation:pref', { conversationId, field, active });
     },
@@ -394,6 +415,41 @@ export function createLocalWsAdapter(): ChatAdapter {
 
     async deleteProfilePost(postId) {
       await request<{ ok: boolean }>('post:delete', { postId });
+    },
+
+    async listStatuses() {
+      const res = await request<{ statuses: UserStatus[] }>('status:list', {});
+      return res.statuses || [];
+    },
+
+    async createStatus({ caption, file, bgColor = 'obsidian' }) {
+      let media: MessageAttachment | undefined;
+      if (file) {
+        const dataBase64 = await fileToBase64(file);
+        const res = await fetch('/api/uploads', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: file.name, mimeType: file.type, dataBase64 }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || 'Upload failed.');
+        }
+        media = await res.json();
+      }
+      return request<UserStatus>('status:create', { caption, media, bgColor });
+    },
+
+    async markStatusViewed(statusId) {
+      return request<UserStatus | null>('status:view', { statusId });
+    },
+
+    async toggleLikeStatus(statusId) {
+      return request<UserStatus | null>('status:like', { statusId });
+    },
+
+    async deleteStatus(statusId) {
+      await request<{ ok: boolean }>('status:delete', { statusId });
     },
 
     subscribe(cbs) {

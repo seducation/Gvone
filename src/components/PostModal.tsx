@@ -72,14 +72,14 @@ export function PostModal({
       <button
         type="button"
         onClick={onClose}
-        className="fixed top-4 right-4 z-10 h-10 w-10 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition-colors"
+        className="fixed top-4 right-4 z-10 h-10 w-10 rounded-full bg-black/65 backdrop-blur-sm hover:bg-black/70 text-white flex items-center justify-center transition-colors"
         aria-label="Close post"
       >
         <X className="h-5 w-5" />
       </button>
 
       <div
-        className={`panel-enter w-full rounded-2xl overflow-hidden bg-white dark:bg-[#111B21] border border-white/10 dark:border-[#222E35] shadow-2xl flex flex-col ${
+        className={`panel-enter w-full rounded-2xl overflow-hidden bg-white dark:bg-[#161B22] border border-white/10 dark:border-white/[0.08] shadow-2xl flex flex-col ${
           hasMedia ? 'max-w-4xl md:flex-row max-h-[88dvh]' : 'max-w-lg max-h-[82dvh]'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -97,11 +97,11 @@ export function PostModal({
 
         <div
           className={`flex flex-col min-h-0 ${
-            hasMedia ? 'w-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-[#E9EDEF] dark:border-[#222E35]' : 'w-full'
+            hasMedia ? 'w-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-[#E1E6EB] dark:border-white/[0.08]' : 'w-full'
           }`}
         >
           {/* Author header */}
-          <div className="px-4 py-3.5 flex items-center gap-3 border-b border-[#F1F3F5] dark:border-[#1E2A31] shrink-0">
+          <div className="px-4 py-3.5 flex items-center gap-3 border-b border-[#F1F3F5] dark:border-white/[0.06] shrink-0">
             <Avatar
               name={displayName}
               seed={post.authorId}
@@ -110,10 +110,10 @@ export function PostModal({
               isOnline={Boolean(author?.isOnline)}
             />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-[#111B21] dark:text-[#E9EDEF] truncate">
+              <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
                 {displayName}
               </div>
-              <div className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+              <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">
                 {formatSidebarTimestamp(post.createdAt)}
               </div>
             </div>
@@ -123,7 +123,7 @@ export function PostModal({
           <div className={`flex-1 overflow-y-auto relay-scroll ${hasMedia ? 'px-4 py-4' : 'px-6 py-8 sm:py-10'}`}>
             {post.caption ? (
               <p
-                className={`whitespace-pre-wrap break-words text-[#111B21] dark:text-[#E9EDEF] ${
+                className={`whitespace-pre-wrap break-words text-[#0D1117] dark:text-[#F0F6FC] ${
                   hasMedia
                     ? 'text-sm leading-relaxed'
                     : 'font-display text-lg sm:text-xl leading-relaxed text-center'
@@ -132,19 +132,19 @@ export function PostModal({
                 {post.caption}
               </p>
             ) : (
-              <p className="text-xs italic text-[#8696A0]">No caption</p>
+              <p className="text-xs italic text-[#8B949E]">No caption</p>
             )}
           </div>
 
           {/* Actions footer */}
-          <div className="px-4 py-3 border-t border-[#F1F3F5] dark:border-[#1E2A31] flex items-center justify-between gap-3 shrink-0">
+          <div className="px-4 py-3 border-t border-[#F1F3F5] dark:border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
             <button
               type="button"
               onClick={() => onToggleLike(post.id)}
               className={`h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
                 liked
                   ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                  : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#111B21] dark:text-[#E9EDEF] hover:bg-[#E4E7EB] dark:hover:bg-[#2A3942]'
+                  : 'bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#E4E7EB] dark:hover:bg-[#253041]'
               }`}
               aria-pressed={liked}
               aria-label={liked ? 'Unlike post' : 'Like post'}
@@ -161,7 +161,7 @@ export function PostModal({
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="h-8 px-2.5 rounded-full text-[11px] font-medium text-[#667781] dark:text-[#8696A0] hover:bg-[#F0F2F5] dark:hover:bg-[#202C33] transition-colors"
+                    className="h-8 px-2.5 rounded-full text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] transition-colors"
                   >
                     Cancel
                   </button>

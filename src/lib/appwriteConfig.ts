@@ -1,4 +1,4 @@
-import type { AppwriteConfig, ChatConversation, ChatUser } from '../types/chat';
+import type { AppwriteConfig, BotConversationConfig, BotProvider, ChatConversation, ChatUser } from '../types/chat';
 
 const STORAGE_KEY = 'relay_appwrite_config_v1';
 const THEME_KEY = 'relay_theme_v1';
@@ -27,6 +27,130 @@ export function getThreadParentId(conv: Pick<ChatConversation, 'directKey'>): st
 
 export function isThreadConversation(conv: Pick<ChatConversation, 'directKey'>): boolean {
   return getThreadParentId(conv) !== null;
+}
+
+export const RSS_KEY_PREFIX = 'rss';
+
+export function isRssConversation(conv: Pick<ChatConversation, 'directKey' | 'description'>): boolean {
+  const key = (conv.directKey || '').trim().toLowerCase();
+  return key === RSS_KEY_PREFIX || key.startsWith(`${RSS_KEY_PREFIX}:`);
+}
+
+export function getRssFeedUrl(conv: Pick<ChatConversation, 'directKey' | 'description'>): string {
+  const desc = (conv.description || '').trim();
+  if (/^https?:\/\//i.test(desc)) return desc;
+  const key = (conv.directKey || '').trim();
+  if (key.toLowerCase().startsWith('rss:')) {
+    const candidate = key.slice(4).trim();
+    if (/^https?:\/\//i.test(candidate)) return candidate;
+  }
+  return '';
+}
+
+export function getRssHostLabel(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'RSS Feed';
+  }
+}
+
+export const RSS_PRESETS: { name: string; url: string }[] = [
+  { name: 'Hacker News', url: 'https://hnrss.org/frontpage' },
+  { name: 'BBC World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml' },
+  { name: 'The Verge', url: 'https://www.theverge.com/rss/index.xml' },
+  { name: 'TechCrunch', url: 'https://techcrunch.com/feed/' },
+  { name: 'NASA News', url: 'https://www.nasa.gov/rss/dyn/breaking_news.rss' },
+];
+
+export const BOT_KEY_PREFIX = 'bot';
+
+export const GEMINI_MODEL_OPTIONS: { id: string; label: string }[] = [
+  { id: 'gemini-helium', label: 'Gemini Helium (Fast & Smart)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Lightest)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Complex & Code)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Deep Reasoning)' },
+];
+
+export const OPENAI_MODEL_OPTIONS: { id: string; label: string }[] = [
+  { id: 'gpt-4o-mini', label: 'GPT-4o mini (Fast)' },
+  { id: 'gpt-4o', label: 'GPT-4o (Flagship)' },
+  { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+  { id: 'gpt-4.1', label: 'GPT-4.1' },
+  { id: 'o3-mini', label: 'o3-mini (Reasoning)' },
+];
+
+export function isBotConversation(conv: Pick<ChatConversation, 'directKey'>): boolean {
+  const key = (conv.directKey || '').trim().toLowerCase();
+  return key === BOT_KEY_PREFIX || key.startsWith(`${BOT_KEY_PREFIX}:`);
+}
+
+export function serializeBotConfig(config: BotConversationConfig): string {
+  const payload: BotConversationConfig = {
+    provider: config.provider,
+    botName: (config.botName || 'AI Bot').trim().slice(0, 80),
+    model: config.model?.trim().slice(0, 80) || undefined,
+    endpoint: config.endpoint?.trim().slice(0, 300) || undefined,
+    systemPrompt: config.systemPrompt?.trim().slice(0, 1200) || undefined,
+    mcpRouterProvider: config.mcpRouterProvider,
+    mcpRouterModel: config.mcpRouterModel?.trim().slice(0, 80) || undefined,
+  };
+  return JSON.stringify(payload);
+}
+
+export function getBotConfig(
+  conv: Pick<ChatConversation, 'directKey' | 'description' | 'title'>
+): BotConversationConfig | null {
+  if (!isBotConversation(conv)) return null;
+  const rawDesc = (conv.description || '').trim();
+  if (rawDesc.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawDesc) as Partial<BotConversationConfig>;
+      const provider: BotProvider =
+        parsed.provider === 'openai' || parsed.provider === 'mcp' ? parsed.provider : 'gemini';
+      return {
+        provider,
+        botName: (typeof parsed.botName === 'string' && parsed.botName.trim()) || conv.title || 'AI Bot',
+        model: typeof parsed.model === 'string' ? parsed.model.trim() || undefined : undefined,
+        endpoint: typeof parsed.endpoint === 'string' ? parsed.endpoint.trim() || undefined : undefined,
+        systemPrompt: typeof parsed.systemPrompt === 'string' ? parsed.systemPrompt.trim() || undefined : undefined,
+        mcpRouterProvider:
+          parsed.mcpRouterProvider === 'gemini' || parsed.mcpRouterProvider === 'openai'
+            ? parsed.mcpRouterProvider
+            : undefined,
+        mcpRouterModel:
+          typeof parsed.mcpRouterModel === 'string' ? parsed.mcpRouterModel.trim() || undefined : undefined,
+      };
+    } catch {
+      // Fallback below
+    }
+  }
+  const key = (conv.directKey || '').trim().toLowerCase();
+  const provider: BotProvider = key.includes('openai')
+    ? 'openai'
+    : key.includes('mcp')
+      ? 'mcp'
+      : 'gemini';
+  return {
+    provider,
+    botName: conv.title || 'AI Bot',
+    model: provider === 'gemini' ? 'gemini-helium' : provider === 'openai' ? 'gpt-4o-mini' : undefined,
+  };
+}
+
+export function getBotProviderLabel(provider: BotProvider): string {
+  if (provider === 'openai') return 'ChatGPT / OpenAI';
+  if (provider === 'mcp') return 'MCP Server';
+  return 'Gemini';
+}
+
+export function getBotHostLabel(url?: string): string {
+  if (!url) return 'default API';
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'custom endpoint';
+  }
 }
 
 export function loadAppwriteConfig(): AppwriteConfig {
@@ -99,11 +223,10 @@ export function loadStoredTheme(): 'light' | 'dark' {
   try {
     const val = localStorage.getItem(THEME_KEY);
     if (val === 'dark' || val === 'light') return val;
-    if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
   } catch {
-    // Default to light
+    // Default to dark
   }
-  return 'light';
+  return 'dark';
 }
 
 export function saveStoredTheme(theme: 'light' | 'dark'): void {
@@ -115,7 +238,7 @@ export function saveStoredTheme(theme: 'light' | 'dark'): void {
 }
 
 const AVATAR_PALETTES = [
-  'bg-[#008069] text-white',
+  'bg-[#0284C7] text-white',
   'bg-[#1B5E75] text-white',
   'bg-[#4E6B50] text-white',
   'bg-[#7D5A3E] text-white',
@@ -126,7 +249,7 @@ const AVATAR_PALETTES = [
 ];
 
 const SENDER_NAME_COLORS = [
-  'text-[#008069] dark:text-[#00C29A]',
+  'text-[#0284C7] dark:text-[#00C29A]',
   'text-[#1D6A8A] dark:text-[#5CB8E0]',
   'text-[#9A5B25] dark:text-[#E5A465]',
   'text-[#7E4A7C] dark:text-[#C88AC6]',
