@@ -51,7 +51,7 @@ export function PostModal({
   const isOwner = post.authorId === currentUserId;
   const liked = post.likes.includes(currentUserId);
   const likeCount = post.likes.length;
-  const displayName = author?.name || post.authorName || 'Relay user';
+  const displayName = author?.name || post.authorName || 'Gvone user';
   const authorHandle = toHandle(displayName);
   const relativeAge = formatRelativeAge(post.createdAt);
   const hasMedia = Boolean(post.media?.url);

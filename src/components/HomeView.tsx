@@ -26,6 +26,7 @@ import {
 } from '../lib/appwriteConfig';
 import type { ChatConversation, ChatMessage, ChatUser, ProfilePost, UserStatus } from '../types/chat';
 import { Avatar } from './Avatar';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   computeTruncatedText,
   formatRelativeAge,
@@ -376,7 +377,7 @@ export function HomeView({
         <header className="flex items-center justify-between gap-4">
           <div className="min-w-0">
             <h1 className="font-display text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
-              Relay
+              Gvone
             </h1>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mt-0.5 truncate">
               {totalUnread > 0
@@ -405,6 +406,7 @@ export function HomeView({
             >
               <MessageSquarePlus className="h-4 w-4" />
             </button>
+            <PWAInstallButton compact />
             <ThemePickerButton
               themeId={themeId}
               onSelectTheme={onSelectTheme}
@@ -912,7 +914,7 @@ function FeedMessageRow({
   }, [menuOpen]);
 
   const sender = profilesMap.get(message.senderId);
-  const senderName = sender?.name || message.senderName || 'Relay user';
+  const senderName = sender?.name || message.senderName || 'Gvone user';
   const senderHandle = toHandle(senderName);
   const relativeAge = formatRelativeAge(message.createdAt);
   const isMe = message.senderId === currentUserId;

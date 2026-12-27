@@ -95,7 +95,7 @@ export function PostCard({
     };
   }, [menuOpen]);
 
-  const authorName = author?.name || post.authorName || 'Relay user';
+  const authorName = author?.name || post.authorName || 'Gvone user';
   const authorHandle = toHandle(authorName);
   const relativeAge = formatRelativeAge(post.createdAt);
   const liked = post.likes.includes(currentUserId);

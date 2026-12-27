@@ -182,7 +182,7 @@ export function AppwriteSetupModal({
         {tab === 'connect' ? (
           <form onSubmit={handleSave} className="flex-1 overflow-y-auto relay-scroll p-6 space-y-4">
             <p className="text-sm text-[var(--text-secondary)] dark:text-[var(--text-secondary)] leading-relaxed">
-              Connect Relay directly to your Appwrite Cloud or self-hosted project for authentication, databases, file storage, and real-time subscriptions. In your Appwrite Console under <strong>Overview → Platforms → Add Platform → Web</strong>, register hostname:{' '}
+              Connect Gvone directly to your Appwrite Cloud or self-hosted project for authentication, databases, file storage, and real-time subscriptions. In your Appwrite Console under <strong>Overview → Platforms → Add Platform → Web</strong>, register hostname:{' '}
               <span className="font-mono text-xs text-[var(--text-primary)] dark:text-[var(--text-primary)] select-all">
                 {typeof window !== 'undefined' ? window.location.hostname : ''}
               </span>

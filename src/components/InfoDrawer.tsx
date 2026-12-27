@@ -1282,7 +1282,7 @@ export function InfoDrawer({
                             )}
                           </div>
                           <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate mt-0.5">
-                            {member.about || 'Available on Relay'}
+                            {member.about || 'Available on Gvone'}
                             {memberPostCount > 0 && (
                               <span className="tabular-nums">
                                 {' '}· {memberPostCount} {memberPostCount === 1 ? 'post' : 'posts'}
@@ -1605,7 +1605,7 @@ export function InfoDrawer({
                     </span>
                   </div>
                   <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-                    Your key stays on this device and proxies through Relay when you chat. Other group members never see it.
+                    Your key stays on this device and proxies through Gvone when you chat. Other group members never see it.
                   </p>
                   <div className="relative">
                     <input

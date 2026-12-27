@@ -16,6 +16,7 @@ import {
 import type { SavedProfileEntry } from '../lib/savedProfiles';
 import type { ThemeId } from '../lib/themes';
 import type { AppwriteConfig, TransportMode } from '../types/chat';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ThemePickerButton } from './ThemePicker';
 
 interface AuthScreenProps {
@@ -205,13 +206,16 @@ export function AuthScreen({
       <div className="relative z-10 flex-1 flex flex-col max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         <header className="flex items-center justify-between gap-4 mb-8 sm:mb-10 pb-4 border-b border-black/[0.06] dark:border-white/[0.06]">
           <div className="flex items-center gap-2.5 text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-nowrap shrink-0">
-            <div className="h-9 w-9 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/20 dark:border-[var(--accent-primary)]/25 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center">
-              <MessageSquare className="h-4.5 w-4.5" strokeWidth={1.85} />
-            </div>
-            <span className="font-display text-lg font-bold tracking-tight">Relay</span>
+            <img
+              src="./pwa-192x192.png"
+              alt="Gvone"
+              className="h-9 w-9 rounded-xl object-cover border border-white/10"
+            />
+            <span className="font-display text-lg font-bold tracking-tight">Gvone</span>
           </div>
 
           <div className="flex items-center gap-2">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={onOpenSetup}
@@ -511,7 +515,7 @@ export function AuthScreen({
                       <>
                         <span>
                           {mode === 'local'
-                            ? 'Continue to Relay'
+                            ? 'Continue to Gvone'
                             : otpTokenId
                             ? 'Verify & sign in'
                             : 'Send OTP code'}
@@ -641,7 +645,7 @@ export function AuthScreen({
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <>
-                        <span>{authTab === 'signup' ? 'Continue to Relay' : 'Sign in'}</span>
+                        <span>{authTab === 'signup' ? 'Continue to Gvone' : 'Sign in'}</span>
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}

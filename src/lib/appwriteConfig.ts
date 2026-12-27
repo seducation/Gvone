@@ -295,7 +295,7 @@ export function getConversationDisplay(
   const peer = profilesMap.get(peerId);
   return {
     title: peer?.name || 'Unknown contact',
-    subtitle: peer?.about || 'Available on Relay',
+    subtitle: peer?.about || 'Available on Gvone',
     avatarUrl: peer?.avatarUrl || '',
     peer,
   };

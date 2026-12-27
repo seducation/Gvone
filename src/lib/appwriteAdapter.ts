@@ -77,7 +77,7 @@ function mapProfile(doc: AnyRecord): ChatUser {
     name: String(doc.name || doc.username || doc.phone || doc.email?.split('@')[0] || 'User'),
     email: String(doc.email || ''),
     phone: String(doc.phone || ''),
-    about: String(doc.about || doc.bio || 'Available on Relay'),
+    about: String(doc.about || doc.bio || 'Available on Gvone'),
     avatarUrl: String(doc.avatarUrl || doc.avatar || ''),
     isOnline: Boolean(doc.isOnline),
     lastSeen: String(doc.lastSeen || doc.$updatedAt || ''),
@@ -919,7 +919,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         userId: user.$id,
         name: displayName,
         email: user.email || '',
-        about: 'Available on Relay',
+        about: 'Available on Gvone',
         avatarUrl: '',
         isOnline: true,
         lastSeen: now,
@@ -934,7 +934,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           userId: user.$id,
           name: displayName,
           email: user.email || user.phone || '',
-          about: 'Available on Relay',
+          about: 'Available on Gvone',
           avatarUrl: '',
           isOnline: true,
           lastSeen: now,
@@ -946,7 +946,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           name: displayName,
           email: user.email || '',
           phone: user.phone || '',
-          about: 'Available on Relay',
+          about: 'Available on Gvone',
           avatarUrl: '',
           isOnline: true,
           lastSeen: now,
@@ -1158,7 +1158,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     async updateProfile(name, about) {
       if (!currentUser) throw new Error('Not signed in.');
       const cleanName = name.trim() || currentUser.name;
-      const cleanAbout = about.trim() || 'Available on Relay';
+      const cleanAbout = about.trim() || 'Available on Gvone';
       await account.updateName(cleanName);
       const docId = currentUser.profileDocId || currentUser.id;
       try {

@@ -311,7 +311,7 @@ export function GlobalSearchModal({
           {results.length === 0 ? (
             <div className="px-6 py-12 text-center space-y-1.5">
               <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
-                {query.trim() ? 'No matching results' : 'Start typing to search Relay'}
+                {query.trim() ? 'No matching results' : 'Start typing to search Gvone'}
               </p>
               <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                 {query.trim()

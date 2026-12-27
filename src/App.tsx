@@ -10,6 +10,7 @@ import { HomeView } from './components/HomeView';
 import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
 import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PollComposerModal } from './components/PollComposerModal';
 import { PostModal } from './components/PostModal';
 import { ProfileView } from './components/ProfileView';
@@ -1694,7 +1695,7 @@ export default function App() {
     async (text: string, sendAtIso: string) => {
       const adapter = adapterRef.current;
       if (!adapter?.createScheduledMessage || !activeConversationId) {
-        throw new Error('Scheduled messages are available in Relay local server mode.');
+        throw new Error('Scheduled messages are available in Gvone local server mode.');
       }
       const created = await adapter.createScheduledMessage({
         conversationId: activeConversationId,
@@ -1855,7 +1856,7 @@ export default function App() {
     return (
       <div className="h-dvh w-screen flex flex-col items-center justify-center bg-[var(--bg-canvas)] gap-3">
         <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
-        <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">Loading Relay...</p>
+        <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">Loading Gvone...</p>
       </div>
     );
   }
@@ -2149,7 +2150,7 @@ export default function App() {
                   onOpenPollModal={() => setPollModalOpen(true)}
                   onOpenScheduleModal={(draftText) => {
                     if (!adapterRef.current?.createScheduledMessage) {
-                      showToast('Scheduled messages are available in Relay local server mode.');
+                      showToast('Scheduled messages are available in Gvone local server mode.');
                       return;
                     }
                     setScheduleInitialText(draftText);
@@ -2476,6 +2477,8 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      <OfflineIndicator />
     </>
   );
 }

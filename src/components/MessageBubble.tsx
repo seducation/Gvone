@@ -230,7 +230,7 @@ export function MessageBubble({
     ? botMeta.botName
     : rssMeta
     ? rssMeta.sourceName
-    : message.senderName || 'Relay user';
+    : message.senderName || 'Gvone user';
   const authorHandle = toHandle(displayName);
   const pinnedByHandle = toHandle(pinnedByName || displayName);
   const relativeAge = formatRelativeAge(message.createdAt);

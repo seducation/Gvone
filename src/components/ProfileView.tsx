@@ -113,7 +113,7 @@ export function ProfileView({
     e.preventDefault();
     setSaving(true);
     try {
-      await onUpdateProfile(name.trim() || user.name, about.trim() || 'Available on Relay');
+      await onUpdateProfile(name.trim() || user.name, about.trim() || 'Available on Gvone');
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     } finally {

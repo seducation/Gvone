@@ -94,7 +94,7 @@ export function createLocalWsAdapter(): ChatAdapter {
 
       ws.onerror = () => {
         if (ws.readyState !== WebSocket.OPEN) {
-          reject(new Error('Could not connect to Relay WebSocket server.'));
+          reject(new Error('Could not connect to Gvone WebSocket server.'));
         }
       };
 

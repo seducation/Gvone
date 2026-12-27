@@ -58,7 +58,7 @@ export function ProfileDrawer({
     e.preventDefault();
     setSaving(true);
     try {
-      await onUpdateProfile(name.trim() || user.name, about.trim() || 'Available on Relay');
+      await onUpdateProfile(name.trim() || user.name, about.trim() || 'Available on Gvone');
       setSavedFlag(true);
       setTimeout(() => setSavedFlag(false), 1800);
     } finally {
