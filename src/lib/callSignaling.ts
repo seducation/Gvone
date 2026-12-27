@@ -1,6 +1,24 @@
 export type CallSignalMessage =
   | { type: 'call:registered'; payload: { ok: boolean; userId: string } }
-  | { type: 'call:invited'; payload: { ok: boolean; callId: string; onlineTargets: string[] } }
+  | {
+      type: 'call:invited';
+      payload: {
+        ok: boolean;
+        callId: string;
+        onlineTargets: string[];
+        pushCapableTargets?: string[];
+        pushPending?: boolean;
+      };
+    }
+  | {
+      type: 'call:alert-status';
+      payload: {
+        callId: string;
+        onlineTargets: string[];
+        pushSentCount: number;
+        pushTargets: string[];
+      };
+    }
   | {
       type: 'call:incoming';
       payload: {
@@ -13,6 +31,8 @@ export type CallSignalMessage =
         conversationTitle: string;
         isGroup: boolean;
         participantIds: string[];
+        createdAt?: string;
+        replayed?: boolean;
       };
     }
   | {
@@ -97,6 +117,41 @@ export class CallSignalingClient {
   private queue: string[] = [];
   private listeners = new Set<(msg: CallSignalMessage) => void>();
   private connectPromise: Promise<void> | null = null;
+  private lifecycleBound = false;
+
+  private readonly handleWake = () => {
+    if (!this.shouldReconnect || !this.userId) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      this.openSocket();
+    } else if (this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        this.openSocket();
+      }
+    }
+  };
+
+  private bindLifecycle() {
+    if (this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = true;
+    window.addEventListener('online', this.handleWake);
+    window.addEventListener('focus', this.handleWake);
+    document.addEventListener('visibilitychange', this.handleWake);
+  }
+
+  private unbindLifecycle() {
+    if (!this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = false;
+    window.removeEventListener('online', this.handleWake);
+    window.removeEventListener('focus', this.handleWake);
+    document.removeEventListener('visibilitychange', this.handleWake);
+  }
+
+  public isConnected(): boolean {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+  }
 
   private getWsUrl(): string {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -112,6 +167,7 @@ export class CallSignalingClient {
 
   public connect(userId: string): void {
     if (!userId) return;
+    this.bindLifecycle();
     if (
       this.userId === userId &&
       this.ws &&
@@ -223,6 +279,7 @@ export class CallSignalingClient {
     this.userId = null;
     this.queue = [];
     this.connectPromise = null;
+    this.unbindLifecycle();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

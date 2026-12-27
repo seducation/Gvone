@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Bell, MessageSquare, X } from 'lucide-react';
+import { Bell, MessageSquare, PhoneMissed, PhoneOutgoing, Video, X } from 'lucide-react';
+import type { CallType } from '../types/chat';
 import { Avatar } from './Avatar';
 
 export interface MessageAlertItem {
@@ -13,28 +14,35 @@ export interface MessageAlertItem {
   body: string;
   isGroup?: boolean;
   isTest?: boolean;
+  isMissedCall?: boolean;
+  callType?: CallType;
   createdAt: number;
 }
 
 interface NotificationAlertStackProps {
   alerts: MessageAlertItem[];
   onOpenAlert: (alert: MessageAlertItem) => void;
+  onCallBack?: (alert: MessageAlertItem) => void;
   onDismiss: (id: string) => void;
 }
 
 const AUTO_DISMISS_MS = 4800;
+const MISSED_CALL_DISMISS_MS = 9500;
 
 function AlertToastCard({
   alert,
   onOpen,
+  onCallBack,
   onDismiss,
 }: {
   alert: MessageAlertItem;
   onOpen: () => void;
+  onCallBack?: () => void;
   onDismiss: () => void;
 }) {
+  const dismissMs = alert.isMissedCall ? MISSED_CALL_DISMISS_MS : AUTO_DISMISS_MS;
   const pausedRef = useRef(false);
-  const remainingRef = useRef(AUTO_DISMISS_MS);
+  const remainingRef = useRef(dismissMs);
   const startRef = useRef(Date.now());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -74,10 +82,12 @@ function AlertToastCard({
   return (
     <div
       role="status"
-      aria-live="polite"
+      aria-live={alert.isMissedCall ? 'assertive' : 'polite'}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="alert-enter pointer-events-auto relative overflow-hidden rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-xl border border-[var(--border-subtle)] shadow-[0_12px_32px_rgba(0,0,0,0.28)]"
+      className={`alert-enter pointer-events-auto relative overflow-hidden rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-xl border shadow-[0_12px_32px_rgba(0,0,0,0.28)] ${
+        alert.isMissedCall ? 'border-rose-500/40' : 'border-[var(--border-subtle)]'
+      }`}
     >
       <div className="flex items-start gap-3 p-3">
         <button
@@ -97,21 +107,37 @@ function AlertToastCard({
                 src={alert.avatarUrl}
                 size="sm"
               />
-              <span className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] border-2 border-[var(--bg-surface)] flex items-center justify-center">
-                <MessageSquare className="h-2.5 w-2.5" strokeWidth={2.5} />
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full border-2 border-[var(--bg-surface)] flex items-center justify-center ${
+                  alert.isMissedCall
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-[var(--accent-primary)] text-[var(--accent-primary-ink)]'
+                }`}
+              >
+                {alert.isMissedCall ? (
+                  <PhoneMissed className="h-2.5 w-2.5" strokeWidth={2.5} />
+                ) : (
+                  <MessageSquare className="h-2.5 w-2.5" strokeWidth={2.5} />
+                )}
               </span>
             </div>
           )}
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] transition-colors">
+              <span
+                className={`text-[13px] font-semibold truncate transition-colors ${
+                  alert.isMissedCall
+                    ? 'text-rose-500 dark:text-rose-400'
+                    : 'text-[var(--text-primary)] group-hover:text-[var(--accent-primary)]'
+                }`}
+              >
                 {alert.title}
               </span>
               <span className="text-[10.5px] text-[var(--text-muted)] shrink-0">now</span>
             </div>
             <p className="text-[12.5px] text-[var(--text-secondary)] line-clamp-2 leading-snug mt-0.5">
-              {alert.isGroup && alert.senderName ? (
+              {alert.isGroup && alert.senderName && !alert.isMissedCall ? (
                 <>
                   <span className="font-medium text-[var(--text-primary)]">{alert.senderName}: </span>
                   {alert.body}
@@ -132,10 +158,30 @@ function AlertToastCard({
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      {alert.isMissedCall && onCallBack && (
+        <div className="px-3 pb-2.5 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCallBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors active:scale-95"
+          >
+            {alert.callType === 'video' ? (
+              <Video className="h-3.5 w-3.5" />
+            ) : (
+              <PhoneOutgoing className="h-3.5 w-3.5" />
+            )}
+            <span>Call back</span>
+          </button>
+        </div>
+      )}
+
       <div className="h-[2px] w-full bg-transparent">
         <div
-          className="alert-progress h-full bg-[var(--accent-primary)]/70"
-          style={{ animationDuration: `${AUTO_DISMISS_MS}ms` }}
+          className={`alert-progress h-full ${
+            alert.isMissedCall ? 'bg-rose-500/75' : 'bg-[var(--accent-primary)]/70'
+          }`}
+          style={{ animationDuration: `${dismissMs}ms` }}
         />
       </div>
     </div>
@@ -145,6 +191,7 @@ function AlertToastCard({
 export function NotificationAlertStack({
   alerts,
   onOpenAlert,
+  onCallBack,
   onDismiss,
 }: NotificationAlertStackProps) {
   if (alerts.length === 0) return null;
@@ -152,13 +199,14 @@ export function NotificationAlertStack({
   return (
     <div
       className="pointer-events-none fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] left-3 right-3 sm:left-auto sm:right-4 sm:top-4 sm:w-[348px] z-[120] flex flex-col gap-2"
-      aria-label="Message notifications"
+      aria-label="Notifications"
     >
       {alerts.map((alert) => (
         <AlertToastCard
           key={alert.id}
           alert={alert}
           onOpen={() => onOpenAlert(alert)}
+          onCallBack={onCallBack ? () => onCallBack(alert) : undefined}
           onDismiss={() => onDismiss(alert.id)}
         />
       ))}

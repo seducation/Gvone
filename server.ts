@@ -113,35 +113,66 @@ function isValidPushSubscription(raw: unknown): raw is { endpoint: string; keys:
   return true;
 }
 
-async function sendWebPushToUser(
-  userId: string,
-  payload: {
-    title: string;
-    body: string;
-    conversationId?: string;
-    messageId?: string;
-    icon?: string;
-    tag?: string;
-    force?: boolean;
-  }
-): Promise<number> {
+interface WebPushPayload {
+  title: string;
+  body: string;
+  conversationId?: string;
+  messageId?: string;
+  icon?: string;
+  tag?: string;
+  force?: boolean;
+  skipWhenFocused?: boolean;
+  kind?: 'message' | 'call' | 'missed_call' | 'call_ended';
+  callId?: string;
+  callType?: 'audio' | 'video';
+  callerId?: string;
+  callerName?: string;
+  isGroup?: boolean;
+  requireInteraction?: boolean;
+  ttl?: number;
+}
+
+async function sendWebPushToUser(userId: string, payload: WebPushPayload): Promise<number> {
   if (!webPushReady) return 0;
   const list = pushSubscriptions[userId];
   if (!Array.isArray(list) || list.length === 0) return 0;
 
+  const kind = payload.kind || 'message';
   const jsonPayload = JSON.stringify({
+    kind,
     title: payload.title.slice(0, 120),
     body: payload.body.slice(0, 240),
     conversationId: payload.conversationId || '',
     messageId: payload.messageId || '',
+    callId: payload.callId || '',
+    callType: payload.callType || '',
+    callerId: payload.callerId || '',
+    callerName: payload.callerName ? payload.callerName.slice(0, 80) : '',
+    isGroup: Boolean(payload.isGroup),
     icon: payload.icon || './pwa-192x192.png',
-    tag: payload.tag || (payload.conversationId ? `gvone_conv_${payload.conversationId}` : 'gvone_push'),
+    tag:
+      payload.tag ||
+      (payload.callId
+        ? `gvone_call_${payload.callId}`
+        : payload.conversationId
+          ? `gvone_conv_${payload.conversationId}`
+          : 'gvone_push'),
+    requireInteraction: Boolean(payload.requireInteraction),
+    skipWhenFocused: Boolean(payload.skipWhenFocused),
     force: Boolean(payload.force),
     timestamp: Date.now(),
   });
 
   const staleEndpoints = new Set<string>();
   let sentCount = 0;
+  const ttl =
+    typeof payload.ttl === 'number' && payload.ttl > 0
+      ? Math.min(86400, Math.round(payload.ttl))
+      : kind === 'call'
+        ? 60
+        : kind === 'call_ended'
+          ? 60
+          : 86400;
 
   await Promise.all(
     list.map(async (sub) => {
@@ -153,7 +184,7 @@ async function sendWebPushToUser(
           },
           jsonPayload,
           {
-            TTL: 86400,
+            TTL: ttl,
             urgency: 'high',
           }
         );
@@ -176,6 +207,101 @@ async function sendWebPushToUser(
   }
 
   return sentCount;
+}
+
+async function sendIncomingCallPush(
+  targetIds: string[],
+  session: ActiveCallSession
+): Promise<{ pushSentCount: number; pushTargets: string[] }> {
+  if (!webPushReady || targetIds.length === 0) {
+    return { pushSentCount: 0, pushTargets: [] };
+  }
+  const typeLabel = session.callType === 'video' ? 'video' : 'voice';
+  const title = session.isGroup
+    ? `${session.conversationTitle || 'Group call'} · ${session.callerName}`
+    : session.callerName || 'Incoming call';
+  const body = session.isGroup
+    ? `Incoming group ${typeLabel} call — tap to answer`
+    : `Incoming ${typeLabel} call — tap to answer`;
+  const icon =
+    session.callerAvatarUrl && /^https?:\/\//i.test(session.callerAvatarUrl)
+      ? session.callerAvatarUrl
+      : './pwa-192x192.png';
+
+  let pushSentCount = 0;
+  const pushTargets: string[] = [];
+  await Promise.all(
+    Array.from(new Set(targetIds)).map(async (uid) => {
+      const sent = await sendWebPushToUser(uid, {
+        kind: 'call',
+        title,
+        body,
+        conversationId: session.conversationId,
+        callId: session.callId,
+        callType: session.callType,
+        callerId: session.callerId,
+        callerName: session.callerName,
+        isGroup: session.isGroup,
+        icon,
+        tag: `gvone_call_${session.callId}`,
+        requireInteraction: true,
+        force: true,
+        ttl: 55,
+      });
+      if (sent > 0) {
+        pushSentCount += sent;
+        pushTargets.push(uid);
+      }
+    })
+  );
+  return { pushSentCount, pushTargets };
+}
+
+function sendCallEndedPush(
+  targetIds: string[],
+  session: ActiveCallSession,
+  reason: 'ended' | 'missed' | 'canceled' | 'declined' | 'busy'
+): void {
+  if (!webPushReady || targetIds.length === 0) return;
+  const typeLabel = session.callType === 'video' ? 'video' : 'voice';
+  const isMissedLike = reason === 'missed' || reason === 'canceled';
+  const icon =
+    session.callerAvatarUrl && /^https?:\/\//i.test(session.callerAvatarUrl)
+      ? session.callerAvatarUrl
+      : './pwa-192x192.png';
+
+  for (const uid of new Set(targetIds)) {
+    if (uid === session.callerId) continue;
+    if (session.acceptedIds.has(uid) || session.rejectedIds.has(uid)) continue;
+    if (isMissedLike) {
+      sendWebPushToUser(uid, {
+        kind: 'missed_call',
+        title: session.isGroup ? session.conversationTitle || 'Group call' : session.callerName || 'Missed call',
+        body: `Missed ${typeLabel} call from ${session.callerName || 'someone'}`,
+        conversationId: session.conversationId,
+        callId: session.callId,
+        callType: session.callType,
+        callerId: session.callerId,
+        callerName: session.callerName,
+        isGroup: session.isGroup,
+        icon,
+        tag: `gvone_call_${session.callId}`,
+        force: true,
+        ttl: 86400,
+      }).catch(() => {});
+    } else {
+      sendWebPushToUser(uid, {
+        kind: 'call_ended',
+        title: session.callerName || 'Call ended',
+        body: 'Call ended',
+        conversationId: session.conversationId,
+        callId: session.callId,
+        callType: session.callType,
+        tag: `gvone_call_${session.callId}`,
+        ttl: 30,
+      }).catch(() => {});
+    }
+  }
 }
 
 function sendPushForMessage(conv: StoredConversation, message: StoredMessage): void {
@@ -460,6 +586,28 @@ interface ActiveCallSession {
 }
 
 const activeCalls = new Map<string, ActiveCallSession>();
+const RING_SESSION_TTL_MS = 55_000;
+
+// Clean up stale ringing sessions that never resolved (e.g. caller closed tab abruptly)
+const callCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [callId, session] of activeCalls.entries()) {
+    if (session.status !== 'ringing') continue;
+    const ageMs = now - new Date(session.createdAt).getTime();
+    if (ageMs >= RING_SESSION_TTL_MS) {
+      const pendingTargets = session.participantIds.filter(
+        (id) => id !== session.callerId && !session.acceptedIds.has(id) && !session.rejectedIds.has(id)
+      );
+      activeCalls.delete(callId);
+      broadcastCallSignal(session.participantIds, {
+        type: 'call:ended',
+        payload: { callId: session.callId, reason: 'missed', durationSeconds: 0 },
+      });
+      sendCallEndedPush(pendingTargets, session, 'missed');
+    }
+  }
+}, 5000);
+callCleanupTimer.unref?.();
 
 function getSignalUserId(ws: WebSocket): string | undefined {
   return socketSignalUsers.get(ws) || socketUsers.get(ws);
@@ -469,6 +617,11 @@ function isCallReachable(userId: string): boolean {
   const chatSet = userSockets.get(userId);
   const sigSet = signalSockets.get(userId);
   return Boolean((chatSet && chatSet.size > 0) || (sigSet && sigSet.size > 0));
+}
+
+function hasPushSubscription(userId: string): boolean {
+  const list = pushSubscriptions[userId];
+  return Array.isArray(list) && list.length > 0;
 }
 
 function broadcastCallSignal(targetUserIds: string[], payload: unknown, excludeWs?: WebSocket) {
@@ -758,6 +911,52 @@ async function startServer() {
       })
     );
     res.json({ ok: true, sent });
+  });
+
+  app.post('/api/push/call-alert', async (req, res) => {
+    const callerId = sanitizeText(req.body?.callerId, 120);
+    const callId = sanitizeText(req.body?.callId, 100);
+    const conversationId = sanitizeText(req.body?.conversationId, 120);
+    const callType: 'audio' | 'video' = req.body?.callType === 'video' ? 'video' : 'audio';
+    const callerName = sanitizeText(req.body?.callerName, 80) || 'Caller';
+    const callerAvatarUrl = sanitizeText(req.body?.callerAvatarUrl, 500);
+    const conversationTitle = sanitizeText(req.body?.conversationTitle, 120) || callerName;
+    const isGroup = Boolean(req.body?.isGroup);
+    const rawTargets: unknown[] = Array.isArray(req.body?.targetUserIds) ? req.body.targetUserIds : [];
+    const targetIds = Array.from(
+      new Set(
+        rawTargets
+          .map((id) => sanitizeText(id, 120))
+          .filter((id) => id && id !== callerId)
+      )
+    ).slice(0, 50);
+
+    if (!callerId || !callId || !conversationId || targetIds.length === 0) {
+      res.json({ ok: true, sent: 0, pushTargets: [] });
+      return;
+    }
+    if (!allowPushNotify(`call:${callerId}`)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const existing = activeCalls.get(callId);
+    const session: ActiveCallSession = existing || {
+      callId,
+      conversationId,
+      callType,
+      callerId,
+      callerName,
+      callerAvatarUrl,
+      conversationTitle,
+      isGroup,
+      participantIds: [callerId, ...targetIds],
+      acceptedIds: new Set([callerId]),
+      rejectedIds: new Set(),
+      status: 'ringing',
+      createdAt: new Date().toISOString(),
+    };
+    const { pushSentCount, pushTargets } = await sendIncomingCallPush(targetIds, session);
+    res.json({ ok: true, sent: pushSentCount, pushTargets });
   });
 
   function decodeXmlEntities(input: string): string {
@@ -1615,6 +1814,32 @@ async function startServer() {
         }
         set.add(ws);
         reply('call:registered', { ok: true, userId: uid });
+
+        // Replay any still-ringing incoming calls (e.g. callee woke app from a push notification)
+        const now = Date.now();
+        for (const session of activeCalls.values()) {
+          if (session.status !== 'ringing') continue;
+          if (session.callerId === uid) continue;
+          if (!session.participantIds.includes(uid)) continue;
+          if (session.acceptedIds.has(uid) || session.rejectedIds.has(uid)) continue;
+          if (now - new Date(session.createdAt).getTime() >= RING_SESSION_TTL_MS) continue;
+          sendJson(ws, {
+            type: 'call:incoming',
+            payload: {
+              callId: session.callId,
+              conversationId: session.conversationId,
+              callType: session.callType,
+              callerId: session.callerId,
+              callerName: session.callerName,
+              callerAvatarUrl: session.callerAvatarUrl,
+              conversationTitle: session.conversationTitle,
+              isGroup: session.isGroup,
+              participantIds: session.participantIds,
+              createdAt: session.createdAt,
+              replayed: true,
+            },
+          });
+        }
         return;
       }
 
@@ -1669,6 +1894,7 @@ async function startServer() {
           }
 
           const onlineTargets = targetIds.filter((uid) => isCallReachable(uid));
+          const pushCapableTargets = targetIds.filter((uid) => hasPushSubscription(uid));
           broadcastCallSignal(
             targetIds,
             {
@@ -1683,15 +1909,34 @@ async function startServer() {
                 conversationTitle: session.conversationTitle,
                 isGroup: session.isGroup,
                 participantIds: session.participantIds,
+                createdAt: session.createdAt,
               },
             },
             ws
           );
+          // Immediately send reply so caller sees live ringing/online state,
+          // then fire high-urgency Web Push alerts to ALL target devices (background/locked/offline)
           reply('call:invited', {
             ok: true,
             callId: session.callId,
             onlineTargets,
+            pushCapableTargets,
+            pushPending: pushCapableTargets.length > 0,
           });
+
+          sendIncomingCallPush(targetIds, session)
+            .then(({ pushSentCount, pushTargets }) => {
+              broadcastCallSignal([actorId], {
+                type: 'call:alert-status',
+                payload: {
+                  callId: session.callId,
+                  onlineTargets,
+                  pushSentCount,
+                  pushTargets,
+                },
+              });
+            })
+            .catch(() => {});
           return;
         }
 
@@ -1723,6 +1968,17 @@ async function startServer() {
               connectedAt: session.connectedAt,
             },
           });
+          // Dismiss incoming ringing notification on other devices for the accepting user
+          sendWebPushToUser(actorId, {
+            kind: 'call_ended',
+            title: 'Call answered',
+            body: 'Call answered on another device',
+            conversationId: session.conversationId,
+            callId: session.callId,
+            callType: session.callType,
+            tag: `gvone_call_${session.callId}`,
+            ttl: 30,
+          }).catch(() => {});
           return;
         }
 
@@ -1741,6 +1997,16 @@ async function startServer() {
           const remainingInvitees = session.participantIds.filter(
             (id) => id !== session.callerId && !session.rejectedIds.has(id)
           );
+          sendWebPushToUser(actorId, {
+            kind: 'call_ended',
+            title: 'Call declined',
+            body: 'Call declined',
+            conversationId: session.conversationId,
+            callId: session.callId,
+            callType: session.callType,
+            tag: `gvone_call_${session.callId}`,
+            ttl: 30,
+          }).catch(() => {});
           if (!session.isGroup || remainingInvitees.length === 0) {
             const durationSeconds = computeCallDurationSeconds(session);
             activeCalls.delete(callId);
@@ -1753,6 +2019,7 @@ async function startServer() {
                 durationSeconds,
               },
             });
+            sendCallEndedPush(remainingInvitees, session, 'ended');
           }
           return;
         }
@@ -1806,11 +2073,15 @@ async function startServer() {
           if (!session || !session.participantIds.includes(actorId)) return;
           session.acceptedIds.delete(actorId);
           const durationSeconds = computeCallDurationSeconds(session);
+          const pendingInvitees = session.participantIds.filter(
+            (id) => id !== session.callerId && !session.acceptedIds.has(id) && !session.rejectedIds.has(id)
+          );
           const shouldEndAll =
             !session.isGroup ||
             (session.status === 'ringing' && actorId === session.callerId) ||
             session.acceptedIds.size < 2;
           if (shouldEndAll) {
+            const hadNeverConnected = !session.connectedAt;
             activeCalls.delete(callId);
             broadcastCallSignal(session.participantIds, {
               type: 'call:ended',
@@ -1821,6 +2092,11 @@ async function startServer() {
                 durationSeconds,
               },
             });
+            if (hadNeverConnected && (reason === 'missed' || reason === 'canceled')) {
+              sendCallEndedPush(pendingInvitees, session, reason);
+            } else {
+              sendCallEndedPush(pendingInvitees, session, 'ended');
+            }
           } else {
             broadcastCallSignal(session.participantIds, {
               type: 'call:peer-left',
@@ -2989,11 +3265,25 @@ async function startServer() {
             session.acceptedIds.delete(disconnectedUid);
             const durationSeconds = computeCallDurationSeconds(session);
             if (!session.isGroup || (session.status === 'ringing' && session.callerId === disconnectedUid) || session.acceptedIds.size < 2) {
+              const wasRingingCaller = session.status === 'ringing' && session.callerId === disconnectedUid;
+              const pendingInvitees = session.participantIds.filter(
+                (id) => id !== session.callerId && !session.acceptedIds.has(id) && !session.rejectedIds.has(id)
+              );
               activeCalls.delete(callId);
               broadcastCallSignal(session.participantIds, {
                 type: 'call:ended',
-                payload: { callId, endedBy: disconnectedUid, reason: 'ended', durationSeconds },
+                payload: {
+                  callId,
+                  endedBy: disconnectedUid,
+                  reason: wasRingingCaller ? 'canceled' : 'ended',
+                  durationSeconds,
+                },
               });
+              if (wasRingingCaller) {
+                sendCallEndedPush(pendingInvitees, session, 'canceled');
+              } else {
+                sendCallEndedPush(pendingInvitees, session, 'ended');
+              }
             } else {
               broadcastCallSignal(session.participantIds, {
                 type: 'call:peer-left',

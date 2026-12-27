@@ -259,9 +259,302 @@ export async function showSystemMessageNotification(options: {
   }
 }
 
+let savedNormalTitle = BASE_TITLE;
+let callTitleTimer: ReturnType<typeof setInterval> | null = null;
+
 export function updateDocumentTitleUnread(unreadCount: number): void {
   if (typeof document === 'undefined') return;
-  document.title = unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
+  savedNormalTitle = unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
+  if (!callTitleTimer) {
+    document.title = savedNormalTitle;
+  }
+}
+
+export function startIncomingCallTitleAlert(callerName: string, callType: 'audio' | 'video'): () => void {
+  if (typeof document === 'undefined') return () => {};
+  if (callTitleTimer) {
+    clearInterval(callTitleTimer);
+    callTitleTimer = null;
+  }
+  const label = callType === 'video' ? 'Video call' : 'Voice call';
+  const alertTitle = `${label}: ${callerName}`;
+  let toggle = true;
+  document.title = alertTitle;
+  callTitleTimer = setInterval(() => {
+    toggle = !toggle;
+    document.title = toggle ? alertTitle : savedNormalTitle;
+  }, 950);
+
+  return () => {
+    if (callTitleTimer) {
+      clearInterval(callTitleTimer);
+      callTitleTimer = null;
+    }
+    document.title = savedNormalTitle;
+  };
+}
+
+export function startCallVibrationLoop(): () => void {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
+    return () => {};
+  }
+  let stopped = false;
+  const vibrateOnce = () => {
+    if (stopped) return;
+    try {
+      navigator.vibrate([420, 200, 420]);
+    } catch {
+      // Blocked or unsupported
+    }
+  };
+  vibrateOnce();
+  const timer = setInterval(vibrateOnce, 2200);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    try {
+      navigator.vibrate(0);
+    } catch {
+      // Ignore
+    }
+  };
+}
+
+export function startCallToneLoop(kind: 'incoming' | 'outgoing'): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let stopped = false;
+
+  const playBurst = () => {
+    if (stopped) return;
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const now = ctx.currentTime;
+      const gain = ctx.createGain();
+      gain.connect(ctx.destination);
+
+      if (kind === 'incoming') {
+        // Warm, unmistakable dual-pulse ringtone (C5 -> E5 -> G5)
+        const pattern = [
+          { freq: 523.25, offset: 0, dur: 0.16 },
+          { freq: 659.25, offset: 0.16, dur: 0.18 },
+          { freq: 783.99, offset: 0.34, dur: 0.26 },
+          { freq: 659.25, offset: 0.72, dur: 0.22 },
+          { freq: 783.99, offset: 0.94, dur: 0.32 },
+        ];
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.11, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.32);
+        for (const note of pattern) {
+          const osc = ctx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(note.freq, now + note.offset);
+          osc.connect(gain);
+          osc.start(now + note.offset);
+          osc.stop(now + note.offset + note.dur);
+        }
+      } else {
+        // Soft ringback tone
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(440, now);
+        const osc2 = ctx.createOscillator();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(480, now);
+        osc.connect(gain);
+        osc2.connect(gain);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.035, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+        osc.start(now);
+        osc2.start(now);
+        osc.stop(now + 1.1);
+        osc2.stop(now + 1.1);
+      }
+    } catch {
+      // Autoplay blocked or Web Audio unavailable
+    }
+  };
+
+  playBurst();
+  timer = setInterval(playBurst, kind === 'incoming' ? 2300 : 3200);
+
+  return () => {
+    stopped = true;
+    if (timer) clearInterval(timer);
+  };
+}
+
+export async function showSystemCallNotification(options: {
+  callId: string;
+  callType: 'audio' | 'video';
+  conversationId: string;
+  callerId: string;
+  callerName: string;
+  title: string;
+  icon?: string;
+  isGroup?: boolean;
+  onClick?: () => void;
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+
+  const typeLabel = options.callType === 'video' ? 'video' : 'voice';
+  const body = options.isGroup
+    ? `Incoming group ${typeLabel} call — tap to answer`
+    : `Incoming ${typeLabel} call — tap to answer`;
+  const tag = `gvone_call_${options.callId}`;
+  const iconUrl = options.icon || './pwa-192x192.png';
+
+  const swOptions = {
+    body,
+    tag,
+    icon: iconUrl,
+    badge: './pwa-192x192.png',
+    renotify: true,
+    requireInteraction: true,
+    silent: false,
+    vibrate: [400, 200, 400, 200, 400],
+    actions: [
+      { action: 'answer', title: options.callType === 'video' ? 'Answer Video' : 'Answer' },
+      { action: 'decline', title: 'Decline' },
+    ],
+    data: {
+      kind: 'call',
+      callId: options.callId,
+      callType: options.callType,
+      callerId: options.callerId,
+      callerName: options.callerName,
+      isGroup: Boolean(options.isGroup),
+      conversationId: options.conversationId,
+    },
+  } as NotificationOptions;
+
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg =
+        (await navigator.serviceWorker.getRegistration()) ||
+        (await Promise.race<ServiceWorkerRegistration | undefined>([
+          navigator.serviceWorker.ready,
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+        ]));
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(options.title, swOptions);
+        return true;
+      }
+    } catch {
+      // Fall through to standard Notification constructor
+    }
+  }
+
+  try {
+    const notification = new Notification(options.title, {
+      body,
+      tag,
+      icon: iconUrl,
+      badge: './pwa-192x192.png',
+      requireInteraction: true,
+      silent: false,
+    });
+    notification.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore
+      }
+      options.onClick?.();
+      notification.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function closeSystemCallNotification(callId: string): Promise<void> {
+  if (!callId || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg || typeof reg.getNotifications !== 'function') return;
+    const list = await reg.getNotifications({ tag: `gvone_call_${callId}` });
+    for (const n of list) {
+      n.close();
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export async function showMissedCallSystemNotification(options: {
+  callId: string;
+  callType: 'audio' | 'video';
+  conversationId: string;
+  callerName: string;
+  title: string;
+  icon?: string;
+  onClick?: () => void;
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+  const typeLabel = options.callType === 'video' ? 'video' : 'voice';
+  const body = `Missed ${typeLabel} call from ${options.callerName}`;
+  const tag = `gvone_call_${options.callId}`;
+  const iconUrl = options.icon || './pwa-192x192.png';
+
+  const swOptions = {
+    body,
+    tag,
+    icon: iconUrl,
+    badge: './pwa-192x192.png',
+    renotify: true,
+    silent: false,
+    vibrate: [180, 90, 180],
+    actions: [{ action: 'callback', title: 'Call back' }],
+    data: {
+      kind: 'missed_call',
+      callId: options.callId,
+      callType: options.callType,
+      callerName: options.callerName,
+      conversationId: options.conversationId,
+    },
+  } as NotificationOptions;
+
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(options.title, swOptions);
+        return true;
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  try {
+    const notification = new Notification(options.title, {
+      body,
+      tag,
+      icon: iconUrl,
+      badge: './pwa-192x192.png',
+      silent: false,
+    });
+    notification.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore
+      }
+      options.onClick?.();
+      notification.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isConversationMuted(conv: ChatConversation | undefined, userId: string): boolean {
@@ -386,4 +679,35 @@ export function notifyRecipientsViaServerPush(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   }).catch(() => {});
+}
+
+export async function notifyCallTargetsViaServerPush(input: {
+  callerId: string;
+  callId: string;
+  conversationId: string;
+  callType: 'audio' | 'video';
+  callerName: string;
+  callerAvatarUrl?: string;
+  conversationTitle: string;
+  isGroup: boolean;
+  targetUserIds: string[];
+}): Promise<{ sent: number; pushTargets: string[] }> {
+  if (!input.callerId || !input.callId || input.targetUserIds.length === 0) {
+    return { sent: 0, pushTargets: [] };
+  }
+  try {
+    const res = await fetch('./api/push/call-alert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) return { sent: 0, pushTargets: [] };
+    const data = (await res.json()) as { sent?: number; pushTargets?: string[] };
+    return {
+      sent: Number(data?.sent || 0),
+      pushTargets: Array.isArray(data?.pushTargets) ? data.pushTargets : [],
+    };
+  } catch {
+    return { sent: 0, pushTargets: [] };
+  }
 }

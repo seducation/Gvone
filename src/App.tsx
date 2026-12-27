@@ -4,7 +4,7 @@ import { AppwriteSetupModal } from './components/AppwriteSetupModal';
 import { AuthScreen } from './components/AuthScreen';
 import { CallModal } from './components/CallModal';
 import { ChatThread } from './components/ChatThread';
-import { useWebRTCCall } from './hooks/useWebRTCCall';
+import { useWebRTCCall, type MissedCallAlertInfo } from './hooks/useWebRTCCall';
 import { FloatingBottomNav, type NavTab } from './components/FloatingBottomNav';
 import { ForwardMessageModal, type ForwardTarget } from './components/ForwardMessageModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -321,12 +321,48 @@ export default function App() {
     };
   }, []);
 
-  // Route taps on mobile Service Worker notifications straight to the right chat
+  const externalCallActionRef = useRef<
+    ((action: 'answer' | 'decline' | 'open', callId?: string) => void) | null
+  >(null);
+  const startCallByConvIdRef = useRef<
+    ((conversationId: string, callType: CallType) => void) | null
+  >(null);
+
+  // Route taps on mobile Service Worker notifications straight to the right chat or call action
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const handleSwMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; conversationId?: string; messageId?: string } | undefined;
-      if (data?.type !== 'GVONE_OPEN_CONVERSATION' || !data.conversationId) return;
+      const data = event.data as {
+        type?: string;
+        action?: string;
+        callId?: string;
+        callType?: CallType;
+        conversationId?: string;
+        messageId?: string;
+      } | undefined;
+      if (!data?.type) return;
+
+      if (data.type === 'GVONE_CALL_ACTION') {
+        if (data.conversationId) {
+          setActiveConversationId(data.conversationId);
+          setInfoOpen(false);
+          setThreadsOpen(false);
+          setActiveTab('chat');
+        }
+        if (data.action === 'callback' && data.conversationId) {
+          startCallByConvIdRef.current?.(
+            data.conversationId,
+            data.callType === 'video' ? 'video' : 'audio'
+          );
+          return;
+        }
+        if (data.action === 'answer' || data.action === 'decline' || data.action === 'open') {
+          externalCallActionRef.current?.(data.action, data.callId);
+        }
+        return;
+      }
+
+      if (data.type !== 'GVONE_OPEN_CONVERSATION' || !data.conversationId) return;
       setActiveConversationId(data.conversationId);
       setInfoOpen(false);
       setThreadsOpen(false);
@@ -344,19 +380,41 @@ export default function App() {
     };
   }, []);
 
-  // Handle opening the app directly from a mobile notification URL (?chat=...&msg=...)
+  // Handle opening the app directly from a mobile notification URL (?chat=...&msg=...&call=...&callAction=...)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       const params = new URLSearchParams(window.location.search);
       const chatParam = params.get('chat');
       const msgParam = params.get('msg');
+      const callParam = params.get('call');
+      const callActionParam = params.get('callAction');
+      const callTypeParam = params.get('callType') === 'video' ? 'video' : 'audio';
+      let mutated = false;
       if (chatParam) {
         setActiveConversationId(chatParam);
         setActiveTab('chat');
         if (msgParam) setHighlightedMsgId(msgParam);
         params.delete('chat');
         params.delete('msg');
+        mutated = true;
+      }
+      if (callActionParam) {
+        if (callActionParam === 'callback' && chatParam) {
+          setTimeout(() => {
+            startCallByConvIdRef.current?.(chatParam, callTypeParam);
+          }, 450);
+        } else if (callActionParam === 'answer' || callActionParam === 'decline' || callActionParam === 'open') {
+          setTimeout(() => {
+            externalCallActionRef.current?.(callActionParam, callParam || undefined);
+          }, 200);
+        }
+        params.delete('call');
+        params.delete('callAction');
+        params.delete('callType');
+        mutated = true;
+      }
+      if (mutated) {
         const nextQuery = params.toString();
         const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
         window.history.replaceState({}, '', nextUrl);
@@ -956,12 +1014,40 @@ export default function App() {
     }
   }, []);
 
+  const handleMissedCall = useCallback(
+    (missed: MissedCallAlertInfo) => {
+      const typeLabel = missed.callType === 'video' ? 'video call' : 'voice call';
+      pushChatAlert({
+        id: `missed_${missed.callId}`,
+        conversationId: missed.conversationId,
+        title: `Missed ${typeLabel}`,
+        senderName: missed.isGroup ? missed.callerName : undefined,
+        senderSeed: missed.callerId || missed.conversationId,
+        avatarUrl: missed.avatarUrl,
+        body: missed.isGroup
+          ? `${missed.callerName} called ${missed.title}`
+          : `${missed.callerName} tried to call you`,
+        isGroup: missed.isGroup,
+        isMissedCall: true,
+        callType: missed.callType,
+        createdAt: Date.now(),
+      });
+    },
+    [pushChatAlert]
+  );
+
   const rtcCall = useWebRTCCall({
     currentUser,
     profilesMap,
     onNotify: showToast,
     onCallFinished: handleCallFinished,
+    onMissedCall: handleMissedCall,
+    alertsEnabled: notificationPrefs.enabled,
+    soundEnabled: notificationPrefs.sound,
+    desktopEnabled: notificationPrefs.desktop,
   });
+
+  externalCallActionRef.current = rtcCall.handleExternalCallAction;
 
   const handleStartCall = useCallback(
     (conv: ChatConversation | null, callType: CallType) => {
@@ -994,6 +1080,13 @@ export default function App() {
     },
     [currentUser, profilesMap, rtcCall, showToast]
   );
+
+  startCallByConvIdRef.current = (conversationId: string, callType: CallType) => {
+    const conv = conversations.find((c) => c.id === conversationId) || null;
+    if (conv) {
+      handleStartCall(conv, callType);
+    }
+  };
 
   const typingByConversation = useMemo(() => {
     const map = new Map<string, TypingState[]>();
@@ -3144,6 +3237,19 @@ export default function App() {
       <NotificationAlertStack
         alerts={alertItems}
         onDismiss={dismissAlert}
+        onCallBack={(alert) => {
+          dismissAlert(alert.id);
+          if (alert.conversationId) {
+            const conv = conversations.find((c) => c.id === alert.conversationId) || null;
+            if (conv) {
+              setActiveConversationId(conv.id);
+              setInfoOpen(false);
+              setThreadsOpen(false);
+              setActiveTab('chat');
+              handleStartCall(conv, alert.callType === 'video' ? 'video' : 'audio');
+            }
+          }
+        }}
         onOpenAlert={(alert) => {
           dismissAlert(alert.id);
           if (alert.isTest) return;

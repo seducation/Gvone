@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CallSignalingClient, type CallSignalMessage } from '../lib/callSignaling';
+import {
+  closeSystemCallNotification,
+  getNotificationPermission,
+  notifyCallTargetsViaServerPush,
+  showMissedCallSystemNotification,
+  showSystemCallNotification,
+  startCallToneLoop,
+  startCallVibrationLoop,
+  startIncomingCallTitleAlert,
+} from '../lib/notifications';
 import type {
   CallLogStatus,
   CallPhase,
@@ -36,9 +46,24 @@ export interface ActiveCallInfo {
   conversationTitle: string;
   remoteLabel: string;
   remoteAvatarUrl?: string;
+  callerId?: string;
+  callerName?: string;
   targetUserIds: string[];
   onlineTargets?: string[];
+  pushTargets?: string[];
+  pushSentCount?: number;
   connectedAt?: number;
+}
+
+export interface MissedCallAlertInfo {
+  callId: string;
+  conversationId: string;
+  callType: CallType;
+  isGroup: boolean;
+  callerId: string;
+  callerName: string;
+  title: string;
+  avatarUrl?: string;
 }
 
 export interface StartCallInput {
@@ -54,68 +79,10 @@ interface UseWebRTCCallOptions {
   profilesMap: Map<string, ChatUser>;
   onNotify: (msg: string) => void;
   onCallFinished?: (summary: CallSignalSummary) => void;
-}
-
-function createToneLoop(kind: 'incoming' | 'outgoing'): () => void {
-  let ctx: AudioContext | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
-  let stopped = false;
-
-  const playBurst = () => {
-    if (stopped) return;
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!ctx) ctx = new AudioCtx();
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
-      const now = ctx.currentTime;
-      const gain = ctx.createGain();
-      gain.connect(ctx.destination);
-
-      if (kind === 'incoming') {
-        const freqs = [523.25, 659.25];
-        freqs.forEach((freq, idx) => {
-          const osc = ctx!.createOscillator();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(freq, now + idx * 0.18);
-          osc.connect(gain);
-          osc.start(now + idx * 0.18);
-          osc.stop(now + idx * 0.18 + 0.24);
-        });
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
-      } else {
-        const osc = ctx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(425, now);
-        osc.connect(gain);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.035, now + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
-        osc.start(now);
-        osc.stop(now + 1.05);
-      }
-    } catch {
-      // Autoplay blocked or Web Audio unavailable
-    }
-  };
-
-  playBurst();
-  timer = setInterval(playBurst, kind === 'incoming' ? 2400 : 3200);
-
-  return () => {
-    stopped = true;
-    if (timer) clearInterval(timer);
-    if (ctx) {
-      ctx.close().catch(() => {});
-      ctx = null;
-    }
-  };
+  onMissedCall?: (missed: MissedCallAlertInfo) => void;
+  alertsEnabled?: boolean;
+  soundEnabled?: boolean;
+  desktopEnabled?: boolean;
 }
 
 export function useWebRTCCall({
@@ -123,6 +90,10 @@ export function useWebRTCCall({
   profilesMap,
   onNotify,
   onCallFinished,
+  onMissedCall,
+  alertsEnabled = true,
+  soundEnabled = true,
+  desktopEnabled = true,
 }: UseWebRTCCallOptions) {
   const [phase, setPhase] = useState<CallPhase>('idle');
   const [callInfo, setCallInfo] = useState<ActiveCallInfo | null>(null);
@@ -151,9 +122,16 @@ export function useWebRTCCall({
   const profilesMapRef = useRef<Map<string, ChatUser>>(profilesMap);
   const onNotifyRef = useRef(onNotify);
   const onCallFinishedRef = useRef(onCallFinished);
+  const onMissedCallRef = useRef(onMissedCall);
+  const alertsEnabledRef = useRef(alertsEnabled);
+  const soundEnabledRef = useRef(soundEnabled);
+  const desktopEnabledRef = useRef(desktopEnabled);
   const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopToneRef = useRef<(() => void) | null>(null);
+  const stopVibrationRef = useRef<(() => void) | null>(null);
+  const stopTitleAlertRef = useRef<(() => void) | null>(null);
   const emittedSummaryIdsRef = useRef<Set<string>>(new Set());
+  const pendingCallActionRef = useRef<{ callId: string; action: 'answer' | 'decline' } | null>(null);
 
   phaseRef.current = phase;
   callInfoRef.current = callInfo;
@@ -164,11 +142,23 @@ export function useWebRTCCall({
   profilesMapRef.current = profilesMap;
   onNotifyRef.current = onNotify;
   onCallFinishedRef.current = onCallFinished;
+  onMissedCallRef.current = onMissedCall;
+  alertsEnabledRef.current = alertsEnabled;
+  soundEnabledRef.current = soundEnabled;
+  desktopEnabledRef.current = desktopEnabled;
 
   const stopRingTone = useCallback(() => {
     if (stopToneRef.current) {
       stopToneRef.current();
       stopToneRef.current = null;
+    }
+    if (stopVibrationRef.current) {
+      stopVibrationRef.current();
+      stopVibrationRef.current = null;
+    }
+    if (stopTitleAlertRef.current) {
+      stopTitleAlertRef.current();
+      stopTitleAlertRef.current = null;
     }
     if (ringTimerRef.current) {
       clearTimeout(ringTimerRef.current);
@@ -231,10 +221,15 @@ export function useWebRTCCall({
 
   const resetToIdle = useCallback(
     (info: ActiveCallInfo | null, status?: CallLogStatus, durationSeconds?: number) => {
+      if (info?.callId) {
+        closeSystemCallNotification(info.callId).catch(() => {});
+      }
       cleanupMediaAndPeers();
       if (info && status) {
         emitSummaryOnce(info, status, durationSeconds ?? 0);
       }
+      phaseRef.current = 'idle';
+      callInfoRef.current = null;
       setPhase('idle');
       setCallInfo(null);
     },
@@ -421,11 +416,55 @@ export function useWebRTCCall({
 
       if (msg.type === 'call:invited') {
         if (curInfo && msg.payload.callId === curInfo.callId) {
-          setCallInfo((prev) => (prev ? { ...prev, onlineTargets: msg.payload.onlineTargets } : prev));
-          if (msg.payload.onlineTargets.length === 0) {
-            setCallStatusText(curInfo.isGroup ? 'No members online' : 'User is offline');
+          const onlineCount = msg.payload.onlineTargets.length;
+          const pushPending = Boolean(msg.payload.pushPending);
+          setCallInfo((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  onlineTargets: msg.payload.onlineTargets,
+                  pushTargets: msg.payload.pushCapableTargets,
+                }
+              : prev
+          );
+          if (onlineCount > 0) {
+            setCallStatusText(pushPending ? 'Ringing... (alert sent)' : 'Ringing...');
+          } else if (pushPending) {
+            setCallStatusText('Sending call alert to device...');
           } else {
-            setCallStatusText('Ringing...');
+            setCallStatusText(curInfo.isGroup ? 'No members online' : 'User is offline');
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'call:alert-status') {
+        if (curInfo && msg.payload.callId === curInfo.callId) {
+          const onlineCount = msg.payload.onlineTargets.length;
+          const pushSentCount = msg.payload.pushSentCount;
+          setCallInfo((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  onlineTargets: msg.payload.onlineTargets,
+                  pushTargets: msg.payload.pushTargets,
+                  pushSentCount,
+                }
+              : prev
+          );
+          if (curPhase === 'outgoing') {
+            if (onlineCount === 0 && pushSentCount > 0) {
+              setCallStatusText('Offline · Call alert sent');
+              onNotifyRef.current('Recipient is offline — sent a push call alert.');
+            } else if (onlineCount > 0 && pushSentCount > 0) {
+              setCallStatusText('Ringing... · Alert sent');
+            } else if (onlineCount === 0 && pushSentCount === 0) {
+              setCallStatusText(
+                curInfo.isGroup
+                  ? 'No members online or reachable'
+                  : 'Offline · Notifications not enabled'
+              );
+            }
           }
         }
         return;
@@ -433,6 +472,10 @@ export function useWebRTCCall({
 
       if (msg.type === 'call:incoming') {
         if (!me || msg.payload.callerId === me.id) return;
+        // Deduplicate replayed invites for the same call
+        if (curInfo?.callId === msg.payload.callId && curPhase !== 'idle') {
+          return;
+        }
         if (curPhase !== 'idle') {
           client.send('call:reject', {
             callId: msg.payload.callId,
@@ -441,6 +484,9 @@ export function useWebRTCCall({
           });
           return;
         }
+        const remoteLabel = msg.payload.isGroup
+          ? msg.payload.conversationTitle
+          : msg.payload.callerName;
         const info: ActiveCallInfo = {
           callId: msg.payload.callId,
           conversationId: msg.payload.conversationId,
@@ -448,20 +494,69 @@ export function useWebRTCCall({
           isGroup: msg.payload.isGroup,
           isCaller: false,
           conversationTitle: msg.payload.conversationTitle,
-          remoteLabel: msg.payload.isGroup ? msg.payload.conversationTitle : msg.payload.callerName,
+          remoteLabel,
           remoteAvatarUrl: msg.payload.callerAvatarUrl,
+          callerId: msg.payload.callerId,
+          callerName: msg.payload.callerName,
           targetUserIds: msg.payload.participantIds.filter((id) => id !== me.id),
         };
+        phaseRef.current = 'incoming';
+        callInfoRef.current = info;
         setCallInfo(info);
         setPhase('incoming');
         setMinimized(false);
-        setCallStatusText(msg.payload.callType === 'video' ? 'Incoming video call' : 'Incoming voice call');
+        setCallStatusText(
+          msg.payload.callType === 'video' ? 'Incoming video call' : 'Incoming voice call'
+        );
         upsertRemotePeer(msg.payload.callerId, {
           name: msg.payload.callerName,
           avatarUrl: msg.payload.callerAvatarUrl,
         });
         stopRingTone();
-        stopToneRef.current = createToneLoop('incoming');
+        if (alertsEnabledRef.current) {
+          if (soundEnabledRef.current) {
+            stopToneRef.current = startCallToneLoop('incoming');
+          }
+          stopVibrationRef.current = startCallVibrationLoop();
+          stopTitleAlertRef.current = startIncomingCallTitleAlert(
+            remoteLabel,
+            msg.payload.callType
+          );
+
+          const isHidden =
+            typeof document !== 'undefined' &&
+            (document.hidden || document.visibilityState !== 'visible');
+          if (desktopEnabledRef.current && getNotificationPermission() === 'granted' && (isHidden || !msg.payload.replayed)) {
+            showSystemCallNotification({
+              callId: msg.payload.callId,
+              callType: msg.payload.callType,
+              conversationId: msg.payload.conversationId,
+              callerId: msg.payload.callerId,
+              callerName: msg.payload.callerName,
+              title: msg.payload.isGroup
+                ? `${msg.payload.conversationTitle} · ${msg.payload.callerName}`
+                : msg.payload.callerName,
+              icon: msg.payload.callerAvatarUrl || undefined,
+              isGroup: msg.payload.isGroup,
+              onClick: () => {
+                setMinimized(false);
+              },
+            }).catch(() => {});
+          }
+        }
+
+        // If user clicked Answer/Decline on an OS push notification while the app was waking up
+        const pending = pendingCallActionRef.current;
+        if (pending && pending.callId === msg.payload.callId) {
+          pendingCallActionRef.current = null;
+          setTimeout(() => {
+            if (pending.action === 'answer') {
+              acceptCallRef.current?.().catch(() => {});
+            } else if (pending.action === 'decline') {
+              declineCallRef.current?.();
+            }
+          }, 80);
+        }
         return;
       }
 
@@ -469,6 +564,8 @@ export function useWebRTCCall({
         if (!curInfo || msg.payload.callId !== curInfo.callId || !me) return;
         if (msg.payload.userId === me.id) return;
         stopRingTone();
+        closeSystemCallNotification(curInfo.callId).catch(() => {});
+        phaseRef.current = 'connecting';
         setPhase('connecting');
         setCallStatusText('Connecting...');
         if (msg.payload.connectedAt) {
@@ -598,7 +695,34 @@ export function useWebRTCCall({
         else if (msg.payload.reason === 'declined' || msg.payload.reason === 'busy') status = 'declined';
         else if (msg.payload.reason === 'canceled') status = 'canceled';
         else if (dur === 0 && !curInfo.connectedAt) status = 'canceled';
-        if (curPhase === 'active' || curPhase === 'connecting') {
+
+        if (curPhase === 'incoming' && !curInfo.isCaller && (status === 'missed' || status === 'canceled')) {
+          const callerName = curInfo.callerName || curInfo.remoteLabel;
+          const missedInfo: MissedCallAlertInfo = {
+            callId: curInfo.callId,
+            conversationId: curInfo.conversationId,
+            callType: curInfo.callType,
+            isGroup: curInfo.isGroup,
+            callerId: curInfo.callerId || '',
+            callerName,
+            title: curInfo.isGroup ? curInfo.conversationTitle : callerName,
+            avatarUrl: curInfo.remoteAvatarUrl,
+          };
+          onMissedCallRef.current?.(missedInfo);
+          const isHidden =
+            typeof document !== 'undefined' &&
+            (document.hidden || document.visibilityState !== 'visible');
+          if (isHidden && alertsEnabledRef.current && desktopEnabledRef.current && getNotificationPermission() === 'granted') {
+            showMissedCallSystemNotification({
+              callId: missedInfo.callId,
+              callType: missedInfo.callType,
+              conversationId: missedInfo.conversationId,
+              callerName: missedInfo.callerName,
+              title: missedInfo.title,
+              icon: missedInfo.avatarUrl,
+            }).catch(() => {});
+          }
+        } else if (curPhase === 'active' || curPhase === 'connecting') {
           onNotifyRef.current('Call ended');
         }
         resetToIdle(curInfo, status, dur);
@@ -663,6 +787,8 @@ export function useWebRTCCall({
       };
 
       localStreamRef.current = media.stream;
+      phaseRef.current = 'outgoing';
+      callInfoRef.current = info;
       setLocalStream(media.stream);
       setAudioMuted(false);
       setVideoEnabled(media.gotVideo);
@@ -677,7 +803,9 @@ export function useWebRTCCall({
       }
 
       stopRingTone();
-      stopToneRef.current = createToneLoop('outgoing');
+      if (soundEnabledRef.current) {
+        stopToneRef.current = startCallToneLoop('outgoing');
+      }
       ringTimerRef.current = setTimeout(() => {
         if (phaseRef.current === 'outgoing' && callInfoRef.current?.callId === callId) {
           signalingRef.current?.send('call:hangup', { callId, reason: 'missed' });
@@ -686,7 +814,7 @@ export function useWebRTCCall({
         }
       }, RING_TIMEOUT_MS);
 
-      signalingRef.current?.send('call:invite', {
+      const invitePayload = {
         callId,
         conversationId: input.conversationId,
         callType: input.callType,
@@ -695,7 +823,25 @@ export function useWebRTCCall({
         callerAvatarUrl: me.avatarUrl || '',
         conversationTitle: input.conversationTitle,
         isGroup: input.isGroup,
-      });
+      };
+      signalingRef.current?.send('call:invite', invitePayload);
+
+      // Backup HTTP push alert if signaling WS wasn't open yet when the call started
+      if (!signalingRef.current?.isConnected()) {
+        notifyCallTargetsViaServerPush({
+          callerId: me.id,
+          ...invitePayload,
+        }).then(({ sent, pushTargets }) => {
+          if (callInfoRef.current?.callId === callId && sent > 0) {
+            setCallInfo((prev) =>
+              prev ? { ...prev, pushSentCount: sent, pushTargets } : prev
+            );
+            setCallStatusText((prev) =>
+              prev === 'Calling...' ? 'Ringing · Call alert sent' : prev
+            );
+          }
+        }).catch(() => {});
+      }
     },
     [acquireLocalMedia, resetToIdle, stopRingTone, upsertRemotePeer]
   );
@@ -725,6 +871,8 @@ export function useWebRTCCall({
     }
 
     localStreamRef.current = media.stream;
+    phaseRef.current = 'connecting';
+    closeSystemCallNotification(info.callId).catch(() => {});
     setLocalStream(media.stream);
     setAudioMuted(false);
     setVideoEnabled(media.gotVideo);
@@ -744,6 +892,7 @@ export function useWebRTCCall({
     const me = currentUserRef.current;
     const info = callInfoRef.current;
     if (!me || !info) return;
+    closeSystemCallNotification(info.callId).catch(() => {});
     signalingRef.current?.send('call:reject', {
       callId: info.callId,
       userName: me.name,
@@ -751,6 +900,34 @@ export function useWebRTCCall({
     });
     resetToIdle(null);
   }, [resetToIdle]);
+
+  const acceptCallRef = useRef<(() => Promise<void>) | null>(null);
+  const declineCallRef = useRef<(() => void) | null>(null);
+  acceptCallRef.current = acceptCall;
+  declineCallRef.current = declineCall;
+
+  const handleExternalCallAction = useCallback(
+    (action: 'answer' | 'decline' | 'open', callId?: string) => {
+      if (action === 'open') {
+        setMinimized(false);
+        return;
+      }
+      if (phaseRef.current === 'incoming' && callInfoRef.current) {
+        if (!callId || callInfoRef.current.callId === callId) {
+          if (action === 'answer') {
+            acceptCall().catch(() => {});
+          } else {
+            declineCall();
+          }
+          return;
+        }
+      }
+      if (callId) {
+        pendingCallActionRef.current = { callId, action };
+      }
+    },
+    [acceptCall, declineCall]
+  );
 
   const endCall = useCallback(() => {
     const info = callInfoRef.current;
@@ -975,5 +1152,6 @@ export function useWebRTCCall({
     toggleCamera,
     flipCamera,
     toggleScreenShare,
+    handleExternalCallAction,
   };
 }
