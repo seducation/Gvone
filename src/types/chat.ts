@@ -86,7 +86,11 @@ export interface PollMeta {
   closed?: boolean;
 }
 
-export type DatabaseStatusTone = 'neutral' | 'blue' | 'green' | 'red';
+export type DatabaseStatusTone = 'neutral' | 'blue' | 'amber' | 'green' | 'red';
+
+export type DatabaseViewMode = 'table' | 'board' | 'calendar';
+
+export type DatabasePriority = 'low' | 'medium' | 'high';
 
 export interface DatabaseStatusOption {
   id: string;
@@ -100,6 +104,10 @@ export interface DatabaseRow {
   statusId: string;
   done: boolean;
   date?: string;
+  assigneeId?: string;
+  priority?: DatabasePriority;
+  notes?: string;
+  order?: number;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -110,11 +118,33 @@ export interface DatabaseMeta {
   description?: string;
   statuses: DatabaseStatusOption[];
   rows: DatabaseRow[];
+  defaultView?: DatabaseViewMode;
+  templateId?: string;
+  updatedAt?: string;
 }
 
 export interface NotionBlockMeta {
   isContent: true;
   align: 'left';
+  title?: string;
+  templateId?: string;
+  updatedAt?: string;
+}
+
+export type CalendarEventCategory = 'meeting' | 'deadline' | 'reminder' | 'personal';
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  time?: string; // HH:mm
+  endTime?: string; // HH:mm
+  allDay?: boolean;
+  category: CalendarEventCategory;
+  description?: string;
+  conversationId?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type CallType = 'audio' | 'video';

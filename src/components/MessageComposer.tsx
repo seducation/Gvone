@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Clock,
   Code2,
+  FileText,
   Heading1,
   Heading2,
   Info,
@@ -31,6 +32,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { formatDuration } from '../lib/appwriteConfig';
+import { DOC_TEMPLATES } from '../lib/productivity';
 import { EmojiPicker } from './EmojiPicker';
 
 export type ComposerMode = 'default' | 'keep' | 'ephemeral';
@@ -97,6 +99,12 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { id: 'code', label: 'Code block', hint: 'Multi-line snippet with copy', insert: '```\n\n```' },
   { id: 'divider', label: 'Divider', hint: 'Horizontal hairline rule', insert: '\n---\n' },
   { id: 'database', label: 'Database table', hint: 'Shared editable chat table', insert: '', action: 'database' },
+  ...DOC_TEMPLATES.map((tpl) => ({
+    id: tpl.id,
+    label: tpl.label,
+    hint: `Template · ${tpl.description}`,
+    insert: tpl.content,
+  })),
 ];
 
 export function MessageComposer({
@@ -137,6 +145,7 @@ export function MessageComposer({
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [internalEntryKind, setInternalEntryKind] = useState<ComposerEntryKind>('subject');
@@ -144,6 +153,7 @@ export function MessageComposer({
   const plusContainerRef = useRef<HTMLDivElement>(null);
   const modeContainerRef = useRef<HTMLDivElement>(null);
   const mediaContainerRef = useRef<HTMLDivElement>(null);
+  const templateContainerRef = useRef<HTMLDivElement>(null);
 
   const entryKind: ComposerEntryKind = entryKindProp ?? internalEntryKind;
   const setEntryKind = (next: ComposerEntryKind) => {
@@ -183,7 +193,7 @@ export function MessageComposer({
 
   // Close popovers on outside click or Escape
   useEffect(() => {
-    if (!plusMenuOpen && !modeMenuOpen && !mediaMenuOpen) return;
+    if (!plusMenuOpen && !modeMenuOpen && !mediaMenuOpen && !templateMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (plusMenuOpen && plusContainerRef.current && !plusContainerRef.current.contains(target)) {
@@ -195,12 +205,16 @@ export function MessageComposer({
       if (mediaMenuOpen && mediaContainerRef.current && !mediaContainerRef.current.contains(target)) {
         setMediaMenuOpen(false);
       }
+      if (templateMenuOpen && templateContainerRef.current && !templateContainerRef.current.contains(target)) {
+        setTemplateMenuOpen(false);
+      }
     };
     const handleEscape = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPlusMenuOpen(false);
         setModeMenuOpen(false);
         setMediaMenuOpen(false);
+        setTemplateMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -209,7 +223,7 @@ export function MessageComposer({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [plusMenuOpen, modeMenuOpen, mediaMenuOpen]);
+  }, [plusMenuOpen, modeMenuOpen, mediaMenuOpen, templateMenuOpen]);
 
   const applyLinePrefix = (prefix: string) => {
     const el = textareaRef.current;
@@ -449,8 +463,48 @@ export function MessageComposer({
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
+                <span className="h-4 w-px bg-[var(--border-subtle)] mx-1 shrink-0" aria-hidden="true" />
+                <div ref={templateContainerRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateMenuOpen((v) => !v)}
+                    className="h-7 px-2 rounded-md text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap transition-colors"
+                    title="Insert document template"
+                    aria-expanded={templateMenuOpen}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Templates</span>
+                  </button>
+                  {templateMenuOpen && (
+                    <div
+                      role="menu"
+                      className="panel-enter absolute bottom-full left-0 mb-2 z-40 w-64 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-1.5 overflow-hidden"
+                    >
+                      <div className="px-3 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                        Ready-made templates
+                      </div>
+                      {DOC_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onDraftChange(tpl.content);
+                            onComposerModeChange('keep');
+                            setTemplateMenuOpen(false);
+                            requestAnimationFrame(() => textareaRef.current?.focus());
+                          }}
+                          className="w-full px-3 py-2 text-left hover:bg-[var(--bg-elevated)] transition-colors flex flex-col"
+                        >
+                          <span className="text-[12.5px] font-medium text-[var(--text-primary)]">{tpl.label}</span>
+                          <span className="text-[11px] text-[var(--text-secondary)] truncate">{tpl.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <span className="ml-auto pl-2 text-[11px] text-[var(--text-muted)] whitespace-nowrap shrink-0 hidden sm:inline">
-                  Left-aligned · Type / for blocks
+                  Type / for blocks
                 </span>
               </div>
             )}

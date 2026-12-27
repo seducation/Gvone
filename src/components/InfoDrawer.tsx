@@ -7,6 +7,7 @@ import {
   BellOff,
   Bot,
   Check,
+  CheckSquare,
   Clock,
   CornerUpLeft,
   Download,
@@ -29,6 +30,7 @@ import {
   Settings,
   ShieldCheck,
   Star,
+  Table2,
   Trash2,
   Users,
   Wrench,
@@ -49,12 +51,14 @@ import {
   isRssConversation,
   isThreadConversation,
 } from '../lib/appwriteConfig';
+import { extractDocTitle, isContentDocumentMessage } from '../lib/productivity';
 import type { ChatConversation, ChatMessage, ChatUser, McpToolSummary, ProfilePost } from '../types/chat';
 import { Avatar } from './Avatar';
 
 type InfoTab =
   | 'origin'
   | 'grid'
+  | 'workspace'
   | 'media'
   | 'posts'
   | 'members'
@@ -121,6 +125,7 @@ interface InfoDrawerProps {
   onRemoveBotKey?: () => void;
   mcpTools?: McpToolSummary[];
   onRefreshMcpTools?: () => void;
+  onOpenPageMessage?: (messageId: string) => void;
 }
 
 const URL_REGEX = /https?:\/\/[^\s<>"{}|\\^`[\]]+/gi;
@@ -202,6 +207,7 @@ export function InfoDrawer({
   onRemoveBotKey,
   mcpTools = [],
   onRefreshMcpTools,
+  onOpenPageMessage,
 }: InfoDrawerProps) {
   const [activeTab, setActiveTab] = useState<InfoTab>(initialTab || 'grid');
   const [memberQuery, setMemberQuery] = useState('');
@@ -258,6 +264,18 @@ export function InfoDrawer({
         .filter((m) => !m.deleted && m.starredBy.includes(currentUserId))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [messages, currentUserId]
+  );
+
+  const workspaceItems = useMemo(
+    () =>
+      messages
+        .filter(
+          (m) =>
+            !m.deleted &&
+            (Boolean(m.attachment?.database?.isDatabase) || isContentDocumentMessage(m))
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [messages]
   );
 
   const linkItems = useMemo<ExtractedLinkItem[]>(() => {
@@ -406,6 +424,7 @@ export function InfoDrawer({
   }[] = [
     ...(isThread ? [{ id: 'origin' as const, label: 'Origin', icon: CornerUpLeft }] : []),
     { id: 'grid', label: 'All', icon: Grid3X3, count: combinedGrid.length },
+    { id: 'workspace', label: 'Docs & Tasks', icon: CheckSquare, count: workspaceItems.length },
     { id: 'media', label: 'Media', icon: ImageIcon, count: mediaMessages.length },
     ...(!isRss ? [{ id: 'posts' as const, label: 'Posts', icon: LayoutGrid, count: sortedPosts.length }] : []),
     ...(isGroup && !isRss ? [{ id: 'members' as const, label: 'Members', icon: Users, count: members.length }] : []),
@@ -1782,6 +1801,68 @@ export function InfoDrawer({
                 </div>
               )}
               </div>
+            </div>
+          )}
+
+          {/* WORKSPACE TAB (Per-chat Content docs & Database tables) */}
+          {activeTab === 'workspace' && (
+            <div className="space-y-3">
+              {workspaceItems.length === 0 ? (
+                <EmptyState
+                  icon={Table2}
+                  title="No docs or tables yet"
+                  description="Send Content blocks or create a database table in this conversation to collect them here."
+                />
+              ) : (
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden">
+                  {workspaceItems.map((msg) => {
+                    const isDb = Boolean(msg.attachment?.database?.isDatabase);
+                    const db = msg.attachment?.database;
+                    const doneCount = db ? db.rows.filter((r) => r.done).length : 0;
+                    return (
+                      <div
+                        key={msg.id}
+                        className="px-4 py-3.5 hover:bg-[var(--bg-elevated)]/50 transition-colors flex items-center gap-3"
+                      >
+                        <span className="h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                          {isDb ? <Table2 className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onOpenPageMessage) {
+                              onOpenPageMessage(msg.id);
+                              onClose();
+                            } else if (onJumpToMessage) {
+                              onJumpToMessage(msg.id);
+                            }
+                          }}
+                          className="flex-1 min-w-0 text-left"
+                        >
+                          <div className="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
+                            {extractDocTitle(msg)}
+                          </div>
+                          <div className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
+                            {msg.senderName} · {formatSidebarTimestamp(msg.createdAt)}
+                            {db ? ` · ${doneCount}/${db.rows.length} done` : ''}
+                          </div>
+                        </button>
+                        {onJumpToMessage && (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToMessage(msg.id)}
+                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] shrink-0"
+                            title="Jump to message"
+                            aria-label="Jump to message"
+                          >
+                            <ArrowUpRight className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>

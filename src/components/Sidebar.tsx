@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bell,
   BellOff,
   Bot,
@@ -7,10 +9,16 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronUp,
+  Clock,
   Database,
+  GripVertical,
   Hash,
+  ListOrdered,
+  Lock,
+  LockOpen,
   MessageSquarePlus,
   Pin,
+  RotateCcw,
   Rss,
   Search,
   Star,
@@ -27,6 +35,13 @@ import {
   isRssConversation,
   isThreadConversation,
 } from '../lib/appwriteConfig';
+import {
+  loadChatOrders,
+  loadChatSortModes,
+  saveChatOrders,
+  saveChatSortModes,
+  type ChatSortMode,
+} from '../lib/productivity';
 import type {
   ChatConversation,
   ChatFilterTab,
@@ -167,7 +182,21 @@ export function Sidebar({
   const [filter, setFilter] = useState<ChatFilterTab>('all');
   const [drawer, setDrawer] = useState<'none' | 'profile' | 'starred'>('none');
   const [expandedUnfollowed, setExpandedUnfollowed] = useState<Set<string>>(() => new Set());
+  const [reorderUnlocked, setReorderUnlocked] = useState(false);
+  const [sortModes, setSortModes] = useState<Record<string, ChatSortMode>>(() =>
+    loadChatSortModes(mode, currentUser.id)
+  );
+  const [customOrders, setCustomOrders] = useState<Record<string, string[]>>(() =>
+    loadChatOrders(mode, currentUser.id)
+  );
+  const [draggingConvId, setDraggingConvId] = useState<string | null>(null);
+  const [dragOverConvId, setDragOverConvId] = useState<string | null>(null);
   const followedSet = followedThreadIds || new Set<string>();
+
+  useEffect(() => {
+    setCustomOrders(loadChatOrders(mode, currentUser.id));
+    setSortModes(loadChatSortModes(mode, currentUser.id));
+  }, [mode, currentUser.id]);
 
   useRegisterBackHandler(
     'sidebar-drawer',
@@ -277,7 +306,30 @@ export function Sidebar({
 
   const normalizedQuery = search.trim().toLowerCase();
 
+  const activeSortMode: ChatSortMode = sortModes[filter] || 'timestamp';
+  const activeOrderList = customOrders[filter] || [];
+  const hasCustomOrderForTab = activeOrderList.length > 0;
+  const isCustomSortActive = activeSortMode === 'arranged';
+  const isDragActive = isCustomSortActive && reorderUnlocked;
+
+  const setActiveSortMode = (nextMode: ChatSortMode) => {
+    setSortModes((prev) => {
+      const updated = { ...prev, [filter]: nextMode };
+      saveChatSortModes(mode, currentUser.id, updated);
+      return updated;
+    });
+    setDraggingConvId(null);
+    setDragOverConvId(null);
+    if (nextMode === 'timestamp') {
+      setReorderUnlocked(false);
+    }
+  };
+
   const filteredConversations = useMemo(() => {
+    const orderIndex =
+      isCustomSortActive && activeOrderList.length > 0
+        ? new Map(activeOrderList.map((id, idx) => [id, idx]))
+        : null;
     return conversations
       .filter((conv) => {
         if (isThreadConversation(conv)) return false;
@@ -307,12 +359,66 @@ export function Sidebar({
         return parentMatch || childMatch;
       })
       .sort((a, b) => {
+        if (orderIndex && orderIndex.size > 0) {
+          const ai = orderIndex.has(a.id) ? orderIndex.get(a.id)! : Number.MAX_SAFE_INTEGER;
+          const bi = orderIndex.has(b.id) ? orderIndex.get(b.id)! : Number.MAX_SAFE_INTEGER;
+          if (ai !== bi) return ai - bi;
+        }
         const aPinned = a.pinnedBy.includes(currentUser.id) ? 1 : 0;
         const bPinned = b.pinnedBy.includes(currentUser.id) ? 1 : 0;
         if (aPinned !== bPinned) return bPinned - aPinned;
         return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
       });
-  }, [conversations, currentUser.id, filter, profilesMap, search, unreadByConv]);
+  }, [
+    conversations,
+    currentUser.id,
+    filter,
+    profilesMap,
+    normalizedQuery,
+    threadsByParent,
+    unreadByConv,
+    activeOrderList,
+    isCustomSortActive,
+  ]);
+
+  const persistTabOrder = (nextIds: string[]) => {
+    setCustomOrders((prev) => {
+      const updated = { ...prev, [filter]: nextIds };
+      saveChatOrders(mode, currentUser.id, updated);
+      return updated;
+    });
+  };
+
+  const resetTabOrder = () => {
+    setCustomOrders((prev) => {
+      const updated = { ...prev };
+      delete updated[filter];
+      saveChatOrders(mode, currentUser.id, updated);
+      return updated;
+    });
+  };
+
+  const moveConversationById = (fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    const ids = filteredConversations.map((c) => c.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...ids];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    persistTabOrder(next);
+  };
+
+  const nudgeConversation = (convId: string, delta: -1 | 1) => {
+    const ids = filteredConversations.map((c) => c.id);
+    const idx = ids.indexOf(convId);
+    const targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
+    const next = [...ids];
+    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+    persistTabOrder(next);
+  };
 
   const totalUnread = useMemo(() => {
     let sum = 0;
@@ -447,10 +553,10 @@ export function Sidebar({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilter(tab.id)}
-                className={`flex-1 py-1 px-2 rounded-md text-[11.5px] font-medium transition-all whitespace-nowrap ${
+                className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-medium transition-all whitespace-nowrap ${
                   active
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {tab.label}
@@ -459,6 +565,102 @@ export function Sidebar({
             );
           })}
         </div>
+
+        {/* Secondary Sort Filter: Timestamp vs Custom Arrangement */}
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border border-black/[0.04] dark:border-white/[0.05]">
+            <button
+              type="button"
+              onClick={() => setActiveSortMode('timestamp')}
+              aria-pressed={!isCustomSortActive}
+              className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                !isCustomSortActive
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title="Sort chats by latest timestamp"
+            >
+              <Clock className="h-3 w-3" strokeWidth={1.9} />
+              <span>Timestamp</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSortMode('arranged')}
+              aria-pressed={isCustomSortActive}
+              className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                isCustomSortActive
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title={`Use your custom arrangement for ${filter} chats`}
+            >
+              <ListOrdered className="h-3 w-3" strokeWidth={1.9} />
+              <span>Arranged</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {isCustomSortActive && hasCustomOrderForTab && (
+              <button
+                type="button"
+                onClick={resetTabOrder}
+                className="h-6 px-1.5 rounded-md text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center gap-1 font-medium transition-colors"
+                title="Reset arrangement to timestamp order"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!isCustomSortActive) {
+                  setActiveSortMode('arranged');
+                  setReorderUnlocked(true);
+                } else {
+                  setReorderUnlocked((v) => !v);
+                }
+                setDraggingConvId(null);
+                setDragOverConvId(null);
+              }}
+              aria-pressed={isDragActive}
+              title={
+                isDragActive
+                  ? 'Lock chat arrangement'
+                  : `Unlock to rearrange ${filter} chats`
+              }
+              aria-label={isDragActive ? 'Lock chat arrangement' : 'Unlock to rearrange chats'}
+              className={`h-6 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-medium shrink-0 transition-colors ${
+                isDragActive
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                  : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border-transparent dark:border-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {isDragActive ? (
+                <>
+                  <LockOpen className="h-3 w-3" strokeWidth={1.9} />
+                  <span>Done</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3" strokeWidth={1.9} />
+                  <span>Arrange</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {isDragActive && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)]/70 border border-[var(--accent-primary)]/20 flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-[var(--text-primary)] font-medium truncate">
+              Drag or use arrows for <span className="capitalize">{filter}</span> chats
+            </span>
+            <span className="text-[10px] text-[var(--text-secondary)] shrink-0">
+              Saved per tab
+            </span>
+          </div>
+        )}
       </div>
 
       {showNotificationPrompt && onEnableSystemNotifications && (
@@ -516,7 +718,7 @@ export function Sidebar({
             )}
           </div>
         ) : (
-          filteredConversations.map((conv) => {
+          filteredConversations.map((conv, convIndex) => {
             const display = getConversationDisplay(conv, currentUser.id, profilesMap);
             const active = conv.id === activeConversationId;
             const unread = unreadByConv.get(conv.id) || 0;
@@ -525,6 +727,8 @@ export function Sidebar({
             const typing = typingByConversation.get(conv.id) || [];
             const lastByMe = conv.lastMessageSenderId === currentUser.id && Boolean(conv.lastMessageText);
             const snapStatus = snapStatusByConv.get(conv.id) || null;
+            const isDragging = draggingConvId === conv.id;
+            const isDragTarget = dragOverConvId === conv.id && draggingConvId && draggingConvId !== conv.id;
 
             const allChildThreads = threadsByParent.get(conv.id) || [];
             const isParentExpanded = expandedUnfollowed.has(conv.id);
@@ -550,16 +754,59 @@ export function Sidebar({
             const hasConnectorBranch = visibleThreads.length > 0 || showExpandRow;
 
             return (
-              <div key={conv.id} className="w-full">
+              <div
+                key={conv.id}
+                draggable={isDragActive}
+                onDragStart={(e) => {
+                  if (!isDragActive) return;
+                  setDraggingConvId(conv.id);
+                  e.dataTransfer.setData('text/plain', conv.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  if (!isDragActive || !draggingConvId || draggingConvId === conv.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  setDragOverConvId(conv.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverConvId === conv.id) setDragOverConvId(null);
+                }}
+                onDrop={(e) => {
+                  if (!isDragActive) return;
+                  e.preventDefault();
+                  const fromId = e.dataTransfer.getData('text/plain') || draggingConvId;
+                  if (fromId) moveConversationById(fromId, conv.id);
+                  setDraggingConvId(null);
+                  setDragOverConvId(null);
+                }}
+                onDragEnd={() => {
+                  setDraggingConvId(null);
+                  setDragOverConvId(null);
+                }}
+                className={`w-full rounded-xl transition-opacity ${isDragging ? 'opacity-45' : ''} ${
+                  isDragTarget ? 'ring-2 ring-[var(--accent-primary)]/60 bg-[var(--accent-soft)]/30' : ''
+                }`}
+              >
                 {/* Parent Chat / Group Row (36px circular avatar + downward vertical spine) */}
                 <div
-                  className={`relative w-full px-2.5 py-2 rounded-xl flex items-start gap-3 transition-colors duration-150 ${
+                  className={`relative w-full px-2.5 py-2 rounded-xl flex items-start gap-2.5 transition-colors duration-150 ${
                     active
                       ? 'bg-[var(--accent-soft)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                       : 'hover:bg-[var(--bg-elevated)] dark:hover:bg-white/[0.04]'
                   }`}
                 >
-                  {hasConnectorBranch && (
+                  {isDragActive && (
+                    <span
+                      className="mt-2.5 text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+                      aria-hidden="true"
+                      title="Drag to reorder"
+                    >
+                      <GripVertical className="h-4 w-4" />
+                    </span>
+                  )}
+
+                  {hasConnectorBranch && !isDragActive && (
                     <span
                       aria-hidden="true"
                       className="pointer-events-none absolute left-[28px] -translate-x-1/2 top-[44px] bottom-0 w-[1.5px] bg-[var(--thread-line)]"
@@ -744,6 +991,35 @@ export function Sidebar({
                       </div>
                     </div>
                   </button>
+
+                  {isDragActive && (
+                    <div className="flex flex-col gap-0.5 shrink-0 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={convIndex === 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          nudgeConversation(conv.id, -1);
+                        }}
+                        className="h-5 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        aria-label={`Move ${display.title} up`}
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={convIndex === filteredConversations.length - 1}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          nudgeConversation(conv.id, 1);
+                        }}
+                        className="h-5 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        aria-label={`Move ${display.title} down`}
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Nested Secondary Threads (curved L-shaped connector -> 24px circular avatar) */}

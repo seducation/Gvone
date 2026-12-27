@@ -1,4 +1,5 @@
-import { Bell, Check, Hash, Heart, Image as ImageIcon, Pin, Rss } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Bell, CalendarDays, Check, Hash, Heart, Image as ImageIcon, Pin, Rss } from 'lucide-react';
 import {
   formatSidebarTimestamp,
   getConversationDisplay,
@@ -6,32 +7,84 @@ import {
   isRssConversation,
   isThreadConversation,
 } from '../lib/appwriteConfig';
-import type { ChatConversation, ChatMessage, ChatUser } from '../types/chat';
+import { loadThreadsSubTab, saveThreadsSubTab, toIsoDateKey } from '../lib/productivity';
+import type {
+  CalendarEvent,
+  ChatConversation,
+  ChatMessage,
+  ChatUser,
+  ScheduledMessage,
+} from '../types/chat';
 import { Avatar } from './Avatar';
+import { ThreadsCalendar } from './ThreadsCalendar';
 
 interface ThreadsViewProps {
   currentUserId: string;
   conversations: ChatConversation[];
   messages: ChatMessage[];
+  scheduledMessages?: ScheduledMessage[];
+  calendarEvents?: CalendarEvent[];
   profilesMap: Map<string, ChatUser>;
   followedThreadIds: Set<string>;
+  subTabOverride?: 'threads' | 'calendar' | null;
+  onSubTabOverrideHandled?: () => void;
   onToggleFollowThread: (threadId: string) => void;
   onJumpToMessage: (conversationId: string, messageId: string) => void;
   onOpenChat: (conversationId: string) => void;
   onPreviewImage: (src: string, alt: string) => void;
+  onOpenNewEvent?: (dateKey: string) => void;
+  onEditEvent?: (event: CalendarEvent) => void;
+  onToggleTaskDone?: (messageId: string, rowId: string, done: boolean) => void;
+  onOpenPageMessage?: (messageId: string) => void;
 }
 
 export function ThreadsView({
   currentUserId,
   conversations,
   messages,
+  scheduledMessages = [],
+  calendarEvents = [],
   profilesMap,
   followedThreadIds,
+  subTabOverride = null,
+  onSubTabOverrideHandled,
   onToggleFollowThread,
   onJumpToMessage,
   onOpenChat,
   onPreviewImage,
+  onOpenNewEvent,
+  onEditEvent,
+  onToggleTaskDone,
+  onOpenPageMessage,
 }: ThreadsViewProps) {
+  const [subTab, setSubTab] = useState<'threads' | 'calendar'>(() =>
+    subTabOverride || loadThreadsSubTab()
+  );
+
+  useEffect(() => {
+    if (!subTabOverride) return;
+    setSubTab(subTabOverride);
+    saveThreadsSubTab(subTabOverride);
+    onSubTabOverrideHandled?.();
+  }, [subTabOverride, onSubTabOverrideHandled]);
+
+  const handleChangeSubTab = (next: 'threads' | 'calendar') => {
+    setSubTab(next);
+    saveThreadsSubTab(next);
+  };
+
+  const todayKey = toIsoDateKey(new Date());
+  const todayItemCount =
+    calendarEvents.filter((e) => e.date === todayKey).length +
+    scheduledMessages.filter((s) => {
+      const d = new Date(s.sendAt);
+      return !Number.isNaN(d.getTime()) && toIsoDateKey(d) === todayKey;
+    }).length +
+    messages.reduce((acc, m) => {
+      if (m.deleted || !m.attachment?.database?.isDatabase) return acc;
+      return acc + m.attachment.database.rows.filter((r) => r.date === todayKey && !r.done).length;
+    }, 0);
+
   const convMap = new Map(conversations.map((c) => [c.id, c]));
   const activeThreads = conversations
     .filter((c) => isThreadConversation(c))
@@ -57,16 +110,80 @@ export function ThreadsView({
 
   return (
     <div className="h-full w-full overflow-y-auto relay-scroll bg-[var(--bg-canvas)] pb-28">
-      <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-8 sm:pt-12 space-y-9">
-        <header className="space-y-1">
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)] dark:text-[var(--text-primary)]">
-            Threads &amp; saved
-          </h1>
-          <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-            Active conversation threads, pinned chats, starred messages, and shared photos.
-          </p>
+      <div
+        className={`${
+          subTab === 'calendar' ? 'max-w-5xl' : 'max-w-3xl'
+        } mx-auto px-5 sm:px-8 pt-8 sm:pt-10 space-y-6 transition-all`}
+      >
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
+              {subTab === 'calendar' ? 'Calendar' : 'Threads & saved'}
+            </h1>
+            <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
+              {subTab === 'calendar'
+                ? 'Events, task deadlines, and scheduled messages across all chats.'
+                : 'Active conversation threads, pinned chats, starred messages, and shared photos.'}
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Threads view switcher"
+            className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] self-start sm:self-auto shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'threads'}
+              onClick={() => handleChangeSubTab('threads')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                subTab === 'threads'
+                  ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Hash className="h-3.5 w-3.5" />
+              <span>Threads</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'calendar'}
+              onClick={() => handleChangeSubTab('calendar')}
+              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                subTab === 'calendar'
+                  ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              <span>Calendar</span>
+              {todayItemCount > 0 && (
+                <span className="font-mono text-[10.5px] tabular-nums text-[var(--accent-primary)]">
+                  {todayItemCount}
+                </span>
+              )}
+            </button>
+          </div>
         </header>
 
+        {subTab === 'calendar' ? (
+          <ThreadsCalendar
+            currentUserId={currentUserId}
+            conversations={conversations}
+            messages={messages}
+            scheduledMessages={scheduledMessages}
+            calendarEvents={calendarEvents}
+            profilesMap={profilesMap}
+            onOpenNewEvent={(dateKey) => onOpenNewEvent?.(dateKey)}
+            onEditEvent={(ev) => onEditEvent?.(ev)}
+            onToggleTaskDone={(msgId, rowId, done) => onToggleTaskDone?.(msgId, rowId, done)}
+            onOpenPageMessage={(msgId) => onOpenPageMessage?.(msgId)}
+            onOpenChat={onOpenChat}
+          />
+        ) : (
+        <div className="space-y-9">
         {/* Active Conversation Threads */}
         {activeThreads.length > 0 && (
           <section className="space-y-3">
@@ -309,6 +426,8 @@ export function ThreadsView({
             </div>
           )}
         </section>
+        </div>
+        )}
       </div>
     </div>
   );

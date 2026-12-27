@@ -16,8 +16,10 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { HomeView } from './components/HomeView';
 import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
+import { CalendarEventModal } from './components/CalendarEventModal';
 import { DatabaseComposerModal } from './components/DatabaseComposerModal';
 import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
+import { toggleChecklistLine } from './components/NotionBlockRenderer';
 import { NotionSidePeekDrawer } from './components/NotionSidePeekDrawer';
 import { NotificationAlertStack, type MessageAlertItem } from './components/NotificationAlert';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -31,6 +33,7 @@ import { StatusComposerModal } from './components/StatusComposerModal';
 import { StatusViewerModal, type StatusAuthorGroup } from './components/StatusViewerModal';
 import { ThreadsDrawer } from './components/ThreadsDrawer';
 import { ThreadsView } from './components/ThreadsView';
+import { WorkspaceHubModal } from './components/WorkspaceHubModal';
 import { createAppwriteAdapter } from './lib/appwriteAdapter';
 import {
   getBotConfig,
@@ -82,6 +85,12 @@ import {
   updateDocumentTitleUnread,
   type NotificationPrefs,
 } from './lib/notifications';
+import {
+  loadCalendarEvents,
+  mergeDatabaseChanges,
+  parseChecklistTasksFromMessage,
+  saveCalendarEvents,
+} from './lib/productivity';
 import { fetchRssFeed, type FetchedRssItem } from './lib/rssClient';
 import {
   loadSavedProfiles,
@@ -91,6 +100,7 @@ import {
 } from './lib/savedProfiles';
 import type {
   AppwriteConfig,
+  CalendarEvent,
   CallSignalSummary,
   CallType,
   ChatConversation,
@@ -143,6 +153,14 @@ export default function App() {
   const [pollModalOpen, setPollModalOpen] = useState(false);
   const [databaseModalOpen, setDatabaseModalOpen] = useState(false);
   const [sidePeekMessageId, setSidePeekMessageId] = useState<string | null>(null);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [calendarEventModal, setCalendarEventModal] = useState<{
+    open: boolean;
+    initialDate?: string;
+    editingEvent: CalendarEvent | null;
+  }>({ open: false, editingEvent: null });
+  const [workspaceHubOpen, setWorkspaceHubOpen] = useState(false);
+  const [threadsSubTabOverride, setThreadsSubTabOverride] = useState<'threads' | 'calendar' | null>(null);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [scheduleInitialText, setScheduleInitialText] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
@@ -1221,6 +1239,47 @@ export default function App() {
     [scheduledMessages, activeConversationId]
   );
 
+  useEffect(() => {
+    if (!currentUser) {
+      setCalendarEvents([]);
+      return;
+    }
+    setCalendarEvents(loadCalendarEvents(mode, currentUser.id));
+  }, [mode, currentUser?.id]);
+
+  const openTaskCount = useMemo(() => {
+    let count = 0;
+    for (const m of messages) {
+      if (m.deleted) continue;
+      if (m.attachment?.database?.isDatabase) {
+        count += m.attachment.database.rows.filter((r) => !r.done).length;
+      } else if (m.type === 'text' && m.text) {
+        count += parseChecklistTasksFromMessage(m).filter((t) => !t.done).length;
+      }
+    }
+    return count;
+  }, [messages]);
+
+  const sidePeekMessage = useMemo(
+    () => (sidePeekMessageId ? messages.find((m) => m.id === sidePeekMessageId) || null : null),
+    [messages, sidePeekMessageId]
+  );
+
+  const sidePeekMembers = useMemo(() => {
+    if (!sidePeekMessage) return [];
+    const conv = conversations.find((c) => c.id === sidePeekMessage.conversationId);
+    if (!conv) return currentUser ? [currentUser] : [];
+    const list: ChatUser[] = [];
+    const seen = new Set<string>();
+    for (const pid of conv.participantIds) {
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      const user = profilesMap.get(pid) || (currentUser && currentUser.id === pid ? currentUser : undefined);
+      if (user) list.push(user);
+    }
+    return list;
+  }, [sidePeekMessage, conversations, profilesMap, currentUser]);
+
   const activeHeaderSnapStatus = useMemo<'unopened' | 'replay' | 'sent' | null>(() => {
     if (!activeConversationId || !currentUser) return null;
     let status: 'unopened' | 'replay' | 'sent' | null = null;
@@ -1380,7 +1439,13 @@ export default function App() {
     setActivePostModalId(null);
     setStatuses([]);
     setScheduledMessages([]);
+    setCalendarEvents([]);
+    setCalendarEventModal({ open: false, editingEvent: null });
+    setWorkspaceHubOpen(false);
+    setThreadsSubTabOverride(null);
     setPollModalOpen(false);
+    setDatabaseModalOpen(false);
+    setSidePeekMessageId(null);
     setScheduleModalOpen(false);
     setGlobalSearchOpen(false);
     setForwardingMessage(null);
@@ -2387,37 +2452,143 @@ export default function App() {
     [currentUser, activeConversationId, showToast]
   );
 
+  const handleSaveCalendarEvent = useCallback(
+    (event: CalendarEvent) => {
+      if (!currentUser) return;
+      setCalendarEvents((prev) => {
+        const exists = prev.some((e) => e.id === event.id);
+        const next = exists ? prev.map((e) => (e.id === event.id ? event : e)) : [...prev, event];
+        next.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
+        saveCalendarEvents(mode, currentUser.id, next);
+        return next;
+      });
+      showToast('Calendar event saved.');
+    },
+    [currentUser, mode, showToast]
+  );
+
+  const handleDeleteCalendarEvent = useCallback(
+    (eventId: string) => {
+      if (!currentUser) return;
+      setCalendarEvents((prev) => {
+        const next = prev.filter((e) => e.id !== eventId);
+        saveCalendarEvents(mode, currentUser.id, next);
+        return next;
+      });
+      showToast('Calendar event deleted.');
+    },
+    [currentUser, mode, showToast]
+  );
+
+  const handleOpenCalendar = useCallback(() => {
+    setThreadsSubTabOverride('calendar');
+    setActiveTab('thread');
+  }, []);
+
   const handleUpdateDatabase = useCallback(
     async (messageId: string, database: DatabaseMeta) => {
       const adapter = adapterRef.current;
+      const prevMsg = messagesRef.current.find((m) => m.id === messageId);
+      const prevDb = prevMsg?.attachment?.database;
+      const mergedDb = prevDb ? mergeDatabaseChanges(prevDb, database) : database;
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId && m.attachment
-            ? { ...m, attachment: { ...m.attachment, database } }
+            ? { ...m, attachment: { ...m.attachment, database: mergedDb } }
             : m
         )
       );
       if (!adapter?.updateDatabase) return;
       try {
-        await adapter.updateDatabase(messageId, database);
+        await adapter.updateDatabase(messageId, mergedDb);
       } catch (err) {
+        if (prevDb) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId && m.attachment
+                ? { ...m, attachment: { ...m.attachment, database: prevDb } }
+                : m
+            )
+          );
+        }
         showToast(err instanceof Error ? err.message : 'Could not update database.');
       }
     },
     [showToast]
   );
 
+  const handleToggleDatabaseRowDone = useCallback(
+    async (messageId: string, rowId: string, done: boolean) => {
+      const msg = messagesRef.current.find((m) => m.id === messageId);
+      const db = msg?.attachment?.database;
+      if (!db) return;
+      const now = new Date().toISOString();
+      const myId = currentUserRef.current?.id;
+      const nextDb: DatabaseMeta = {
+        ...db,
+        updatedAt: now,
+        rows: db.rows.map((r) =>
+          r.id === rowId ? { ...r, done, updatedAt: now, updatedBy: myId } : r
+        ),
+      };
+      await handleUpdateDatabase(messageId, nextDb);
+    },
+    [handleUpdateDatabase]
+  );
+
   const handleToggleChecklist = useCallback(
     async (messageId: string, nextText: string) => {
       const adapter = adapterRef.current;
+      const prevText = messagesRef.current.find((m) => m.id === messageId)?.text;
       setMessages((prev) =>
-        prev.map((m) => (m.id === messageId ? { ...m, text: nextText } : m))
+        prev.map((m) => (m.id === messageId ? { ...m, text: nextText, edited: true } : m))
       );
       if (!adapter) return;
       try {
         await adapter.editMessage(messageId, nextText);
       } catch (err) {
+        if (prevText !== undefined) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === messageId ? { ...m, text: prevText } : m))
+          );
+        }
         showToast(err instanceof Error ? err.message : 'Could not update checklist.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleToggleChecklistLine = useCallback(
+    (messageId: string, lineIndex: number, done: boolean) => {
+      const msg = messagesRef.current.find((m) => m.id === messageId);
+      if (!msg) return;
+      const nextText = toggleChecklistLine(msg.text, lineIndex, done);
+      if (nextText !== msg.text) {
+        handleToggleChecklist(messageId, nextText).catch(() => {});
+      }
+    },
+    [handleToggleChecklist]
+  );
+
+  const handleSaveDocText = useCallback(
+    async (messageId: string, nextText: string) => {
+      const adapter = adapterRef.current;
+      const prevText = messagesRef.current.find((m) => m.id === messageId)?.text;
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, text: nextText, edited: true } : m))
+      );
+      if (!adapter) return;
+      try {
+        await adapter.editMessage(messageId, nextText);
+        showToast('Document saved.');
+      } catch (err) {
+        if (prevText !== undefined) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === messageId ? { ...m, text: prevText } : m))
+          );
+        }
+        showToast(err instanceof Error ? err.message : 'Could not save document.');
+        throw err;
       }
     },
     [showToast]
@@ -2680,6 +2851,18 @@ export default function App() {
     BACK_PRIORITY.DATABASE_MODAL
   );
   useRegisterBackHandler(
+    'calendar-event-modal',
+    hasUser && calendarEventModal.open,
+    () => setCalendarEventModal({ open: false, editingEvent: null }),
+    BACK_PRIORITY.MODAL
+  );
+  useRegisterBackHandler(
+    'workspace-hub-modal',
+    hasUser && workspaceHubOpen,
+    () => setWorkspaceHubOpen(false),
+    BACK_PRIORITY.MODAL
+  );
+  useRegisterBackHandler(
     'schedule-modal',
     hasUser && scheduleModalOpen && Boolean(activeConversationId),
     () => setScheduleModalOpen(false),
@@ -2816,6 +2999,9 @@ export default function App() {
               onCreatePost={handleCreatePost}
               onOpenStatusComposer={() => setStatusComposerOpen(true)}
               onOpenStatusViewer={(authorId) => setStatusViewerAuthorId(authorId)}
+              onOpenWorkspaceHub={() => setWorkspaceHubOpen(true)}
+              onOpenCalendar={handleOpenCalendar}
+              openTaskCount={openTaskCount}
             />
           )}
 
@@ -2824,8 +3010,12 @@ export default function App() {
               currentUserId={currentUser.id}
               conversations={conversations}
               messages={messages}
+              scheduledMessages={scheduledMessages}
+              calendarEvents={calendarEvents}
               profilesMap={profilesMap}
               followedThreadIds={followedThreadSet}
+              subTabOverride={threadsSubTabOverride}
+              onSubTabOverrideHandled={() => setThreadsSubTabOverride(null)}
               onToggleFollowThread={handleToggleFollowThread}
               onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
               onOpenChat={(id) => {
@@ -2836,6 +3026,16 @@ export default function App() {
                 setActiveTab('chat');
               }}
               onPreviewImage={(src, alt) => setLightbox({ src, alt })}
+              onOpenNewEvent={(dateKey) =>
+                setCalendarEventModal({ open: true, initialDate: dateKey, editingEvent: null })
+              }
+              onEditEvent={(event) =>
+                setCalendarEventModal({ open: true, initialDate: event.date, editingEvent: event })
+              }
+              onToggleTaskDone={(messageId, rowId, done) => {
+                handleToggleDatabaseRowDone(messageId, rowId, done).catch(() => {});
+              }}
+              onOpenPageMessage={(msgId) => setSidePeekMessageId(msgId)}
             />
           )}
 
@@ -3178,6 +3378,7 @@ export default function App() {
                     }
                   }}
                   onPreviewImage={(src, alt) => setLightbox({ src, alt })}
+                  onOpenPageMessage={(msgId) => setSidePeekMessageId(msgId)}
                 />
               </div>
             </div>
@@ -3283,11 +3484,10 @@ export default function App() {
       />
 
       <NotionSidePeekDrawer
-        message={
-          sidePeekMessageId
-            ? messages.find((m) => m.id === sidePeekMessageId) || null
-            : null
-        }
+        message={sidePeekMessage}
+        currentUserId={currentUser?.id}
+        members={sidePeekMembers}
+        canEditDoc={Boolean(sidePeekMessage && currentUser && sidePeekMessage.senderId === currentUser.id)}
         onClose={() => setSidePeekMessageId(null)}
         onUpdateDatabase={(messageId, nextDb) => {
           handleUpdateDatabase(messageId, nextDb).catch(() => {});
@@ -3295,6 +3495,39 @@ export default function App() {
         onToggleChecklist={(messageId, nextText) => {
           handleToggleChecklist(messageId, nextText).catch(() => {});
         }}
+        onSaveDocText={handleSaveDocText}
+        onJumpToMessage={(convId, msgId) => {
+          setSidePeekMessageId(null);
+          handleJumpToMessage(convId, msgId);
+        }}
+      />
+
+      <CalendarEventModal
+        open={calendarEventModal.open && Boolean(currentUser)}
+        initialDate={calendarEventModal.initialDate}
+        editingEvent={calendarEventModal.editingEvent}
+        currentUserId={currentUser?.id || ''}
+        conversations={conversations}
+        profilesMap={profilesMap}
+        onClose={() => setCalendarEventModal({ open: false, editingEvent: null })}
+        onSave={handleSaveCalendarEvent}
+        onDelete={handleDeleteCalendarEvent}
+      />
+
+      <WorkspaceHubModal
+        open={workspaceHubOpen && Boolean(currentUser)}
+        currentUserId={currentUser?.id || ''}
+        conversations={conversations}
+        messages={messages}
+        profilesMap={profilesMap}
+        onClose={() => setWorkspaceHubOpen(false)}
+        onToggleDatabaseRow={(messageId, rowId, done) => {
+          handleToggleDatabaseRowDone(messageId, rowId, done).catch(() => {});
+        }}
+        onToggleChecklistLine={handleToggleChecklistLine}
+        onOpenPageMessage={(msgId) => setSidePeekMessageId(msgId)}
+        onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
+        onOpenCalendar={handleOpenCalendar}
       />
 
       <ScheduleMessageModal
@@ -3312,6 +3545,7 @@ export default function App() {
         currentUserId={currentUser?.id || ''}
         conversations={conversations}
         messages={messages}
+        calendarEvents={calendarEvents}
         profilesMap={profilesMap}
         onClose={() => setGlobalSearchOpen(false)}
         onSelectConversation={(convId) => {
@@ -3320,6 +3554,14 @@ export default function App() {
           setActiveTab('chat');
         }}
         onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
+        onOpenPageMessage={(msgId) => setSidePeekMessageId(msgId)}
+        onOpenCalendar={handleOpenCalendar}
+        onOpenNewEvent={() => setCalendarEventModal({ open: true, editingEvent: null })}
+        onEditEvent={(ev) =>
+          setCalendarEventModal({ open: true, initialDate: ev.date, editingEvent: ev })
+        }
+        onOpenWorkspaceHub={() => setWorkspaceHubOpen(true)}
+        onOpenNewDatabase={activeConversationId ? () => setDatabaseModalOpen(true) : undefined}
       />
 
       <ForwardMessageModal

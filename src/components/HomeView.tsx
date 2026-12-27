@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowRight,
+  CalendarDays,
   Check,
+  CheckSquare,
   Copy,
   Database,
   FileText,
@@ -70,6 +72,9 @@ interface HomeViewProps {
   onCreatePost?: (caption: string, file?: File) => Promise<void>;
   onOpenStatusComposer?: () => void;
   onOpenStatusViewer?: (authorId: string) => void;
+  onOpenWorkspaceHub?: () => void;
+  onOpenCalendar?: () => void;
+  openTaskCount?: number;
 }
 
 export function HomeView({
@@ -96,6 +101,9 @@ export function HomeView({
   onCreatePost,
   onOpenStatusComposer,
   onOpenStatusViewer,
+  onOpenWorkspaceHub,
+  onOpenCalendar,
+  openTaskCount = 0,
 }: HomeViewProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [caption, setCaption] = useState('');
@@ -849,6 +857,46 @@ export function HomeView({
                 </button>
               )}
             </section>
+
+            {/* Workspace Quick Entry */}
+            {(onOpenWorkspaceHub || onOpenCalendar) && (
+              <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2 grid grid-cols-2 gap-1.5">
+                {onOpenWorkspaceHub && (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkspaceHub}
+                    className="px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center gap-2 text-left transition-colors"
+                  >
+                    <CheckSquare className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                        Tasks &amp; Docs
+                      </div>
+                      <div className="text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]">
+                        {openTaskCount} open
+                      </div>
+                    </div>
+                  </button>
+                )}
+                {onOpenCalendar && (
+                  <button
+                    type="button"
+                    onClick={onOpenCalendar}
+                    className="px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center gap-2 text-left transition-colors"
+                  >
+                    <CalendarDays className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                        Calendar
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                        Events &amp; due
+                      </div>
+                    </div>
+                  </button>
+                )}
+              </section>
+            )}
 
             {/* Compact Overview Stats */}
             <div className="grid grid-cols-3 gap-2">
