@@ -105,9 +105,33 @@ export function PostCard({
   const copied = isCopied || localCopied;
   const bursting = showBurst || localBurst;
 
+  const headingSplit = useMemo(() => {
+    if (!post.caption) {
+      return { subjectText: '', bodyText: '' };
+    }
+    const lines = post.caption.split('\n');
+    const headingMatch = lines[0].match(/^(#{1,6})\s+(.+)$/);
+    if (!headingMatch) {
+      return { subjectText: '', bodyText: post.caption };
+    }
+    let bodyStart = 1;
+    while (bodyStart < lines.length && lines[bodyStart].trim() === '') {
+      bodyStart += 1;
+    }
+    return {
+      subjectText: headingMatch[2].trim(),
+      bodyText: lines.slice(bodyStart).join('\n'),
+    };
+  }, [post.caption]);
+
+  const hasSubjectHeading = Boolean(headingSplit.subjectText);
+
   const trunc = useMemo(
-    () => (post.caption ? computeTruncatedText(post.caption) : { truncated: '', isTruncated: false }),
-    [post.caption]
+    () =>
+      headingSplit.bodyText
+        ? computeTruncatedText(headingSplit.bodyText)
+        : { truncated: '', isTruncated: false },
+    [headingSplit.bodyText]
   );
 
   const handleCopy = () => {
@@ -132,12 +156,18 @@ export function PostCard({
   };
 
   return (
-    <article className="py-4 flex items-start gap-3 font-['Roboto',system-ui,-apple-system,sans-serif] transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg">
+    <article
+      className={`py-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 ${
+        hasSubjectHeading ? 'items-start' : 'items-center'
+      } font-['Roboto',system-ui,-apple-system,sans-serif] transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg`}
+    >
       {/* Left Column: 36px circular avatar */}
       <button
         type="button"
         onClick={() => (isMe ? onGoToProfile?.() : onMessageAuthor?.(post.authorId))}
-        className="shrink-0 pt-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]"
+        className={`${
+          hasSubjectHeading ? 'shrink-0 pt-0.5' : 'shrink-0'
+        } rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]`}
         title={isMe ? 'View your profile' : `Message ${authorName}`}
       >
         <Avatar
@@ -149,10 +179,14 @@ export function PostCard({
         />
       </button>
 
-      {/* Main Content Area (Right of Avatar) */}
-      <div className="flex-1 min-w-0">
+      {/* Right of Avatar: @name Header + Optional # Heading subject line */}
+      <div className="min-w-0">
         {/* Author Header */}
-        <div className="flex items-center justify-between gap-2 min-w-0 mb-1">
+        <div
+          className={`flex items-center justify-between gap-2 min-w-0 ${
+            hasSubjectHeading ? 'mb-1' : ''
+          }`}
+        >
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span
               className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
@@ -254,8 +288,17 @@ export function PostCard({
           </div>
         </div>
 
+        {hasSubjectHeading && (
+          <div className="text-[14px] leading-[1.48] font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-pre-wrap break-words">
+            {renderTextWithTimestamps(headingSplit.subjectText, `fp-${post.id}-subj`)}
+          </div>
+        )}
+      </div>
+
+      {/* Full-width row flush-left directly below profile photo */}
+      <div className="col-span-2 min-w-0 w-full pt-0.5 text-left">
         {/* Post Caption Body with inline timestamp pills & Read more truncation */}
-        {post.caption && (
+        {headingSplit.bodyText.trim().length > 0 && (
           <div
             className={`text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-pre-wrap break-words ${
               hasMedia ? 'text-[14px] leading-[1.48]' : 'text-[14.5px] leading-[1.52]'
@@ -274,7 +317,7 @@ export function PostCard({
               </>
             ) : (
               <>
-                {renderTextWithTimestamps(post.caption, `fp-${post.id}-f`)}
+                {renderTextWithTimestamps(headingSplit.bodyText, `fp-${post.id}-f`)}
                 {trunc.isTruncated && (
                   <button
                     type="button"
@@ -291,7 +334,7 @@ export function PostCard({
 
         {/* Media Container (with double-click to like & fallback) */}
         {hasMedia && (
-          <div className="mt-2.5">
+          <div className={headingSplit.bodyText.trim().length > 0 ? 'mt-2.5' : ''}>
             <div
               role="button"
               tabIndex={0}
@@ -329,7 +372,7 @@ export function PostCard({
           </div>
         )}
 
-        {/* Action Row: Like (with count), Reply/Message, Creator Heart Badge, Copy */}
+        {/* Action Row: Like (with count), Reply/Message, Creator Heart Badge; icon-only Open & Copy on the right */}
         <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3.5">
             <button
@@ -382,32 +425,37 @@ export function PostCard({
                 </span>
               )}
             </button>
-
-            {post.caption && (
-              <button
-                type="button"
-                onClick={handleCopy}
-                aria-label="Copy post text"
-                title={copied ? 'Copied' : 'Copy text'}
-                className="inline-flex items-center py-1 px-0.5 rounded-full text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
-              >
-                {copied ? (
-                  <Check className="h-[15px] w-[15px] text-[#10B981]" strokeWidth={2} />
-                ) : (
-                  <Copy className="h-[15px] w-[15px]" strokeWidth={1.65} />
-                )}
-              </button>
-            )}
           </div>
 
-          {onOpenPost && (
-            <button
-              type="button"
-              onClick={() => onOpenPost(post)}
-              className="text-[12px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors shrink-0"
-            >
-              Open
-            </button>
+          {(onOpenPost || post.caption) && (
+            <div className="flex items-center gap-1 shrink-0">
+              {onOpenPost && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPost(post)}
+                  aria-label="Open post"
+                  title="Open post"
+                  className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+                >
+                  <Maximize2 className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
+                </button>
+              )}
+              {post.caption && (
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  aria-label={copied ? 'Copied' : 'Copy post text'}
+                  title={copied ? 'Copied!' : 'Copy text'}
+                  className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+                >
+                  {copied ? (
+                    <Check className="h-[14.5px] w-[14.5px] text-emerald-500 dark:text-emerald-400" strokeWidth={2} />
+                  ) : (
+                    <Copy className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
