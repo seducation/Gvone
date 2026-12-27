@@ -52,6 +52,7 @@ interface ProfileViewProps {
   onOpenSetup: () => void;
   notificationPrefs: NotificationPrefs;
   notificationPermission: NotificationPermission | 'unsupported';
+  pushSubscribed?: boolean;
   onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
   onToggleDesktopNotifications: () => Promise<void>;
   onTestNotification: () => void;
@@ -79,6 +80,7 @@ export function ProfileView({
   onOpenSetup,
   notificationPrefs,
   notificationPermission,
+  pushSubscribed = false,
   onUpdateNotificationPrefs,
   onToggleDesktopNotifications,
   onTestNotification,
@@ -760,8 +762,10 @@ export function ProfileView({
                         : notificationPermission === 'denied'
                           ? 'Blocked in browser/phone site settings'
                           : notificationPrefs.desktop && notificationPermission === 'granted'
-                            ? 'Active via service worker for background chat alerts'
-                            : 'Tap to allow heads-up notifications on this device'}
+                            ? pushSubscribed
+                              ? 'Background push active — wakes phone even when screen is off'
+                              : 'Active via service worker (reopen app to register locked-screen push)'
+                            : 'Tap to allow background push notifications when phone is off'}
                     </div>
                   </div>
                   <span

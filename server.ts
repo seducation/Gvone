@@ -5,6 +5,7 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import express from 'express';
+import webpush from 'web-push';
 import { WebSocket, WebSocketServer } from 'ws';
 
 dotenv.config();
@@ -15,8 +16,195 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const STORE_PATH = path.join(DATA_DIR, 'relay-store.json');
+const VAPID_PATH = path.join(DATA_DIR, 'vapid-keys.json');
+const PUSH_SUBS_PATH = path.join(DATA_DIR, 'push-subscriptions.json');
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+interface StoredPushSubscription {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  updatedAt: string;
+}
+
+interface PushKeys {
+  publicKey: string;
+  privateKey: string;
+}
+
+function loadOrCreateVapidKeys(): PushKeys {
+  const envPublic = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPrivate = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (envPublic && envPrivate) {
+    return { publicKey: envPublic, privateKey: envPrivate };
+  }
+  try {
+    if (fs.existsSync(VAPID_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_PATH, 'utf8'));
+      if (parsed?.publicKey && parsed?.privateKey) {
+        return { publicKey: String(parsed.publicKey), privateKey: String(parsed.privateKey) };
+      }
+    }
+  } catch {
+    // Regenerate below if unreadable
+  }
+  const generated = webpush.generateVAPIDKeys();
+  try {
+    fs.writeFileSync(VAPID_PATH, JSON.stringify(generated, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Failed to persist VAPID keys:', err);
+  }
+  return generated;
+}
+
+const vapidKeys = loadOrCreateVapidKeys();
+const vapidSubject = (process.env.VAPID_SUBJECT || 'mailto:notifications@gvone.app').trim();
+let webPushReady = false;
+try {
+  webpush.setVapidDetails(vapidSubject, vapidKeys.publicKey, vapidKeys.privateKey);
+  webPushReady = true;
+} catch (err) {
+  console.error('Web Push initialization failed:', err);
+}
+
+function loadPushSubscriptions(): Record<string, StoredPushSubscription[]> {
+  try {
+    if (fs.existsSync(PUSH_SUBS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(PUSH_SUBS_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, StoredPushSubscription[]>;
+      }
+    }
+  } catch {
+    // Start empty
+  }
+  return {};
+}
+
+const pushSubscriptions: Record<string, StoredPushSubscription[]> = loadPushSubscriptions();
+
+function persistPushSubscriptions() {
+  try {
+    const tmp = `${PUSH_SUBS_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(pushSubscriptions), 'utf8');
+    fs.renameSync(tmp, PUSH_SUBS_PATH);
+  } catch (err) {
+    console.error('Failed to persist push subscriptions:', err);
+  }
+}
+
+function isValidPushSubscription(raw: unknown): raw is { endpoint: string; keys: { p256dh: string; auth: string } } {
+  if (!raw || typeof raw !== 'object') return false;
+  const sub = raw as Record<string, any>;
+  if (typeof sub.endpoint !== 'string' || sub.endpoint.length > 2048) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(sub.endpoint);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (!sub.keys || typeof sub.keys !== 'object') return false;
+  if (typeof sub.keys.p256dh !== 'string' || sub.keys.p256dh.length < 16 || sub.keys.p256dh.length > 512) return false;
+  if (typeof sub.keys.auth !== 'string' || sub.keys.auth.length < 8 || sub.keys.auth.length > 256) return false;
+  return true;
+}
+
+async function sendWebPushToUser(
+  userId: string,
+  payload: {
+    title: string;
+    body: string;
+    conversationId?: string;
+    messageId?: string;
+    icon?: string;
+    tag?: string;
+    force?: boolean;
+  }
+): Promise<number> {
+  if (!webPushReady) return 0;
+  const list = pushSubscriptions[userId];
+  if (!Array.isArray(list) || list.length === 0) return 0;
+
+  const jsonPayload = JSON.stringify({
+    title: payload.title.slice(0, 120),
+    body: payload.body.slice(0, 240),
+    conversationId: payload.conversationId || '',
+    messageId: payload.messageId || '',
+    icon: payload.icon || './pwa-192x192.png',
+    tag: payload.tag || (payload.conversationId ? `gvone_conv_${payload.conversationId}` : 'gvone_push'),
+    force: Boolean(payload.force),
+    timestamp: Date.now(),
+  });
+
+  const staleEndpoints = new Set<string>();
+  let sentCount = 0;
+
+  await Promise.all(
+    list.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: sub.keys,
+          },
+          jsonPayload,
+          {
+            TTL: 86400,
+            urgency: 'high',
+          }
+        );
+        sentCount += 1;
+      } catch (err: any) {
+        const statusCode = Number(err?.statusCode || 0);
+        if (statusCode === 404 || statusCode === 410) {
+          staleEndpoints.add(sub.endpoint);
+        }
+      }
+    })
+  );
+
+  if (staleEndpoints.size > 0) {
+    pushSubscriptions[userId] = list.filter((sub) => !staleEndpoints.has(sub.endpoint));
+    if (pushSubscriptions[userId].length === 0) {
+      delete pushSubscriptions[userId];
+    }
+    persistPushSubscriptions();
+  }
+
+  return sentCount;
+}
+
+function sendPushForMessage(conv: StoredConversation, message: StoredMessage): void {
+  if (!webPushReady || message.deleted) return;
+  if (message.attachment?.rss?.isRss || message.attachment?.bot?.isBot) return;
+
+  const isGroup = conv.type === 'group';
+  const sender = store.users.find((u) => u.id === message.senderId);
+  const senderName = sender?.name || message.senderName || 'New message';
+  const title = isGroup ? `${conv.title || 'Group'} · ${senderName}` : senderName;
+  const body = computeMessagePreview(message) || 'New message';
+  const mutedSet = new Set(Array.isArray(conv.mutedBy) ? conv.mutedBy : []);
+
+  const recipients = conv.participantIds.filter(
+    (pid) => pid !== message.senderId && !mutedSet.has(pid)
+  );
+  if (recipients.length === 0) return;
+
+  for (const recipientId of recipients) {
+    sendWebPushToUser(recipientId, {
+      title,
+      body,
+      conversationId: conv.id,
+      messageId: message.id,
+      icon: (isGroup ? conv.avatarUrl : sender?.avatarUrl) || './pwa-192x192.png',
+      tag: `gvone_conv_${conv.id}`,
+    }).catch(() => {});
+  }
+}
 
 interface StoredUser {
   id: string;
@@ -447,7 +635,129 @@ async function startServer() {
   app.use(express.json({ limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, connectedClients: socketUsers.size });
+    res.json({ ok: true, connectedClients: socketUsers.size, webPushReady });
+  });
+
+  const pushNotifyTimestamps = new Map<string, number[]>();
+  function allowPushNotify(key: string): boolean {
+    const now = Date.now();
+    const recent = (pushNotifyTimestamps.get(key) || []).filter((t) => now - t < 10_000);
+    if (recent.length >= 20) return false;
+    recent.push(now);
+    pushNotifyTimestamps.set(key, recent);
+    return true;
+  }
+
+  app.get('/api/push/public-key', (_req, res) => {
+    if (!webPushReady) {
+      res.status(503).json({ error: 'Web Push is unavailable on this server.' });
+      return;
+    }
+    res.json({ publicKey: vapidKeys.publicKey });
+  });
+
+  app.post('/api/push/subscribe', (req, res) => {
+    const userId = sanitizeText(req.body?.userId, 120);
+    const subscription = req.body?.subscription;
+    if (!userId || !isValidPushSubscription(subscription)) {
+      res.status(400).json({ error: 'Valid userId and HTTPS push subscription are required.' });
+      return;
+    }
+    const existing = Array.isArray(pushSubscriptions[userId]) ? pushSubscriptions[userId] : [];
+    const nextEntry: StoredPushSubscription = {
+      endpoint: subscription.endpoint,
+      keys: {
+        p256dh: subscription.keys.p256dh,
+        auth: subscription.keys.auth,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    const filtered = existing.filter((s) => s.endpoint !== nextEntry.endpoint);
+    filtered.push(nextEntry);
+    pushSubscriptions[userId] = filtered.slice(-10);
+    persistPushSubscriptions();
+    res.json({ ok: true, deviceCount: pushSubscriptions[userId].length });
+  });
+
+  app.post('/api/push/unsubscribe', (req, res) => {
+    const userId = sanitizeText(req.body?.userId, 120);
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    if (!userId || !endpoint) {
+      res.status(400).json({ error: 'userId and endpoint are required.' });
+      return;
+    }
+    const existing = pushSubscriptions[userId];
+    if (Array.isArray(existing)) {
+      pushSubscriptions[userId] = existing.filter((s) => s.endpoint !== endpoint);
+      if (pushSubscriptions[userId].length === 0) {
+        delete pushSubscriptions[userId];
+      }
+      persistPushSubscriptions();
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/push/test', async (req, res) => {
+    const userId = sanitizeText(req.body?.userId, 120);
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required.' });
+      return;
+    }
+    if (!allowPushNotify(`test:${userId}`)) {
+      res.status(429).json({ error: 'Too many test notifications. Try again shortly.' });
+      return;
+    }
+    const title = sanitizeText(req.body?.title, 100) || 'Gvone Chat';
+    const body = sanitizeText(req.body?.body, 220) || 'Background push alerts are working on this device.';
+    const sent = await sendWebPushToUser(userId, {
+      title,
+      body,
+      tag: 'gvone-test-push',
+      force: true,
+    });
+    res.json({ ok: true, sent });
+  });
+
+  app.post('/api/push/notify', async (req, res) => {
+    const senderId = sanitizeText(req.body?.senderId, 120);
+    const conversationId = sanitizeText(req.body?.conversationId, 120);
+    const messageId = sanitizeText(req.body?.messageId, 120) || undefined;
+    const title = sanitizeText(req.body?.title, 120) || 'Gvone Chat';
+    const body = sanitizeText(req.body?.body, 240) || 'New message';
+    const iconRaw = sanitizeText(req.body?.icon, 500);
+    const icon = iconRaw && /^https?:\/\//i.test(iconRaw) ? iconRaw : './pwa-192x192.png';
+    const rawRecipients: unknown[] = Array.isArray(req.body?.recipientIds) ? req.body.recipientIds : [];
+    const recipientIds = Array.from(
+      new Set(
+        rawRecipients
+          .map((id) => sanitizeText(id, 120))
+          .filter((id) => id && id !== senderId)
+      )
+    ).slice(0, 50);
+
+    if (!senderId || !conversationId || recipientIds.length === 0) {
+      res.json({ ok: true, sent: 0 });
+      return;
+    }
+    if (!allowPushNotify(`msg:${senderId}`)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+
+    let sent = 0;
+    await Promise.all(
+      recipientIds.map(async (rid) => {
+        sent += await sendWebPushToUser(rid, {
+          title,
+          body,
+          conversationId,
+          messageId,
+          icon,
+          tag: `gvone_conv_${conversationId}`,
+        });
+      })
+    );
+    res.json({ ok: true, sent });
   });
 
   function decodeXmlEntities(input: string): string {
@@ -1248,6 +1558,7 @@ async function startServer() {
       type: 'scheduled:deleted',
       payload: { scheduledId: item.id },
     });
+    sendPushForMessage(conv, message);
     return message;
   }
 
@@ -2096,6 +2407,7 @@ async function startServer() {
             payload: conv,
           });
         }
+        sendPushForMessage(conv, message);
         return;
       }
 

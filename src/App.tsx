@@ -64,12 +64,16 @@ import {
   getNotificationPermission,
   isConversationMuted,
   loadNotificationPrefs,
+  notifyRecipientsViaServerPush,
   playMessageAlertSound,
   requestNotificationPermission,
   saveNotificationPrefs,
+  sendServerTestPush,
   showSystemMessageNotification,
+  syncPushSubscription,
   triggerNotificationVibration,
   unlockNotificationAudio,
+  unsubscribePushDevice,
   updateDocumentTitleUnread,
   type NotificationPrefs,
 } from './lib/notifications';
@@ -155,6 +159,7 @@ export default function App() {
       return false;
     }
   });
+  const [pushSubscribed, setPushSubscribed] = useState(false);
   const [alertItems, setAlertItems] = useState<MessageAlertItem[]>([]);
   const [keepChatsMap, setKeepChatsMap] = useState<Record<string, boolean>>(() => {
     try {
@@ -270,6 +275,23 @@ export default function App() {
   useEffect(() => {
     saveNotificationPrefs(notificationPrefs);
   }, [notificationPrefs]);
+
+  // Keep this mobile/desktop device subscribed for real background Web Push alerts
+  useEffect(() => {
+    const userId = currentUser?.id;
+    if (!userId) {
+      setPushSubscribed(false);
+      return;
+    }
+    if (notificationPrefs.enabled && notificationPrefs.desktop && notificationPermission === 'granted') {
+      syncPushSubscription(userId)
+        .then((ok) => setPushSubscribed(ok))
+        .catch(() => setPushSubscribed(false));
+    } else if (!notificationPrefs.enabled || !notificationPrefs.desktop) {
+      setPushSubscribed(false);
+      unsubscribePushDevice(userId).catch(() => {});
+    }
+  }, [currentUser?.id, notificationPrefs.enabled, notificationPrefs.desktop, notificationPermission]);
 
   // Unlock Web Audio cleanly on first user interaction so incoming chat chimes work
   useEffect(() => {
@@ -387,7 +409,12 @@ export default function App() {
     setNotificationPermission(result);
     if (result === 'granted') {
       setNotificationPrefs((prev) => ({ ...prev, desktop: true }));
-      showToast('Browser desktop alerts enabled.');
+      if (currentUserRef.current?.id) {
+        syncPushSubscription(currentUserRef.current.id)
+          .then((ok) => setPushSubscribed(ok))
+          .catch(() => {});
+      }
+      showToast('Background phone & desktop alerts enabled.');
     } else {
       setNotificationPrefs((prev) => ({ ...prev, desktop: false }));
       showToast('Permission not granted for desktop alerts.');
@@ -414,12 +441,35 @@ export default function App() {
       isTest: true,
       createdAt: Date.now(),
     });
+    const myId = currentUserRef.current?.id;
     if (prefs.desktop && getNotificationPermission() === 'granted') {
-      showSystemMessageNotification({
-        title: sampleTitle,
-        body: sampleBody,
-        tag: 'gvone-test-alert',
-      }).catch(() => {});
+      if (myId) {
+        syncPushSubscription(myId)
+          .then(async (ok) => {
+            setPushSubscribed(ok);
+            const pushed = ok ? await sendServerTestPush(myId, sampleBody) : false;
+            if (!pushed) {
+              await showSystemMessageNotification({
+                title: sampleTitle,
+                body: sampleBody,
+                tag: 'gvone-test-alert',
+              });
+            }
+          })
+          .catch(() => {
+            showSystemMessageNotification({
+              title: sampleTitle,
+              body: sampleBody,
+              tag: 'gvone-test-alert',
+            }).catch(() => {});
+          });
+      } else {
+        showSystemMessageNotification({
+          title: sampleTitle,
+          body: sampleBody,
+          tag: 'gvone-test-alert',
+        }).catch(() => {});
+      }
     }
   }, [pushChatAlert]);
 
@@ -435,12 +485,23 @@ export default function App() {
       } catch {
         // Ignore
       }
-      showToast('Pop-up chat notifications enabled.');
-      showSystemMessageNotification({
-        title: 'Gvone Chat',
-        body: 'You will now get pop-up alerts for new chat messages.',
-        tag: 'gvone-enabled-alert',
-      }).catch(() => {});
+      const myId = currentUserRef.current?.id;
+      const subscribed = myId ? await syncPushSubscription(myId) : false;
+      setPushSubscribed(subscribed);
+      showToast(
+        subscribed
+          ? 'Background push alerts enabled (works while screen is off).'
+          : 'Pop-up chat notifications enabled.'
+      );
+      if (subscribed && myId) {
+        sendServerTestPush(myId, 'You will now receive alerts even when your phone is locked.').catch(() => {});
+      } else {
+        showSystemMessageNotification({
+          title: 'Gvone Chat',
+          body: 'You will now get pop-up alerts for new chat messages.',
+          tag: 'gvone-enabled-alert',
+        }).catch(() => {});
+      }
     } else if (result === 'denied') {
       showToast('Blocked in browser settings. Enable notifications in site permissions.');
     } else {
@@ -2033,6 +2094,23 @@ export default function App() {
         deleteAfterViewing: shouldDeleteAfterViewing,
       });
       setMessages((prev) => prev.map((m) => (m.id === clientId ? { ...confirmed, pending: false } : m)));
+      if (mode === 'appwrite' && activeConvObj && !isBotChat && !isRssConversation(activeConvObj)) {
+        const recipients = activeConvObj.participantIds.filter(
+          (pid) => pid !== currentUser.id && !activeConvObj.mutedBy.includes(pid)
+        );
+        if (recipients.length > 0) {
+          const isGroup = activeConvObj.type === 'group';
+          notifyRecipientsViaServerPush({
+            senderId: currentUser.id,
+            recipientIds: recipients,
+            conversationId: activeConvObj.id,
+            messageId: confirmed.id,
+            title: isGroup ? `${activeConvObj.title || 'Group'} · ${currentUser.name}` : currentUser.name,
+            body: text.slice(0, 180) || 'New message',
+            icon: (isGroup ? activeConvObj.avatarUrl : currentUser.avatarUrl) || './pwa-192x192.png',
+          });
+        }
+      }
       if (isBotChat && activeConvObj) {
         handleTriggerBotReply(activeConvObj, text).catch(() => {});
       }
@@ -2066,6 +2144,28 @@ export default function App() {
     setMessages((prev) =>
       prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
     );
+    if (mode === 'appwrite') {
+      const conv = conversationsRef.current.find((c) => c.id === activeConversationId);
+      if (conv && !isBotConversation(conv) && !isRssConversation(conv)) {
+        const recipients = conv.participantIds.filter(
+          (pid) => pid !== currentUser.id && !conv.mutedBy.includes(pid)
+        );
+        if (recipients.length > 0) {
+          const isGroup = conv.type === 'group';
+          const label =
+            kind === 'image' ? 'Sent a photo' : kind === 'audio' ? 'Sent a voice message' : `File: ${file.name}`;
+          notifyRecipientsViaServerPush({
+            senderId: currentUser.id,
+            recipientIds: recipients,
+            conversationId: conv.id,
+            messageId: confirmed.id,
+            title: isGroup ? `${conv.title || 'Group'} · ${currentUser.name}` : currentUser.name,
+            body: label,
+            icon: (isGroup ? conv.avatarUrl : currentUser.avatarUrl) || './pwa-192x192.png',
+          });
+        }
+      }
+    }
   };
 
   const handlePinMessage = useCallback(
@@ -2485,6 +2585,7 @@ export default function App() {
               onOpenSetup={() => setSetupOpen(true)}
               notificationPrefs={notificationPrefs}
               notificationPermission={notificationPermission}
+              pushSubscribed={pushSubscribed}
               onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
               onToggleDesktopNotifications={handleToggleDesktopNotifications}
               onTestNotification={handleTestNotification}

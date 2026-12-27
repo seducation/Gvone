@@ -268,3 +268,122 @@ export function isConversationMuted(conv: ChatConversation | undefined, userId: 
   if (!conv) return false;
   return Array.isArray(conv.mutedBy) && conv.mutedBy.includes(userId);
 }
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function getReadyServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing) return existing;
+    const ready = await Promise.race<ServiceWorkerRegistration | null>([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]);
+    return ready;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncPushSubscription(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  if (typeof window === 'undefined' || !('Notification' in window) || !('PushManager' in window)) {
+    return false;
+  }
+  if (Notification.permission !== 'granted') return false;
+
+  try {
+    const reg = await getReadyServiceWorker();
+    if (!reg || !reg.pushManager) return false;
+
+    const keyRes = await fetch('./api/push/public-key');
+    if (!keyRes.ok) return false;
+    const keyData = (await keyRes.json()) as { publicKey?: string };
+    if (!keyData?.publicKey) return false;
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey.buffer as ArrayBuffer,
+      });
+    }
+
+    const res = await fetch('./api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId,
+        subscription: sub.toJSON(),
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function unsubscribePushDevice(userId: string): Promise<void> {
+  if (!userId) return;
+  try {
+    const reg = await getReadyServiceWorker();
+    if (!reg || !reg.pushManager) return;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    await fetch('./api/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, endpoint: sub.endpoint }),
+    }).catch(() => {});
+  } catch {
+    // Ignore
+  }
+}
+
+export async function sendServerTestPush(userId: string, body?: string): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const res = await fetch('./api/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId,
+        title: 'Gvone Chat',
+        body: body || 'Background push alerts are working even when your screen is off.',
+      }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { sent?: number };
+    return Boolean(data?.sent && data.sent > 0);
+  } catch {
+    return false;
+  }
+}
+
+export function notifyRecipientsViaServerPush(input: {
+  senderId: string;
+  recipientIds: string[];
+  conversationId: string;
+  messageId?: string;
+  title: string;
+  body: string;
+  icon?: string;
+}): void {
+  if (!input.senderId || !input.conversationId || input.recipientIds.length === 0) return;
+  fetch('./api/push/notify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }).catch(() => {});
+}
