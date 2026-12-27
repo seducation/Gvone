@@ -20,6 +20,9 @@ import {
   MoreHorizontal,
   Pause,
   Pencil,
+  Phone,
+  PhoneMissed,
+  PhoneOff,
   Pin,
   Play,
   RotateCcw,
@@ -76,6 +79,7 @@ interface MessageBubbleProps {
   onClosePoll?: (messageId: string) => void;
   onUpdateDatabase?: (messageId: string, database: DatabaseMeta) => void;
   onToggleChecklist?: (messageId: string, nextText: string) => void;
+  onCallBack?: (callType: 'audio' | 'video') => void;
   onOpenPage?: (message: ChatMessage) => void;
   onForward?: (message: ChatMessage) => void;
 }
@@ -177,6 +181,7 @@ export function MessageBubble({
   onClosePoll,
   onUpdateDatabase,
   onToggleChecklist,
+  onCallBack,
   onOpenPage,
   onForward,
 }: MessageBubbleProps) {
@@ -224,6 +229,7 @@ export function MessageBubble({
   const botMeta = message.attachment?.bot?.isBot ? message.attachment.bot : null;
   const pollMeta = message.attachment?.poll?.isPoll ? message.attachment.poll : null;
   const databaseMeta = message.attachment?.database?.isDatabase ? message.attachment.database : null;
+  const callMeta = message.attachment?.call?.isCall ? message.attachment.call : null;
   const isContentBlock = Boolean(message.attachment?.notionBlock?.isContent);
   const alignOwn = isOwn && !botMeta && !rssMeta;
   const isExpiredText = Boolean(message.deleted && message.expiredBy && message.expiredBy.length > 0);
@@ -234,6 +240,7 @@ export function MessageBubble({
       !botMeta &&
       !pollMeta &&
       !databaseMeta &&
+      !callMeta &&
       message.type === 'text' &&
       message.deleteAfterViewing !== false
   );
@@ -268,6 +275,28 @@ export function MessageBubble({
     [message.text]
   );
 
+  const contentHeadingSplit = useMemo(() => {
+    if (!isContentBlock || !message.text || message.deleted) {
+      return { subjectText: '', bodyText: message.text || '', bodyLineOffset: 0 };
+    }
+    const lines = message.text.split('\n');
+    const headingMatch = lines[0].match(/^(#{1,6})\s+(.+)$/);
+    if (!headingMatch) {
+      return { subjectText: '', bodyText: message.text, bodyLineOffset: 0 };
+    }
+    let bodyStart = 1;
+    while (bodyStart < lines.length && lines[bodyStart].trim() === '') {
+      bodyStart += 1;
+    }
+    return {
+      subjectText: headingMatch[2].trim(),
+      bodyText: lines.slice(bodyStart).join('\n'),
+      bodyLineOffset: bodyStart,
+    };
+  }, [isContentBlock, message.text, message.deleted]);
+
+  const hasSubjectHeading = Boolean(isContentBlock && contentHeadingSplit.subjectText);
+
   const handleCopyText = () => {
     if (!message.text) return;
     navigator.clipboard?.writeText(message.text).catch(() => {});
@@ -285,12 +314,14 @@ export function MessageBubble({
       <div
         className={`w-full max-w-[720px] mx-auto px-4 sm:px-6 py-3.5 ${
           isContentBlock
-            ? 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 items-center'
+            ? `grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 ${
+                hasSubjectHeading ? 'items-start' : 'items-center'
+              }`
             : 'flex items-start gap-3'
         }`}
       >
         {/* Left Column: 36px circular user avatar */}
-        <div className={isContentBlock ? 'shrink-0' : 'shrink-0 pt-0.5'}>
+        <div className={isContentBlock && !hasSubjectHeading ? 'shrink-0' : 'shrink-0 pt-0.5'}>
           {botMeta ? (
             <span
               className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
@@ -320,7 +351,7 @@ export function MessageBubble({
           )}
         </div>
 
-        {/* Main Content Area (on Content messages, body drops below avatar flush to left corner; Subject keeps previous layout) */}
+        {/* Main Content Area (on Content messages, body drops below avatar flush to left corner; Subject sits beside avatar) */}
         <div className={isContentBlock ? 'contents' : 'flex-1 min-w-0'}>
           <div className="min-w-0">
             {/* Pin Label */}
@@ -332,7 +363,11 @@ export function MessageBubble({
             )}
 
             {/* Author Header */}
-            <div className={`flex items-center justify-between gap-2 min-w-0 ${isContentBlock ? '' : 'mb-1'}`}>
+            <div
+              className={`flex items-center justify-between gap-2 min-w-0 ${
+                isContentBlock && !hasSubjectHeading ? '' : 'mb-1'
+              }`}
+            >
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
               <span
                 className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
@@ -515,6 +550,11 @@ export function MessageBubble({
               </div>
             )}
           </div>
+          {hasSubjectHeading && (
+            <div className="text-[14px] leading-[1.48] font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-pre-wrap break-words">
+              {renderTextWithTimestamps(contentHeadingSplit.subjectText, `msg-${message.id}-subj`)}
+            </div>
+          )}
           </div>
 
           <div className={isContentBlock ? 'col-span-2 min-w-0 w-full pt-0.5' : 'min-w-0'}>
@@ -820,6 +860,65 @@ export function MessageBubble({
                   </div>
                 );
               })()
+            ) : callMeta ? (
+              (() => {
+                const isMissed = callMeta.status === 'missed';
+                const isDeclined = callMeta.status === 'declined' || callMeta.status === 'canceled';
+                const isVideo = callMeta.callType === 'video';
+                const title = isMissed
+                  ? `Missed ${isVideo ? 'video' : 'voice'} call`
+                  : callMeta.status === 'declined'
+                  ? `Declined ${isVideo ? 'video' : 'voice'} call`
+                  : callMeta.status === 'canceled'
+                  ? `Canceled ${isVideo ? 'video' : 'voice'} call`
+                  : isVideo
+                  ? 'Video call'
+                  : 'Voice call';
+                const durationLabel =
+                  callMeta.status === 'completed' && callMeta.durationSeconds
+                    ? formatDuration(callMeta.durationSeconds)
+                    : null;
+                return (
+                  <div className="flex items-center gap-3 w-full max-w-[340px] px-3 py-2.5 rounded-xl bg-black/[0.035] dark:bg-[var(--bg-surface)] border border-black/[0.06] dark:border-white/[0.08]">
+                    <span
+                      className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
+                        isMissed
+                          ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400'
+                          : isDeclined
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {isMissed ? (
+                        <PhoneMissed className="h-4.5 w-4.5" />
+                      ) : isDeclined ? (
+                        <PhoneOff className="h-4.5 w-4.5" />
+                      ) : isVideo ? (
+                        <Video className="h-4.5 w-4.5" />
+                      ) : (
+                        <Phone className="h-4.5 w-4.5" />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                        {title}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] font-mono tabular-nums">
+                        {durationLabel || formatTimeShort(message.createdAt)}
+                      </div>
+                    </div>
+                    {onCallBack && (
+                      <button
+                        type="button"
+                        onClick={() => onCallBack(callMeta.callType)}
+                        className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:opacity-85 transition-opacity shrink-0"
+                      >
+                        Call back
+                      </button>
+                    )}
+                  </div>
+                );
+              })()
             ) : databaseMeta ? (
               <div className="pt-0.5">
                 <DatabaseCard
@@ -854,21 +953,27 @@ export function MessageBubble({
                 {/* Comment Text or left-aligned Notion Content Block */}
                 {message.text && (
                   isContentBlock ? (
-                    <div className="w-full text-left space-y-2">
-                      <NotionBlockRenderer
-                        text={message.text}
-                        onToggleChecklist={
-                          onToggleChecklist
-                            ? (lineIdx, checked) => {
-                                const nextText = toggleChecklistLine(message.text, lineIdx, checked);
-                                if (nextText !== message.text) {
-                                  onToggleChecklist(message.id, nextText);
+                    contentHeadingSplit.bodyText.trim().length > 0 && (
+                      <div className="w-full text-left space-y-2">
+                        <NotionBlockRenderer
+                          text={contentHeadingSplit.bodyText}
+                          onToggleChecklist={
+                            onToggleChecklist
+                              ? (lineIdx, checked) => {
+                                  const nextText = toggleChecklistLine(
+                                    message.text,
+                                    lineIdx + contentHeadingSplit.bodyLineOffset,
+                                    checked
+                                  );
+                                  if (nextText !== message.text) {
+                                    onToggleChecklist(message.id, nextText);
+                                  }
                                 }
-                              }
-                            : undefined
-                        }
-                      />
-                    </div>
+                              : undefined
+                          }
+                        />
+                      </div>
+                    )
                   ) : (
                     <div className="whitespace-pre-wrap break-words text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                       {plainTrunc.isTruncated && !expanded ? (
@@ -951,158 +1056,168 @@ export function MessageBubble({
 
           {/* Action Row: Like, Dislike, Comment/Reply, Creator Heart Badge, Emoji Picker */}
           {!message.deleted && (
-            <div className="mt-2 flex items-center gap-3.5 flex-wrap">
-              {/* Like (toggles 👍 reaction) */}
-              <button
-                type="button"
-                onClick={() => onReact(message.id, '👍')}
-                aria-label="Like message"
-                aria-pressed={iLiked}
-                className={`inline-flex items-center gap-1.5 py-1 pr-1 rounded-full text-[12.5px] tabular-nums transition-colors ${
-                  iLiked
-                    ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
-                    : 'text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
-                }`}
-              >
-                <ThumbsUp
-                  className={`h-[16px] w-[16px] ${iLiked ? 'fill-current' : ''}`}
-                  strokeWidth={1.65}
-                />
-                {likeIds.length > 0 && <span className="font-normal">{likeIds.length}</span>}
-              </button>
+            <div className="mt-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-nowrap">
+                <div className="flex items-center gap-3.5 shrink-0">
+                  {/* Like (toggles 👍 reaction) */}
+                  <button
+                    type="button"
+                    onClick={() => onReact(message.id, '👍')}
+                    aria-label="Like message"
+                    aria-pressed={iLiked}
+                    className={`inline-flex items-center gap-1.5 py-1 pr-1 rounded-full text-[12.5px] tabular-nums transition-colors ${
+                      iLiked
+                        ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                        : 'text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
+                    }`}
+                  >
+                    <ThumbsUp
+                      className={`h-[16px] w-[16px] ${iLiked ? 'fill-current' : ''}`}
+                      strokeWidth={1.65}
+                    />
+                    {likeIds.length > 0 && <span className="font-normal">{likeIds.length}</span>}
+                  </button>
 
-              {/* Dislike (toggles 👎 reaction) */}
-              <button
-                type="button"
-                onClick={() => onReact(message.id, '👎')}
-                aria-label="Dislike message"
-                aria-pressed={iDisliked}
-                className={`inline-flex items-center gap-1.5 py-1 px-0.5 rounded-full text-[12.5px] tabular-nums transition-colors ${
-                  iDisliked
-                    ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
-                    : 'text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
-                }`}
-              >
-                <ThumbsDown
-                  className={`h-[16px] w-[16px] ${iDisliked ? 'fill-current' : ''}`}
-                  strokeWidth={1.65}
-                />
-                {dislikeIds.length > 0 && <span className="font-normal">{dislikeIds.length}</span>}
-              </button>
+                  {/* Dislike (toggles 👎 reaction) */}
+                  <button
+                    type="button"
+                    onClick={() => onReact(message.id, '👎')}
+                    aria-label="Dislike message"
+                    aria-pressed={iDisliked}
+                    className={`inline-flex items-center gap-1.5 py-1 px-0.5 rounded-full text-[12.5px] tabular-nums transition-colors ${
+                      iDisliked
+                        ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                        : 'text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
+                    }`}
+                  >
+                    <ThumbsDown
+                      className={`h-[16px] w-[16px] ${iDisliked ? 'fill-current' : ''}`}
+                      strokeWidth={1.65}
+                    />
+                    {dislikeIds.length > 0 && <span className="font-normal">{dislikeIds.length}</span>}
+                  </button>
 
-              {/* Comment / Reply */}
-              <button
-                type="button"
-                onClick={() => onReply(message)}
-                aria-label="Reply to message"
-                className="inline-flex items-center gap-1.5 py-1 px-0.5 rounded-full text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white transition-colors"
-                title="Reply"
-              >
-                <MessageSquare className="h-[15.5px] w-[15.5px]" strokeWidth={1.65} />
-              </button>
+                  {/* Comment / Reply */}
+                  <button
+                    type="button"
+                    onClick={() => onReply(message)}
+                    aria-label="Reply to message"
+                    className="inline-flex items-center gap-1.5 py-1 px-0.5 rounded-full text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white transition-colors"
+                    title="Reply"
+                  >
+                    <MessageSquare className="h-[15.5px] w-[15.5px]" strokeWidth={1.65} />
+                  </button>
 
-              {/* Creator Heart Badge (mini circular avatar with red heart overlay) */}
-              <button
-                type="button"
-                onClick={() => onReact(message.id, '❤️')}
-                aria-label={hasHeart ? 'Toggle heart reaction' : 'Heart message'}
-                aria-pressed={iHearted}
-                title={hasHeart ? `${heartIds.length} heart${heartIds.length === 1 ? '' : 's'}` : 'Heart'}
-                className={`inline-flex items-center gap-1.5 py-0.5 px-0.5 rounded-full transition-opacity ${
-                  hasHeart ? 'opacity-100' : 'opacity-55 hover:opacity-100'
-                }`}
-              >
-                <CreatorHeartBadge
-                  src={heartByAvatarUrl || senderAvatarUrl}
-                  name={heartByName || displayName}
-                  seed={heartByName || message.senderId}
-                  active={hasHeart}
-                />
-                {heartIds.length > 1 && (
-                  <span className="text-[12px] tabular-nums text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
-                    {heartIds.length}
-                  </span>
-                )}
-              </button>
+                  {/* Creator Heart Badge (mini circular avatar with red heart overlay) */}
+                  <button
+                    type="button"
+                    onClick={() => onReact(message.id, '❤️')}
+                    aria-label={hasHeart ? 'Toggle heart reaction' : 'Heart message'}
+                    aria-pressed={iHearted}
+                    title={hasHeart ? `${heartIds.length} heart${heartIds.length === 1 ? '' : 's'}` : 'Heart'}
+                    className={`inline-flex items-center gap-1.5 py-0.5 px-0.5 rounded-full transition-opacity ${
+                      hasHeart ? 'opacity-100' : 'opacity-55 hover:opacity-100'
+                    }`}
+                  >
+                    <CreatorHeartBadge
+                      src={heartByAvatarUrl || senderAvatarUrl}
+                      name={heartByName || displayName}
+                      seed={heartByName || message.senderId}
+                      active={hasHeart}
+                    />
+                    {heartIds.length > 1 && (
+                      <span className="text-[12px] tabular-nums text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
+                        {heartIds.length}
+                      </span>
+                    )}
+                  </button>
 
-              {/* Quick Emoji Picker */}
-              <div ref={reactRef} className="relative inline-flex items-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setReactOpen((v) => !v);
-                  }}
-                  aria-label="Add reaction"
-                  title="Add reaction"
-                  className="inline-flex items-center justify-center p-1 rounded-full text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
-                >
-                  <SmilePlus className="h-[15px] w-[15px]" strokeWidth={1.65} />
-                </button>
-                {reactOpen && (
-                  <div className="panel-enter absolute bottom-full left-0 mb-1.5 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.12] shadow-xl">
-                    {QUICK_REACTIONS.map((emoji) => (
+                  {/* Quick Emoji Picker */}
+                  <div ref={reactRef} className="relative inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setReactOpen((v) => !v);
+                      }}
+                      aria-label="Add reaction"
+                      title="Add reaction"
+                      className="inline-flex items-center justify-center p-1 rounded-full text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      <SmilePlus className="h-[15px] w-[15px]" strokeWidth={1.65} />
+                    </button>
+                    {reactOpen && (
+                      <div className="panel-enter absolute bottom-full left-0 mb-1.5 z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.12] shadow-xl">
+                        {QUICK_REACTIONS.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => {
+                              onReact(message.id, emoji);
+                              setReactOpen(false);
+                            }}
+                            className="h-7 w-7 rounded-full text-base flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-transform hover:scale-110"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Icon-only Content actions on the exact same line as Like */}
+                {isContentBlock && message.text && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onOpenPage && (
                       <button
-                        key={emoji}
                         type="button"
-                        onClick={() => {
-                          onReact(message.id, emoji);
-                          setReactOpen(false);
-                        }}
-                        className="h-7 w-7 rounded-full text-base flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-transform hover:scale-110"
+                        onClick={() => onOpenPage(message)}
+                        aria-label="Open as page"
+                        title="Open as page"
+                        className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
                       >
-                        {emoji}
+                        <Maximize2 className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
                       </button>
-                    ))}
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCopyText}
+                      aria-label={copiedText ? 'Copied Markdown' : 'Copy Markdown'}
+                      title={copiedText ? 'Copied!' : 'Copy Markdown'}
+                      className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+                    >
+                      {copiedText ? (
+                        <Check className="h-[14.5px] w-[14.5px] text-emerald-500 dark:text-emerald-400" strokeWidth={2} />
+                      ) : (
+                        <Copy className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
+                      )}
+                    </button>
                   </div>
                 )}
               </div>
 
-              {/* Additional emoji reactions outside 👍 👎 ❤️ */}
-              {extraReactions.map(([emoji, userIds]) => {
-                const mine = userIds.includes(currentUserId);
-                return (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => onReact(message.id, emoji)}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] border transition-colors ${
-                      mine
-                        ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] border-[var(--accent-primary)]/35 dark:border-[var(--accent-primary)]/40 text-[var(--text-primary)] dark:text-[var(--text-primary)]'
-                        : 'bg-black/[0.03] dark:bg-[var(--bg-elevated)] border-transparent text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-[var(--bg-elevated)]'
-                    }`}
-                  >
-                    <span>{emoji}</span>
-                    <span className="text-[11.5px] tabular-nums">{userIds.length}</span>
-                  </button>
-                );
-              })}
-
-              {/* Content actions on the same row as Like */}
-              {isContentBlock && message.text && (
-                <div className="ml-auto flex items-center gap-1 shrink-0">
-                  {onOpenPage && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenPage(message)}
-                      className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                      <span>Open as page</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleCopyText}
-                    className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                  >
-                    {copiedText ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span>{copiedText ? 'Copied' : 'Copy Markdown'}</span>
-                  </button>
+              {/* Additional emoji reactions wrap neatly underneath */}
+              {extraReactions.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {extraReactions.map(([emoji, userIds]) => {
+                    const mine = userIds.includes(currentUserId);
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => onReact(message.id, emoji)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] border transition-colors ${
+                          mine
+                            ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] border-[var(--accent-primary)]/35 dark:border-[var(--accent-primary)]/40 text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                            : 'bg-black/[0.03] dark:bg-[var(--bg-elevated)] border-transparent text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-[var(--bg-elevated)]'
+                        }`}
+                      >
+                        <span>{emoji}</span>
+                        <span className="text-[11.5px] tabular-nums">{userIds.length}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

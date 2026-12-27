@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AppwriteSetupModal } from './components/AppwriteSetupModal';
 import { AuthScreen } from './components/AuthScreen';
+import { CallModal } from './components/CallModal';
 import { ChatThread } from './components/ChatThread';
+import { useWebRTCCall } from './hooks/useWebRTCCall';
 import { FloatingBottomNav, type NavTab } from './components/FloatingBottomNav';
 import { ForwardMessageModal, type ForwardTarget } from './components/ForwardMessageModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -65,6 +67,8 @@ import {
 } from './lib/savedProfiles';
 import type {
   AppwriteConfig,
+  CallSignalSummary,
+  CallType,
   ChatConversation,
   ChatMessage,
   ChatUser,
@@ -492,6 +496,7 @@ export default function App() {
         !m.attachment?.rss?.isRss &&
         !m.attachment?.bot?.isBot &&
         !m.attachment?.poll?.isPoll &&
+        !m.attachment?.call?.isCall &&
         !m.pinned &&
         m.deleteAfterViewing !== false &&
         !m.starredBy.includes(userId) &&
@@ -543,6 +548,87 @@ export default function App() {
     if (currentUser) map.set(currentUser.id, currentUser);
     return map;
   }, [profiles, currentUser]);
+
+  const handleCallFinished = useCallback(async (summary: CallSignalSummary) => {
+    const adapter = adapterRef.current;
+    const me = currentUserRef.current;
+    if (!adapter || !me) return;
+    const label = summary.callType === 'video' ? 'Video call' : 'Voice call';
+    const text =
+      summary.status === 'missed'
+        ? `Missed ${label.toLowerCase()}`
+        : summary.status === 'declined'
+        ? `Declined ${label.toLowerCase()}`
+        : summary.status === 'canceled'
+        ? `Canceled ${label.toLowerCase()}`
+        : label;
+    try {
+      const saved = await adapter.sendMessage({
+        id: `call_${summary.callId.replace(/-/g, '').slice(0, 22)}`,
+        conversationId: summary.conversationId,
+        text,
+        type: 'text',
+        deleteAfterViewing: false,
+        attachment: {
+          id: summary.callId,
+          name: text,
+          mimeType: 'application/json',
+          size: 0,
+          url: '',
+          call: {
+            isCall: true,
+            callType: summary.callType,
+            status: summary.status,
+            durationSeconds: summary.durationSeconds,
+          },
+        },
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]
+      );
+    } catch {
+      // Ignore transient call log persistence failures
+    }
+  }, []);
+
+  const rtcCall = useWebRTCCall({
+    currentUser,
+    profilesMap,
+    onNotify: showToast,
+    onCallFinished: handleCallFinished,
+  });
+
+  const handleStartCall = useCallback(
+    (conv: ChatConversation | null, callType: CallType) => {
+      if (!conv || !currentUser) return;
+      if (isRssConversation(conv) || isBotConversation(conv)) return;
+      const display = getConversationDisplay(conv, currentUser.id, profilesMap);
+      const targets = conv.participantIds
+        .filter((pid) => pid !== currentUser.id)
+        .map((pid) => {
+          const p = profilesMap.get(pid);
+          return {
+            id: pid,
+            name: p?.name || 'Contact',
+            avatarUrl: p?.avatarUrl,
+          };
+        });
+      if (targets.length === 0) {
+        showToast('No other participants in this chat to call.');
+        return;
+      }
+      rtcCall
+        .startCall({
+          conversationId: conv.id,
+          conversationTitle: display.title,
+          isGroup: conv.type === 'group',
+          callType,
+          targetUsers: targets,
+        })
+        .catch(() => {});
+    },
+    [currentUser, profilesMap, rtcCall, showToast]
+  );
 
   const typingByConversation = useMemo(() => {
     const map = new Map<string, TypingState[]>();
@@ -2232,6 +2318,8 @@ export default function App() {
                   onOpenDatabaseModal={() => setDatabaseModalOpen(true)}
                   onUpdateDatabase={handleUpdateDatabase}
                   onToggleChecklist={handleToggleChecklist}
+                  onStartCall={(callType) => handleStartCall(activeConversation, callType)}
+                  callBusy={rtcCall.phase !== 'idle'}
                   onOpenPage={(msg) => setSidePeekMessageId(msg.id)}
                   onOpenScheduleModal={(draftText) => {
                     if (!adapterRef.current?.createScheduledMessage) {
@@ -2583,6 +2671,37 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      <CallModal
+        phase={rtcCall.phase}
+        callInfo={rtcCall.callInfo}
+        currentUser={currentUser}
+        localStream={rtcCall.localStream}
+        remotePeers={rtcCall.remotePeers}
+        audioMuted={rtcCall.audioMuted}
+        videoEnabled={rtcCall.videoEnabled}
+        screenSharing={rtcCall.screenSharing}
+        facingMode={rtcCall.facingMode}
+        minimized={rtcCall.minimized}
+        elapsedSeconds={rtcCall.elapsedSeconds}
+        callStatusText={rtcCall.callStatusText}
+        onSetMinimized={rtcCall.setMinimized}
+        onAccept={() => {
+          rtcCall.acceptCall().catch(() => {});
+        }}
+        onDecline={rtcCall.declineCall}
+        onEnd={rtcCall.endCall}
+        onToggleMute={rtcCall.toggleMute}
+        onToggleCamera={() => {
+          rtcCall.toggleCamera().catch(() => {});
+        }}
+        onFlipCamera={() => {
+          rtcCall.flipCamera().catch(() => {});
+        }}
+        onToggleScreenShare={() => {
+          rtcCall.toggleScreenShare().catch(() => {});
+        }}
+      />
 
       <OfflineIndicator />
     </>

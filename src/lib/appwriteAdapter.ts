@@ -162,7 +162,8 @@ function mapMessage(doc: AnyRecord): ChatMessage {
         parsedAttachment.bot?.isBot ||
         parsedAttachment.poll?.isPoll ||
         parsedAttachment.database?.isDatabase ||
-        parsedAttachment.notionBlock?.isContent)
+        parsedAttachment.notionBlock?.isContent ||
+        parsedAttachment.call?.isCall)
   );
   const type: ChatMessage['type'] =
     doc.type === 'image' || doc.type === 'file' || doc.type === 'audio' ? doc.type : 'text';
@@ -249,6 +250,13 @@ function previewText(input: { type: string; text: string; attachment?: MessageAt
   }
   if (input.attachment?.database?.isDatabase) {
     return `Database: ${input.attachment.database.title}`.slice(0, 120);
+  }
+  if (input.attachment?.call?.isCall) {
+    const label = input.attachment.call.callType === 'video' ? 'Video call' : 'Voice call';
+    if (input.attachment.call.status === 'missed') return `Missed ${label.toLowerCase()}`;
+    if (input.attachment.call.status === 'declined') return `Declined ${label.toLowerCase()}`;
+    if (input.attachment.call.status === 'canceled') return `Canceled ${label.toLowerCase()}`;
+    return label;
   }
   if (input.type === 'image') return input.text ? `Photo · ${input.text}` : 'Photo';
   if (input.type === 'audio') return 'Voice message';

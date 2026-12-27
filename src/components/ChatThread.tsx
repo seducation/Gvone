@@ -15,11 +15,13 @@ import {
   Loader2,
   Menu,
   MessageSquare,
+  Phone,
   Pin,
   PinOff,
   RefreshCw,
   Rss,
   Search,
+  Video,
   Wrench,
   X,
 } from 'lucide-react';
@@ -97,6 +99,8 @@ interface ChatThreadProps {
   onOpenDatabaseModal?: () => void;
   onUpdateDatabase?: (messageId: string, database: DatabaseMeta) => Promise<void>;
   onToggleChecklist?: (messageId: string, nextText: string) => Promise<void>;
+  onStartCall?: (callType: 'audio' | 'video') => void;
+  callBusy?: boolean;
   onOpenPage?: (message: ChatMessage) => void;
   onOpenScheduleModal?: (draftText: string) => void;
   scheduledCountInChat?: number;
@@ -154,6 +158,8 @@ export function ChatThread({
   onOpenDatabaseModal,
   onUpdateDatabase,
   onToggleChecklist,
+  onStartCall,
+  callBusy = false,
   onOpenPage,
   onOpenScheduleModal,
   scheduledCountInChat = 0,
@@ -730,6 +736,30 @@ export function ChatThread({
               </span>
             </button>
           )}
+          {!isRss && !isBot && onStartCall && (
+            <>
+              <button
+                type="button"
+                onClick={() => onStartCall('audio')}
+                disabled={callBusy}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-all active:scale-95"
+                title={callBusy ? 'Call already in progress' : 'Start voice call'}
+                aria-label="Start voice call"
+              >
+                <Phone className="h-[17px] w-[17px]" strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onStartCall('video')}
+                disabled={callBusy}
+                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-all active:scale-95"
+                title={callBusy ? 'Call already in progress' : 'Start video call'}
+                aria-label="Start video call"
+              >
+                <Video className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              </button>
+            </>
+          )}
           {!isRss && !isBot && onToggleDeleteAfterViewing && (
             <button
               type="button"
@@ -1219,6 +1249,7 @@ export function ChatThread({
                     }
                     onOpenPage={onOpenPage}
                     onForward={onForwardMessage}
+                    onCallBack={!isRss && !isBot && onStartCall ? (callType) => onStartCall(callType) : undefined}
                   />
                 </div>
               );

@@ -117,6 +117,37 @@ export interface NotionBlockMeta {
   align: 'left';
 }
 
+export type CallType = 'audio' | 'video';
+
+export type CallPhase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
+
+export type CallLogStatus = 'completed' | 'missed' | 'declined' | 'canceled';
+
+export interface CallLogMeta {
+  isCall: true;
+  callType: CallType;
+  status: CallLogStatus;
+  durationSeconds?: number;
+}
+
+export interface CallParticipantMeta {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+}
+
+export interface CallSignalSummary {
+  callId: string;
+  conversationId: string;
+  callType: CallType;
+  isGroup: boolean;
+  conversationTitle: string;
+  remoteLabel: string;
+  remoteAvatarUrl?: string;
+  status: CallLogStatus;
+  durationSeconds: number;
+}
+
 export interface MessageAttachment {
   id: string;
   name: string;
@@ -130,6 +161,7 @@ export interface MessageAttachment {
   poll?: PollMeta;
   database?: DatabaseMeta;
   notionBlock?: NotionBlockMeta;
+  call?: CallLogMeta;
 }
 
 export type MessageType = 'text' | 'image' | 'file' | 'audio';
