@@ -160,7 +160,9 @@ function mapMessage(doc: AnyRecord): ChatMessage {
         parsedAttachment.snap?.isSnap ||
         parsedAttachment.rss?.isRss ||
         parsedAttachment.bot?.isBot ||
-        parsedAttachment.poll?.isPoll)
+        parsedAttachment.poll?.isPoll ||
+        parsedAttachment.database?.isDatabase ||
+        parsedAttachment.notionBlock?.isContent)
   );
   const type: ChatMessage['type'] =
     doc.type === 'image' || doc.type === 'file' || doc.type === 'audio' ? doc.type : 'text';
@@ -244,6 +246,9 @@ function previewText(input: { type: string; text: string; attachment?: MessageAt
   }
   if (input.attachment?.poll?.isPoll) {
     return `Poll: ${input.attachment.poll.question}`.slice(0, 120);
+  }
+  if (input.attachment?.database?.isDatabase) {
+    return `Database: ${input.attachment.database.title}`.slice(0, 120);
   }
   if (input.type === 'image') return input.text ? `Photo · ${input.text}` : 'Photo';
   if (input.type === 'audio') return 'Voice message';
@@ -1684,6 +1689,20 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         ...msg.attachment,
         poll: { ...msg.attachment.poll, closed: true },
       };
+      await updateRow(config.messagesCollectionId, messageId, {
+        attachmentJson: JSON.stringify(nextAttachment),
+      });
+    },
+
+    async updateDatabase(messageId, database) {
+      if (!currentUser) return;
+      const msg = messagesCache.get(messageId);
+      if (!msg || msg.deleted || !msg.attachment?.database?.isDatabase) return;
+      const nextAttachment: MessageAttachment = {
+        ...msg.attachment,
+        database,
+      };
+      messagesCache.set(messageId, { ...msg, attachment: nextAttachment });
       await updateRow(config.messagesCollectionId, messageId, {
         attachmentJson: JSON.stringify(nextAttachment),
       });

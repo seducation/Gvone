@@ -90,6 +90,35 @@ interface StoredPollMeta {
   closed?: boolean;
 }
 
+interface StoredDatabaseStatus {
+  id: string;
+  label: string;
+  tone: 'neutral' | 'blue' | 'green' | 'red';
+}
+
+interface StoredDatabaseRow {
+  id: string;
+  text: string;
+  statusId: string;
+  done: boolean;
+  date?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+interface StoredDatabaseMeta {
+  isDatabase: true;
+  title: string;
+  description?: string;
+  statuses: StoredDatabaseStatus[];
+  rows: StoredDatabaseRow[];
+}
+
+interface StoredNotionBlockMeta {
+  isContent: true;
+  align: 'left';
+}
+
 interface StoredAttachment {
   id: string;
   name: string;
@@ -101,6 +130,8 @@ interface StoredAttachment {
   rss?: StoredRssMeta;
   bot?: StoredBotMeta;
   poll?: StoredPollMeta;
+  database?: StoredDatabaseMeta;
+  notionBlock?: StoredNotionBlockMeta;
 }
 
 interface StoredMessage {
@@ -278,6 +309,9 @@ function computeMessagePreview(msg: { type: string; text: string; attachment?: S
   }
   if (msg.attachment?.poll?.isPoll) {
     return `Poll: ${msg.attachment.poll.question}`.slice(0, 120);
+  }
+  if (msg.attachment?.database?.isDatabase) {
+    return `Database: ${msg.attachment.database.title}`.slice(0, 120);
   }
   if (msg.type === 'image') return msg.text ? `Photo · ${msg.text}` : 'Photo';
   if (msg.type === 'audio') return 'Voice message';
@@ -1603,11 +1637,67 @@ async function startServer() {
               }
             : undefined;
         const pollMeta = sanitizePollInput(payload.attachment?.poll);
+        const rawDb = payload.attachment?.database;
+        const validDbTones = new Set(['neutral', 'blue', 'green', 'red']);
+        const databaseMeta: StoredDatabaseMeta | undefined =
+          rawDb && rawDb.isDatabase === true
+            ? (() => {
+                const rawStatuses = Array.isArray(rawDb.statuses) ? rawDb.statuses : [];
+                const statuses: StoredDatabaseStatus[] = (
+                  rawStatuses.length > 0
+                    ? rawStatuses
+                    : [
+                        { id: 'not-started', label: 'Not started', tone: 'neutral' },
+                        { id: 'in-progress', label: 'In progress', tone: 'blue' },
+                        { id: 'done', label: 'Done', tone: 'green' },
+                        { id: 'blocked', label: 'Blocked', tone: 'red' },
+                      ]
+                )
+                  .slice(0, 8)
+                  .map((st: any) => ({
+                    id: sanitizeText(String(st?.id || ''), 32) || crypto.randomUUID().slice(0, 8),
+                    label: sanitizeText(String(st?.label || ''), 32) || 'Status',
+                    tone: validDbTones.has(st?.tone) ? st.tone : 'neutral',
+                  }));
+                const rawRows = Array.isArray(rawDb.rows) ? rawDb.rows : [];
+                const rows: StoredDatabaseRow[] = rawRows.slice(0, 60).map((row: any) => ({
+                  id: sanitizeText(String(row?.id || ''), 40) || crypto.randomUUID().slice(0, 10),
+                  text: sanitizeText(String(row?.text || ''), 240),
+                  statusId: sanitizeText(String(row?.statusId || ''), 32) || statuses[0]?.id || 'not-started',
+                  done: Boolean(row?.done),
+                  date:
+                    typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+                      ? row.date
+                      : undefined,
+                  updatedBy: currentUser.name,
+                  updatedAt: new Date().toISOString(),
+                }));
+                return {
+                  isDatabase: true as const,
+                  title: sanitizeText(String(rawDb.title || ''), 140) || 'Database',
+                  description: sanitizeText(String(rawDb.description || ''), 300) || undefined,
+                  statuses,
+                  rows,
+                };
+              })()
+            : undefined;
+        const notionBlockMeta: StoredNotionBlockMeta | undefined =
+          payload.attachment?.notionBlock?.isContent === true
+            ? { isContent: true, align: 'left' }
+            : undefined;
         const attachment: StoredAttachment | undefined =
-          payload.attachment && (typeof payload.attachment.url === 'string' || rssMeta || botMeta || pollMeta)
+          payload.attachment &&
+          (typeof payload.attachment.url === 'string' ||
+            rssMeta ||
+            botMeta ||
+            pollMeta ||
+            databaseMeta ||
+            notionBlockMeta)
             ? {
                 id: sanitizeText(payload.attachment.id, 80) || crypto.randomUUID(),
-                name: sanitizeText(payload.attachment.name, 140) || (pollMeta ? pollMeta.question : 'Attachment'),
+                name:
+                  sanitizeText(payload.attachment.name, 140) ||
+                  (pollMeta ? pollMeta.question : databaseMeta ? databaseMeta.title : 'Attachment'),
                 mimeType: sanitizeText(payload.attachment.mimeType, 100) || 'application/octet-stream',
                 size: Number(payload.attachment.size) || 0,
                 url: sanitizeText(payload.attachment.url, 500),
@@ -1616,6 +1706,8 @@ async function startServer() {
                 rss: rssMeta,
                 bot: botMeta,
                 poll: pollMeta,
+                database: databaseMeta,
+                notionBlock: notionBlockMeta,
               }
             : undefined;
 
@@ -1624,7 +1716,7 @@ async function startServer() {
         const now = new Date().toISOString();
         const othersOnline = conv.participantIds.some((pid) => pid !== currentUser.id && isUserOnline(pid));
         const deleteAfterViewing =
-          rssMeta || botMeta || pollMeta
+          rssMeta || botMeta || pollMeta || databaseMeta
             ? false
             : msgType === 'text'
               ? payload.deleteAfterViewing !== false
@@ -1803,6 +1895,47 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'message:database-update') {
+        const message = store.messages.find((m) => m.id === payload.messageId);
+        if (!message || message.deleted || !message.attachment?.database?.isDatabase) return;
+        const conv = store.conversations.find((c) => c.id === message.conversationId);
+        if (!conv || !conv.participantIds.includes(currentUser.id)) return;
+        const incoming = payload.database;
+        if (!incoming || typeof incoming !== 'object') return;
+        const validTones = new Set(['neutral', 'blue', 'green', 'red']);
+        const rawStatuses = Array.isArray(incoming.statuses) ? incoming.statuses : message.attachment.database.statuses;
+        const statuses = rawStatuses
+          .slice(0, 8)
+          .map((st: any) => ({
+            id: sanitizeText(String(st?.id || ''), 32) || crypto.randomUUID().slice(0, 8),
+            label: sanitizeText(String(st?.label || ''), 32) || 'Status',
+            tone: validTones.has(st?.tone) ? st.tone : 'neutral',
+          }));
+        const rawRows = Array.isArray(incoming.rows) ? incoming.rows : [];
+        const rows = rawRows.slice(0, 60).map((row: any) => ({
+          id: sanitizeText(String(row?.id || ''), 40) || crypto.randomUUID().slice(0, 10),
+          text: sanitizeText(String(row?.text || ''), 240),
+          statusId: sanitizeText(String(row?.statusId || ''), 32) || statuses[0]?.id || 'not-started',
+          done: Boolean(row?.done),
+          date:
+            typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+              ? row.date
+              : undefined,
+          updatedBy: currentUser.name,
+          updatedAt: new Date().toISOString(),
+        }));
+        message.attachment.database = {
+          isDatabase: true,
+          title: sanitizeText(String(incoming.title || message.attachment.database.title), 140) || 'Database',
+          description: sanitizeText(String(incoming.description || ''), 300) || undefined,
+          statuses,
+          rows,
+        };
+        scheduleSave();
+        broadcastToParticipants(conv.participantIds, { type: 'message:updated', payload: message });
+        return;
+      }
+
       if (msg.type === 'scheduled:list') {
         const items = store.scheduledMessages
           .filter((sm) => sm.senderId === currentUser.id)
@@ -1944,7 +2077,7 @@ async function startServer() {
           if (message.deleteAfterViewing === false) continue;
           if (message.starredBy.includes(currentUser.id)) continue;
           if (message.pinned) continue;
-          if (message.attachment?.poll?.isPoll) continue;
+          if (message.attachment?.poll?.isPoll || message.attachment?.database?.isDatabase) continue;
 
           const expired = new Set(message.expiredBy || []);
           expired.add(currentUser.id);

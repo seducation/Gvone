@@ -9,7 +9,9 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { HomeView } from './components/HomeView';
 import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
+import { DatabaseComposerModal } from './components/DatabaseComposerModal';
 import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
+import { NotionSidePeekDrawer } from './components/NotionSidePeekDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PollComposerModal } from './components/PollComposerModal';
 import { PostModal } from './components/PostModal';
@@ -67,6 +69,7 @@ import type {
   ChatMessage,
   ChatUser,
   McpToolSummary,
+  DatabaseMeta,
   PollMeta,
   ProfilePost,
   ScheduledMessage,
@@ -108,6 +111,8 @@ export default function App() {
   const [statusViewerAuthorId, setStatusViewerAuthorId] = useState<string | null>(null);
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>([]);
   const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [databaseModalOpen, setDatabaseModalOpen] = useState(false);
+  const [sidePeekMessageId, setSidePeekMessageId] = useState<string | null>(null);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [scheduleInitialText, setScheduleInitialText] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
@@ -1532,7 +1537,8 @@ export default function App() {
   const handleSendText = async (
     text: string,
     replyTo?: ChatMessage,
-    deleteAfterViewingOverride?: boolean
+    deleteAfterViewingOverride?: boolean,
+    isContentBlock?: boolean
   ) => {
     if (!adapterRef.current || !currentUser || !activeConversationId) return;
     const activeConvObj = conversations.find((c) => c.id === activeConversationId) || null;
@@ -1543,6 +1549,16 @@ export default function App() {
       ? deleteAfterViewingOverride
       : !keepChatsMap[activeConversationId];
     const clientId = generateClientId();
+    const contentAttachment = isContentBlock
+      ? {
+          id: generateClientId(),
+          name: 'Content block',
+          mimeType: 'text/markdown',
+          size: text.length,
+          url: '',
+          notionBlock: { isContent: true as const, align: 'left' as const },
+        }
+      : undefined;
     const optimistic: ChatMessage = {
       id: clientId,
       conversationId: activeConversationId,
@@ -1550,6 +1566,7 @@ export default function App() {
       senderName: currentUser.name,
       text,
       type: 'text',
+      attachment: contentAttachment,
       replyToId: replyTo?.id,
       replyPreview: replyTo
         ? replyTo.text || replyTo.attachment?.name || (replyTo.type === 'audio' ? 'Voice message' : 'Photo')
@@ -1572,6 +1589,7 @@ export default function App() {
         conversationId: activeConversationId,
         text,
         type: 'text',
+        attachment: contentAttachment,
         replyToId: optimistic.replyToId,
         replyPreview: optimistic.replyPreview,
         replySenderName: optimistic.replySenderName,
@@ -1686,6 +1704,69 @@ export default function App() {
         showToast('Poll closed.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not close poll.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreateDatabase = useCallback(
+    async (database: DatabaseMeta) => {
+      if (!adapterRef.current || !currentUser || !activeConversationId) return;
+      const clientId = generateClientId();
+      const confirmed = await adapterRef.current.sendMessage({
+        id: clientId,
+        conversationId: activeConversationId,
+        text: database.title,
+        type: 'text',
+        deleteAfterViewing: false,
+        attachment: {
+          id: generateClientId(),
+          name: database.title,
+          mimeType: 'application/json',
+          size: 0,
+          url: '',
+          database,
+        },
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+      );
+      showToast('Database added.');
+    },
+    [currentUser, activeConversationId, showToast]
+  );
+
+  const handleUpdateDatabase = useCallback(
+    async (messageId: string, database: DatabaseMeta) => {
+      const adapter = adapterRef.current;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.attachment
+            ? { ...m, attachment: { ...m.attachment, database } }
+            : m
+        )
+      );
+      if (!adapter?.updateDatabase) return;
+      try {
+        await adapter.updateDatabase(messageId, database);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update database.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleToggleChecklist = useCallback(
+    async (messageId: string, nextText: string) => {
+      const adapter = adapterRef.current;
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, text: nextText } : m))
+      );
+      if (!adapter) return;
+      try {
+        await adapter.editMessage(messageId, nextText);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update checklist.');
       }
     },
     [showToast]
@@ -2148,6 +2229,10 @@ export default function App() {
                   onVotePoll={handleVotePoll}
                   onClosePoll={handleClosePoll}
                   onOpenPollModal={() => setPollModalOpen(true)}
+                  onOpenDatabaseModal={() => setDatabaseModalOpen(true)}
+                  onUpdateDatabase={handleUpdateDatabase}
+                  onToggleChecklist={handleToggleChecklist}
+                  onOpenPage={(msg) => setSidePeekMessageId(msg.id)}
                   onOpenScheduleModal={(draftText) => {
                     if (!adapterRef.current?.createScheduledMessage) {
                       showToast('Scheduled messages are available in Gvone local server mode.');
@@ -2358,6 +2443,27 @@ export default function App() {
         open={pollModalOpen && Boolean(currentUser && activeConversationId)}
         onClose={() => setPollModalOpen(false)}
         onCreatePoll={handleCreatePoll}
+      />
+
+      <DatabaseComposerModal
+        open={databaseModalOpen && Boolean(currentUser && activeConversationId)}
+        onClose={() => setDatabaseModalOpen(false)}
+        onCreateDatabase={handleCreateDatabase}
+      />
+
+      <NotionSidePeekDrawer
+        message={
+          sidePeekMessageId
+            ? messages.find((m) => m.id === sidePeekMessageId) || null
+            : null
+        }
+        onClose={() => setSidePeekMessageId(null)}
+        onUpdateDatabase={(messageId, nextDb) => {
+          handleUpdateDatabase(messageId, nextDb).catch(() => {});
+        }}
+        onToggleChecklist={(messageId, nextText) => {
+          handleToggleChecklist(messageId, nextText).catch(() => {});
+        }}
       />
 
       <ScheduleMessageModal

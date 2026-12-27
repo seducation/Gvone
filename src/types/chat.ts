@@ -86,6 +86,37 @@ export interface PollMeta {
   closed?: boolean;
 }
 
+export type DatabaseStatusTone = 'neutral' | 'blue' | 'green' | 'red';
+
+export interface DatabaseStatusOption {
+  id: string;
+  label: string;
+  tone: DatabaseStatusTone;
+}
+
+export interface DatabaseRow {
+  id: string;
+  text: string;
+  statusId: string;
+  done: boolean;
+  date?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface DatabaseMeta {
+  isDatabase: true;
+  title: string;
+  description?: string;
+  statuses: DatabaseStatusOption[];
+  rows: DatabaseRow[];
+}
+
+export interface NotionBlockMeta {
+  isContent: true;
+  align: 'left';
+}
+
 export interface MessageAttachment {
   id: string;
   name: string;
@@ -97,6 +128,8 @@ export interface MessageAttachment {
   rss?: RssItemMeta;
   bot?: BotMessageMeta;
   poll?: PollMeta;
+  database?: DatabaseMeta;
+  notionBlock?: NotionBlockMeta;
 }
 
 export type MessageType = 'text' | 'image' | 'file' | 'audio';
