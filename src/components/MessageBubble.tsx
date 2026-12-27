@@ -306,10 +306,10 @@ export function MessageBubble({
       } hover:bg-black/[0.015] dark:hover:bg-white/[0.02]`}
     >
       <div
-        className={`w-full py-3.5 ${
+        className={`w-full max-w-[720px] mx-auto px-4 sm:px-6 py-3.5 ${
           isContentBlock
-            ? 'max-w-none px-3 sm:px-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 items-center'
-            : 'max-w-[720px] mx-auto px-4 sm:px-6 flex items-start gap-3'
+            ? 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 items-center'
+            : 'flex items-start gap-3'
         }`}
       >
         {/* Left Column: 36px circular user avatar */}
@@ -993,14 +993,7 @@ export function MessageBubble({
 
           {/* Action Row: Like, Dislike, Comment/Reply, Creator Heart Badge, Emoji Picker */}
           {!message.deleted && (
-            <>
-              <div
-                className={`mt-2 flex items-center ${
-                  isContentBlock
-                    ? 'gap-2 sm:gap-3.5 flex-nowrap'
-                    : 'gap-3.5 flex-wrap'
-                }`}
-              >
+            <div className="mt-2 flex items-center gap-3.5 flex-wrap">
               {/* Like (toggles 👍 reaction) */}
               <button
                 type="button"
@@ -1107,81 +1100,54 @@ export function MessageBubble({
                 )}
               </div>
 
-              {/* Additional emoji reactions outside 👍 👎 ❤️ (inline on Subject, wrapped row below on Content) */}
-              {!isContentBlock &&
-                extraReactions.map(([emoji, userIds]) => {
-                  const mine = userIds.includes(currentUserId);
-                  return (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => onReact(message.id, emoji)}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] border transition-colors ${
-                        mine
-                          ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] border-[var(--accent-primary)]/35 dark:border-[var(--accent-primary)]/40 text-[var(--text-primary)] dark:text-[var(--text-primary)]'
-                          : 'bg-black/[0.03] dark:bg-[var(--bg-elevated)] border-transparent text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-[var(--bg-elevated)]'
-                      }`}
-                    >
-                      <span>{emoji}</span>
-                      <span className="text-[11.5px] tabular-nums">{userIds.length}</span>
-                    </button>
-                  );
-                })}
+              {/* Additional emoji reactions outside 👍 👎 ❤️ */}
+              {extraReactions.map(([emoji, userIds]) => {
+                const mine = userIds.includes(currentUserId);
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => onReact(message.id, emoji)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] border transition-colors ${
+                      mine
+                        ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] border-[var(--accent-primary)]/35 dark:border-[var(--accent-primary)]/40 text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                        : 'bg-black/[0.03] dark:bg-[var(--bg-elevated)] border-transparent text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-[var(--bg-elevated)]'
+                    }`}
+                  >
+                    <span>{emoji}</span>
+                    <span className="text-[11.5px] tabular-nums">{userIds.length}</span>
+                  </button>
+                );
+              })}
 
-              {/* Content actions strictly on the same line as Like (icon-only) */}
+              {/* Content actions on the same row as Like */}
               {isContentBlock && message.text && (
-                <div className="ml-auto flex items-center gap-2 shrink-0">
+                <div className="ml-auto flex items-center gap-1 shrink-0">
                   {onOpenPage && (
                     <button
                       type="button"
                       onClick={() => onOpenPage(message)}
-                      aria-label="Open as page"
-                      title="Open as page"
-                      className="inline-flex items-center justify-center p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
+                      className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                     >
-                      <Maximize2 className="h-[15px] w-[15px] shrink-0" strokeWidth={1.7} />
+                      <Maximize2 className="h-3 w-3" />
+                      <span>Open as page</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={handleCopyText}
-                    aria-label={copiedText ? 'Copied' : 'Copy Markdown'}
-                    title={copiedText ? 'Copied' : 'Copy Markdown'}
-                    className="inline-flex items-center justify-center p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
+                    className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                   >
                     {copiedText ? (
-                      <Check className="h-[15px] w-[15px] text-emerald-400 shrink-0" strokeWidth={2} />
+                      <Check className="h-3 w-3 text-emerald-400" />
                     ) : (
-                      <Copy className="h-[15px] w-[15px] shrink-0" strokeWidth={1.7} />
+                      <Copy className="h-3 w-3" />
                     )}
+                    <span>{copiedText ? 'Copied' : 'Copy Markdown'}</span>
                   </button>
                 </div>
               )}
-              </div>
-
-              {isContentBlock && extraReactions.length > 0 && (
-                <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-                  {extraReactions.map(([emoji, userIds]) => {
-                    const mine = userIds.includes(currentUserId);
-                    return (
-                      <button
-                        key={emoji}
-                        type="button"
-                        onClick={() => onReact(message.id, emoji)}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] border transition-colors ${
-                          mine
-                            ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] border-[var(--accent-primary)]/35 dark:border-[var(--accent-primary)]/40 text-[var(--text-primary)] dark:text-[var(--text-primary)]'
-                            : 'bg-black/[0.03] dark:bg-[var(--bg-elevated)] border-transparent text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-[var(--bg-elevated)]'
-                        }`}
-                      >
-                        <span>{emoji}</span>
-                        <span className="text-[11.5px] tabular-nums">{userIds.length}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+            </div>
           )}
           </div>
         </div>
