@@ -90,33 +90,11 @@ interface StoredPollMeta {
   closed?: boolean;
 }
 
-interface StoredDatabaseStatus {
-  id: string;
-  label: string;
-  tone: 'neutral' | 'blue' | 'green' | 'red';
-}
-
-interface StoredDatabaseRow {
-  id: string;
-  text: string;
-  statusId: string;
-  done: boolean;
-  date?: string;
-  updatedBy?: string;
-  updatedAt?: string;
-}
-
-interface StoredDatabaseMeta {
-  isDatabase: true;
-  title: string;
-  description?: string;
-  statuses: StoredDatabaseStatus[];
-  rows: StoredDatabaseRow[];
-}
-
-interface StoredNotionBlockMeta {
-  isContent: true;
-  align: 'left';
+interface StoredCallLogMeta {
+  isCall: true;
+  callType: 'audio' | 'video';
+  status: 'completed' | 'missed' | 'declined' | 'canceled';
+  durationSeconds?: number;
 }
 
 interface StoredAttachment {
@@ -130,8 +108,7 @@ interface StoredAttachment {
   rss?: StoredRssMeta;
   bot?: StoredBotMeta;
   poll?: StoredPollMeta;
-  database?: StoredDatabaseMeta;
-  notionBlock?: StoredNotionBlockMeta;
+  call?: StoredCallLogMeta;
 }
 
 interface StoredMessage {
@@ -244,6 +221,63 @@ function scheduleSave() {
 const socketUsers = new Map<WebSocket, string>();
 const userSockets = new Map<string, Set<WebSocket>>();
 
+// Dedicated WebRTC signaling sockets (supports both local mode and Appwrite mode)
+const socketSignalUsers = new Map<WebSocket, string>();
+const signalSockets = new Map<string, Set<WebSocket>>();
+
+interface ActiveCallSession {
+  callId: string;
+  conversationId: string;
+  callType: 'audio' | 'video';
+  callerId: string;
+  callerName: string;
+  callerAvatarUrl: string;
+  conversationTitle: string;
+  isGroup: boolean;
+  participantIds: string[];
+  acceptedIds: Set<string>;
+  rejectedIds: Set<string>;
+  status: 'ringing' | 'active';
+  createdAt: string;
+  connectedAt?: string;
+}
+
+const activeCalls = new Map<string, ActiveCallSession>();
+
+function getSignalUserId(ws: WebSocket): string | undefined {
+  return socketSignalUsers.get(ws) || socketUsers.get(ws);
+}
+
+function isCallReachable(userId: string): boolean {
+  const chatSet = userSockets.get(userId);
+  const sigSet = signalSockets.get(userId);
+  return Boolean((chatSet && chatSet.size > 0) || (sigSet && sigSet.size > 0));
+}
+
+function broadcastCallSignal(targetUserIds: string[], payload: unknown, excludeWs?: WebSocket) {
+  const data = JSON.stringify(payload);
+  const deliveredSockets = new Set<WebSocket>();
+  for (const uid of new Set(targetUserIds)) {
+    const sets = [userSockets.get(uid), signalSockets.get(uid)];
+    for (const set of sets) {
+      if (!set) continue;
+      for (const ws of set) {
+        if (ws === excludeWs || deliveredSockets.has(ws)) continue;
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(data);
+          deliveredSockets.add(ws);
+        }
+      }
+    }
+  }
+}
+
+function computeCallDurationSeconds(session: ActiveCallSession): number {
+  if (!session.connectedAt) return 0;
+  const ms = Date.now() - new Date(session.connectedAt).getTime();
+  return Math.max(0, Math.round(ms / 1000));
+}
+
 function isUserOnline(userId: string): boolean {
   const set = userSockets.get(userId);
   return Boolean(set && set.size > 0);
@@ -310,8 +344,12 @@ function computeMessagePreview(msg: { type: string; text: string; attachment?: S
   if (msg.attachment?.poll?.isPoll) {
     return `Poll: ${msg.attachment.poll.question}`.slice(0, 120);
   }
-  if (msg.attachment?.database?.isDatabase) {
-    return `Database: ${msg.attachment.database.title}`.slice(0, 120);
+  if (msg.attachment?.call?.isCall) {
+    const label = msg.attachment.call.callType === 'video' ? 'Video call' : 'Voice call';
+    if (msg.attachment.call.status === 'missed') return `Missed ${label.toLowerCase()}`;
+    if (msg.attachment.call.status === 'declined') return `Declined ${label.toLowerCase()}`;
+    if (msg.attachment.call.status === 'canceled') return `Canceled ${label.toLowerCase()}`;
+    return label;
   }
   if (msg.type === 'image') return msg.text ? `Photo · ${msg.text}` : 'Photo';
   if (msg.type === 'audio') return 'Voice message';
@@ -1213,6 +1251,248 @@ async function startServer() {
         return;
       }
 
+      // ─── WebRTC Call Signaling (works in both Local WS and Appwrite Cloud modes) ───
+      if (msg.type === 'call:register') {
+        const uid = sanitizeText(payload.userId, 120);
+        if (!uid) {
+          reply('error', { message: 'Missing userId for call signaling.' });
+          return;
+        }
+        const prev = socketSignalUsers.get(ws);
+        if (prev && prev !== uid) {
+          const oldSet = signalSockets.get(prev);
+          oldSet?.delete(ws);
+          if (oldSet && oldSet.size === 0) signalSockets.delete(prev);
+        }
+        socketSignalUsers.set(ws, uid);
+        let set = signalSockets.get(uid);
+        if (!set) {
+          set = new Set();
+          signalSockets.set(uid, set);
+        }
+        set.add(ws);
+        reply('call:registered', { ok: true, userId: uid });
+        return;
+      }
+
+      if (msg.type.startsWith('call:')) {
+        const actorId = getSignalUserId(ws);
+        if (!actorId) {
+          reply('error', { message: 'Call signaling requires registration.' });
+          return;
+        }
+
+        if (msg.type === 'call:invite') {
+          const callId = sanitizeText(payload.callId, 100);
+          const conversationId = sanitizeText(payload.conversationId, 120);
+          const callType: 'audio' | 'video' = payload.callType === 'video' ? 'video' : 'audio';
+          const callerName = sanitizeText(payload.callerName, 80) || 'Caller';
+          const callerAvatarUrl = sanitizeText(payload.callerAvatarUrl, 500);
+          const conversationTitle = sanitizeText(payload.conversationTitle, 120) || callerName;
+          const isGroup = Boolean(payload.isGroup);
+          const targetIds: string[] = Array.isArray(payload.targetUserIds)
+            ? Array.from(
+                new Set(
+                  payload.targetUserIds
+                    .map((v: unknown) => sanitizeText(v, 120))
+                    .filter((v: string) => v && v !== actorId)
+                )
+              )
+            : [];
+
+          if (!callId || !conversationId || targetIds.length === 0) {
+            reply('error', { message: 'Invalid call invite payload.' });
+            return;
+          }
+
+          let session = activeCalls.get(callId);
+          if (!session) {
+            session = {
+              callId,
+              conversationId,
+              callType,
+              callerId: actorId,
+              callerName,
+              callerAvatarUrl,
+              conversationTitle,
+              isGroup,
+              participantIds: [actorId, ...targetIds],
+              acceptedIds: new Set([actorId]),
+              rejectedIds: new Set(),
+              status: 'ringing',
+              createdAt: new Date().toISOString(),
+            };
+            activeCalls.set(callId, session);
+          }
+
+          const onlineTargets = targetIds.filter((uid) => isCallReachable(uid));
+          broadcastCallSignal(
+            targetIds,
+            {
+              type: 'call:incoming',
+              payload: {
+                callId: session.callId,
+                conversationId: session.conversationId,
+                callType: session.callType,
+                callerId: session.callerId,
+                callerName: session.callerName,
+                callerAvatarUrl: session.callerAvatarUrl,
+                conversationTitle: session.conversationTitle,
+                isGroup: session.isGroup,
+                participantIds: session.participantIds,
+              },
+            },
+            ws
+          );
+          reply('call:invited', {
+            ok: true,
+            callId: session.callId,
+            onlineTargets,
+          });
+          return;
+        }
+
+        if (msg.type === 'call:accept') {
+          const callId = sanitizeText(payload.callId, 100);
+          const session = activeCalls.get(callId);
+          if (!session || !session.participantIds.includes(actorId)) {
+            reply('call:ended', { callId, reason: 'ended', durationSeconds: 0 });
+            return;
+          }
+          const userName = sanitizeText(payload.userName, 80) || 'Participant';
+          const userAvatarUrl = sanitizeText(payload.userAvatarUrl, 500);
+          const existingPeerIds = Array.from(session.acceptedIds).filter((id) => id !== actorId);
+          session.acceptedIds.add(actorId);
+          session.rejectedIds.delete(actorId);
+          if (!session.connectedAt && session.acceptedIds.size >= 2) {
+            session.connectedAt = new Date().toISOString();
+            session.status = 'active';
+          }
+          broadcastCallSignal(session.participantIds, {
+            type: 'call:accepted',
+            payload: {
+              callId: session.callId,
+              userId: actorId,
+              userName,
+              userAvatarUrl,
+              activeUserIds: Array.from(session.acceptedIds),
+              existingPeerIds,
+              connectedAt: session.connectedAt,
+            },
+          });
+          return;
+        }
+
+        if (msg.type === 'call:reject') {
+          const callId = sanitizeText(payload.callId, 100);
+          const reason = payload.reason === 'busy' ? 'busy' : 'declined';
+          const session = activeCalls.get(callId);
+          if (!session || !session.participantIds.includes(actorId)) return;
+          session.rejectedIds.add(actorId);
+          session.acceptedIds.delete(actorId);
+          const userName = sanitizeText(payload.userName, 80) || 'Participant';
+          broadcastCallSignal(session.participantIds, {
+            type: 'call:rejected',
+            payload: { callId: session.callId, userId: actorId, userName, reason },
+          });
+          const remainingInvitees = session.participantIds.filter(
+            (id) => id !== session.callerId && !session.rejectedIds.has(id)
+          );
+          if (!session.isGroup || remainingInvitees.length === 0) {
+            const durationSeconds = computeCallDurationSeconds(session);
+            activeCalls.delete(callId);
+            broadcastCallSignal(session.participantIds, {
+              type: 'call:ended',
+              payload: {
+                callId: session.callId,
+                endedBy: actorId,
+                reason,
+                durationSeconds,
+              },
+            });
+          }
+          return;
+        }
+
+        if (msg.type === 'call:offer' || msg.type === 'call:answer' || msg.type === 'call:ice-candidate') {
+          const callId = sanitizeText(payload.callId, 100);
+          const toUserId = sanitizeText(payload.toUserId, 120);
+          const session = activeCalls.get(callId);
+          if (!session || !toUserId || !session.participantIds.includes(actorId) || !session.participantIds.includes(toUserId)) {
+            return;
+          }
+          broadcastCallSignal([toUserId], {
+            type: msg.type,
+            payload: {
+              callId: session.callId,
+              fromUserId: actorId,
+              sdp: payload.sdp,
+              candidate: payload.candidate,
+            },
+          });
+          return;
+        }
+
+        if (msg.type === 'call:media-state') {
+          const callId = sanitizeText(payload.callId, 100);
+          const session = activeCalls.get(callId);
+          if (!session || !session.participantIds.includes(actorId)) return;
+          broadcastCallSignal(
+            session.participantIds.filter((id) => id !== actorId),
+            {
+              type: 'call:media-state',
+              payload: {
+                callId: session.callId,
+                userId: actorId,
+                audioMuted: Boolean(payload.audioMuted),
+                videoEnabled: Boolean(payload.videoEnabled),
+                screenSharing: Boolean(payload.screenSharing),
+              },
+            }
+          );
+          return;
+        }
+
+        if (msg.type === 'call:hangup') {
+          const callId = sanitizeText(payload.callId, 100);
+          const reason =
+            payload.reason === 'missed' || payload.reason === 'canceled' || payload.reason === 'declined'
+              ? payload.reason
+              : 'ended';
+          const session = activeCalls.get(callId);
+          if (!session || !session.participantIds.includes(actorId)) return;
+          session.acceptedIds.delete(actorId);
+          const durationSeconds = computeCallDurationSeconds(session);
+          const shouldEndAll =
+            !session.isGroup ||
+            (session.status === 'ringing' && actorId === session.callerId) ||
+            session.acceptedIds.size < 2;
+          if (shouldEndAll) {
+            activeCalls.delete(callId);
+            broadcastCallSignal(session.participantIds, {
+              type: 'call:ended',
+              payload: {
+                callId: session.callId,
+                endedBy: actorId,
+                reason,
+                durationSeconds,
+              },
+            });
+          } else {
+            broadcastCallSignal(session.participantIds, {
+              type: 'call:peer-left',
+              payload: {
+                callId: session.callId,
+                userId: actorId,
+                activeUserIds: Array.from(session.acceptedIds),
+              },
+            });
+          }
+          return;
+        }
+        return;
+      }
+
       if (msg.type === 'auth:phone' || msg.type === 'auth:register' || msg.type === 'auth:login') {
         const rawPhone = sanitizeText(payload.phone, 32).replace(/[^\d+]/g, '');
         const email = sanitizeText(payload.email, 180).toLowerCase();
@@ -1637,67 +1917,29 @@ async function startServer() {
               }
             : undefined;
         const pollMeta = sanitizePollInput(payload.attachment?.poll);
-        const rawDb = payload.attachment?.database;
-        const validDbTones = new Set(['neutral', 'blue', 'green', 'red']);
-        const databaseMeta: StoredDatabaseMeta | undefined =
-          rawDb && rawDb.isDatabase === true
-            ? (() => {
-                const rawStatuses = Array.isArray(rawDb.statuses) ? rawDb.statuses : [];
-                const statuses: StoredDatabaseStatus[] = (
-                  rawStatuses.length > 0
-                    ? rawStatuses
-                    : [
-                        { id: 'not-started', label: 'Not started', tone: 'neutral' },
-                        { id: 'in-progress', label: 'In progress', tone: 'blue' },
-                        { id: 'done', label: 'Done', tone: 'green' },
-                        { id: 'blocked', label: 'Blocked', tone: 'red' },
-                      ]
-                )
-                  .slice(0, 8)
-                  .map((st: any) => ({
-                    id: sanitizeText(String(st?.id || ''), 32) || crypto.randomUUID().slice(0, 8),
-                    label: sanitizeText(String(st?.label || ''), 32) || 'Status',
-                    tone: validDbTones.has(st?.tone) ? st.tone : 'neutral',
-                  }));
-                const rawRows = Array.isArray(rawDb.rows) ? rawDb.rows : [];
-                const rows: StoredDatabaseRow[] = rawRows.slice(0, 60).map((row: any) => ({
-                  id: sanitizeText(String(row?.id || ''), 40) || crypto.randomUUID().slice(0, 10),
-                  text: sanitizeText(String(row?.text || ''), 240),
-                  statusId: sanitizeText(String(row?.statusId || ''), 32) || statuses[0]?.id || 'not-started',
-                  done: Boolean(row?.done),
-                  date:
-                    typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
-                      ? row.date
-                      : undefined,
-                  updatedBy: currentUser.name,
-                  updatedAt: new Date().toISOString(),
-                }));
-                return {
-                  isDatabase: true as const,
-                  title: sanitizeText(String(rawDb.title || ''), 140) || 'Database',
-                  description: sanitizeText(String(rawDb.description || ''), 300) || undefined,
-                  statuses,
-                  rows,
-                };
-              })()
-            : undefined;
-        const notionBlockMeta: StoredNotionBlockMeta | undefined =
-          payload.attachment?.notionBlock?.isContent === true
-            ? { isContent: true, align: 'left' }
+        const rawCall = payload.attachment?.call;
+        const callMeta: StoredCallLogMeta | undefined =
+          rawCall && rawCall.isCall
+            ? {
+                isCall: true,
+                callType: rawCall.callType === 'video' ? 'video' : 'audio',
+                status:
+                  rawCall.status === 'missed' ||
+                  rawCall.status === 'declined' ||
+                  rawCall.status === 'canceled'
+                    ? rawCall.status
+                    : 'completed',
+                durationSeconds:
+                  typeof rawCall.durationSeconds === 'number' && Number.isFinite(rawCall.durationSeconds)
+                    ? Math.max(0, Math.round(rawCall.durationSeconds))
+                    : undefined,
+              }
             : undefined;
         const attachment: StoredAttachment | undefined =
-          payload.attachment &&
-          (typeof payload.attachment.url === 'string' ||
-            rssMeta ||
-            botMeta ||
-            pollMeta ||
-            databaseMeta ||
-            notionBlockMeta)
+          payload.attachment && (typeof payload.attachment.url === 'string' || rssMeta || botMeta || pollMeta || callMeta)
             ? {
                 id: sanitizeText(payload.attachment.id, 80) || crypto.randomUUID(),
-                name:
-                  sanitizeText(payload.attachment.name, 140) ||
-                  (pollMeta ? pollMeta.question : databaseMeta ? databaseMeta.title : 'Attachment'),
+                name: sanitizeText(payload.attachment.name, 140) || (pollMeta ? pollMeta.question : callMeta ? 'Call' : 'Attachment'),
                 mimeType: sanitizeText(payload.attachment.mimeType, 100) || 'application/octet-stream',
                 size: Number(payload.attachment.size) || 0,
                 url: sanitizeText(payload.attachment.url, 500),
@@ -1706,8 +1948,7 @@ async function startServer() {
                 rss: rssMeta,
                 bot: botMeta,
                 poll: pollMeta,
-                database: databaseMeta,
-                notionBlock: notionBlockMeta,
+                call: callMeta,
               }
             : undefined;
 
@@ -1716,7 +1957,7 @@ async function startServer() {
         const now = new Date().toISOString();
         const othersOnline = conv.participantIds.some((pid) => pid !== currentUser.id && isUserOnline(pid));
         const deleteAfterViewing =
-          rssMeta || botMeta || pollMeta || databaseMeta
+          rssMeta || botMeta || pollMeta || callMeta
             ? false
             : msgType === 'text'
               ? payload.deleteAfterViewing !== false
@@ -1895,47 +2136,6 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'message:database-update') {
-        const message = store.messages.find((m) => m.id === payload.messageId);
-        if (!message || message.deleted || !message.attachment?.database?.isDatabase) return;
-        const conv = store.conversations.find((c) => c.id === message.conversationId);
-        if (!conv || !conv.participantIds.includes(currentUser.id)) return;
-        const incoming = payload.database;
-        if (!incoming || typeof incoming !== 'object') return;
-        const validTones = new Set(['neutral', 'blue', 'green', 'red']);
-        const rawStatuses = Array.isArray(incoming.statuses) ? incoming.statuses : message.attachment.database.statuses;
-        const statuses = rawStatuses
-          .slice(0, 8)
-          .map((st: any) => ({
-            id: sanitizeText(String(st?.id || ''), 32) || crypto.randomUUID().slice(0, 8),
-            label: sanitizeText(String(st?.label || ''), 32) || 'Status',
-            tone: validTones.has(st?.tone) ? st.tone : 'neutral',
-          }));
-        const rawRows = Array.isArray(incoming.rows) ? incoming.rows : [];
-        const rows = rawRows.slice(0, 60).map((row: any) => ({
-          id: sanitizeText(String(row?.id || ''), 40) || crypto.randomUUID().slice(0, 10),
-          text: sanitizeText(String(row?.text || ''), 240),
-          statusId: sanitizeText(String(row?.statusId || ''), 32) || statuses[0]?.id || 'not-started',
-          done: Boolean(row?.done),
-          date:
-            typeof row?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
-              ? row.date
-              : undefined,
-          updatedBy: currentUser.name,
-          updatedAt: new Date().toISOString(),
-        }));
-        message.attachment.database = {
-          isDatabase: true,
-          title: sanitizeText(String(incoming.title || message.attachment.database.title), 140) || 'Database',
-          description: sanitizeText(String(incoming.description || ''), 300) || undefined,
-          statuses,
-          rows,
-        };
-        scheduleSave();
-        broadcastToParticipants(conv.participantIds, { type: 'message:updated', payload: message });
-        return;
-      }
-
       if (msg.type === 'scheduled:list') {
         const items = store.scheduledMessages
           .filter((sm) => sm.senderId === currentUser.id)
@@ -2077,7 +2277,8 @@ async function startServer() {
           if (message.deleteAfterViewing === false) continue;
           if (message.starredBy.includes(currentUser.id)) continue;
           if (message.pinned) continue;
-          if (message.attachment?.poll?.isPoll || message.attachment?.database?.isDatabase) continue;
+          if (message.attachment?.poll?.isPoll) continue;
+          if (message.attachment?.call?.isCall) continue;
 
           const expired = new Set(message.expiredBy || []);
           expired.add(currentUser.id);
@@ -2311,19 +2512,54 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      const sigUid = socketSignalUsers.get(ws);
+      socketSignalUsers.delete(ws);
+      if (sigUid) {
+        const sigSet = signalSockets.get(sigUid);
+        if (sigSet) {
+          sigSet.delete(ws);
+          if (sigSet.size === 0) signalSockets.delete(sigUid);
+        }
+      }
+
       const uid = socketUsers.get(ws);
       socketUsers.delete(ws);
-      if (!uid) return;
-      const set = userSockets.get(uid);
-      if (set) {
-        set.delete(ws);
-        if (set.size === 0) userSockets.delete(uid);
+      if (uid) {
+        const set = userSockets.get(uid);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) userSockets.delete(uid);
+        }
+        const user = store.users.find((u) => u.id === uid);
+        if (user) {
+          user.lastSeen = new Date().toISOString();
+          scheduleSave();
+          broadcastAll({ type: 'profile:updated', payload: publicUser(user) });
+        }
       }
-      const user = store.users.find((u) => u.id === uid);
-      if (user) {
-        user.lastSeen = new Date().toISOString();
-        scheduleSave();
-        broadcastAll({ type: 'profile:updated', payload: publicUser(user) });
+
+      // Clean up active WebRTC calls if this user has no remaining reachable sockets
+      const disconnectedUid = sigUid || uid;
+      if (disconnectedUid && !isCallReachable(disconnectedUid)) {
+        for (const [callId, session] of activeCalls.entries()) {
+          if (!session.participantIds.includes(disconnectedUid)) continue;
+          if (session.acceptedIds.has(disconnectedUid)) {
+            session.acceptedIds.delete(disconnectedUid);
+            const durationSeconds = computeCallDurationSeconds(session);
+            if (!session.isGroup || (session.status === 'ringing' && session.callerId === disconnectedUid) || session.acceptedIds.size < 2) {
+              activeCalls.delete(callId);
+              broadcastCallSignal(session.participantIds, {
+                type: 'call:ended',
+                payload: { callId, endedBy: disconnectedUid, reason: 'ended', durationSeconds },
+              });
+            } else {
+              broadcastCallSignal(session.participantIds, {
+                type: 'call:peer-left',
+                payload: { callId, userId: disconnectedUid, activeUserIds: Array.from(session.acceptedIds) },
+              });
+            }
+          }
+        }
       }
     });
   });

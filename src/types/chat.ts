@@ -86,35 +86,35 @@ export interface PollMeta {
   closed?: boolean;
 }
 
-export type DatabaseStatusTone = 'neutral' | 'blue' | 'green' | 'red';
+export type CallType = 'audio' | 'video';
 
-export interface DatabaseStatusOption {
-  id: string;
-  label: string;
-  tone: DatabaseStatusTone;
+export type CallPhase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active';
+
+export type CallLogStatus = 'completed' | 'missed' | 'declined' | 'canceled';
+
+export interface CallLogMeta {
+  isCall: true;
+  callType: CallType;
+  status: CallLogStatus;
+  durationSeconds?: number;
 }
 
-export interface DatabaseRow {
-  id: string;
-  text: string;
-  statusId: string;
-  done: boolean;
-  date?: string;
-  updatedBy?: string;
-  updatedAt?: string;
+export interface CallParticipantMeta {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
 }
 
-export interface DatabaseMeta {
-  isDatabase: true;
-  title: string;
-  description?: string;
-  statuses: DatabaseStatusOption[];
-  rows: DatabaseRow[];
-}
-
-export interface NotionBlockMeta {
-  isContent: true;
-  align: 'left';
+export interface CallSignalSummary {
+  callId: string;
+  conversationId: string;
+  callType: CallType;
+  isGroup: boolean;
+  conversationTitle: string;
+  remoteLabel: string;
+  remoteAvatarUrl?: string;
+  status: CallLogStatus;
+  durationSeconds: number;
 }
 
 export interface MessageAttachment {
@@ -128,8 +128,7 @@ export interface MessageAttachment {
   rss?: RssItemMeta;
   bot?: BotMessageMeta;
   poll?: PollMeta;
-  database?: DatabaseMeta;
-  notionBlock?: NotionBlockMeta;
+  call?: CallLogMeta;
 }
 
 export type MessageType = 'text' | 'image' | 'file' | 'audio';

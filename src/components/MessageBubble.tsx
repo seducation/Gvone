@@ -15,11 +15,13 @@ import {
   Flame,
   Forward,
   Lock,
-  Maximize2,
   MessageSquare,
   MoreHorizontal,
   Pause,
   Pencil,
+  Phone,
+  PhoneMissed,
+  PhoneOff,
   Pin,
   Play,
   RotateCcw,
@@ -36,11 +38,9 @@ import {
   formatFileSize,
   formatTimeShort,
 } from '../lib/appwriteConfig';
-import type { ChatMessage, DatabaseMeta } from '../types/chat';
+import type { ChatMessage } from '../types/chat';
 import { Avatar } from './Avatar';
-import { DatabaseCard } from './DatabaseCard';
 import { QUICK_REACTIONS } from './EmojiPicker';
-import { NotionBlockRenderer, toggleChecklistLine } from './NotionBlockRenderer';
 import {
   CreatorHeartBadge,
   computeTruncatedText,
@@ -74,10 +74,8 @@ interface MessageBubbleProps {
   onPin?: (message: ChatMessage) => void;
   onVotePoll?: (messageId: string, optionId: string) => void;
   onClosePoll?: (messageId: string) => void;
-  onUpdateDatabase?: (messageId: string, database: DatabaseMeta) => void;
-  onToggleChecklist?: (messageId: string, nextText: string) => void;
-  onOpenPage?: (message: ChatMessage) => void;
   onForward?: (message: ChatMessage) => void;
+  onCallBack?: (callType: 'audio' | 'video') => void;
 }
 
 const ACTION_ROW_EMOJIS = new Set(['👍', '👎', '❤️']);
@@ -175,10 +173,8 @@ export function MessageBubble({
   onPin,
   onVotePoll,
   onClosePoll,
-  onUpdateDatabase,
-  onToggleChecklist,
-  onOpenPage,
   onForward,
+  onCallBack,
 }: MessageBubbleProps) {
   const [reactOpen, setReactOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -223,8 +219,7 @@ export function MessageBubble({
   const rssMeta = message.attachment?.rss?.isRss ? message.attachment.rss : null;
   const botMeta = message.attachment?.bot?.isBot ? message.attachment.bot : null;
   const pollMeta = message.attachment?.poll?.isPoll ? message.attachment.poll : null;
-  const databaseMeta = message.attachment?.database?.isDatabase ? message.attachment.database : null;
-  const isContentBlock = Boolean(message.attachment?.notionBlock?.isContent);
+  const callMeta = message.attachment?.call?.isCall ? message.attachment.call : null;
   const alignOwn = isOwn && !botMeta && !rssMeta;
   const isExpiredText = Boolean(message.deleted && message.expiredBy && message.expiredBy.length > 0);
   const isEphemeralText = Boolean(
@@ -233,7 +228,7 @@ export function MessageBubble({
       !rssMeta &&
       !botMeta &&
       !pollMeta &&
-      !databaseMeta &&
+      !callMeta &&
       message.type === 'text' &&
       message.deleteAfterViewing !== false
   );
@@ -268,29 +263,6 @@ export function MessageBubble({
     [message.text]
   );
 
-  const contentParts = useMemo(() => {
-    if (!isContentBlock || !message.text) {
-      return { heading: null as string | null, body: message.text, lineOffset: 0 };
-    }
-    const lines = message.text.split('\n');
-    if (lines.length === 0 || !lines[0].startsWith('# ')) {
-      return { heading: null as string | null, body: message.text, lineOffset: 0 };
-    }
-    const heading = lines[0].slice(2).trim();
-    if (!heading) {
-      return { heading: null as string | null, body: message.text, lineOffset: 0 };
-    }
-    let startIdx = 1;
-    while (startIdx < lines.length && lines[startIdx].trim() === '') {
-      startIdx++;
-    }
-    return {
-      heading,
-      body: lines.slice(startIdx).join('\n'),
-      lineOffset: startIdx,
-    };
-  }, [isContentBlock, message.text]);
-
   const handleCopyText = () => {
     if (!message.text) return;
     navigator.clipboard?.writeText(message.text).catch(() => {});
@@ -305,23 +277,9 @@ export function MessageBubble({
         isHighlighted ? 'message-flash' : ''
       } hover:bg-black/[0.015] dark:hover:bg-white/[0.02]`}
     >
-      <div
-        className={`w-full max-w-[720px] mx-auto px-4 sm:px-6 py-3.5 ${
-          isContentBlock
-            ? 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 items-center'
-            : 'flex items-start gap-3'
-        }`}
-      >
+      <div className="w-full max-w-[720px] mx-auto px-4 sm:px-6 py-3.5 flex items-start gap-3">
         {/* Left Column: 36px circular user avatar */}
-        <div
-          className={
-            isContentBlock
-              ? contentParts.heading
-                ? 'shrink-0 self-start pt-0.5'
-                : 'shrink-0'
-              : 'shrink-0 pt-0.5'
-          }
-        >
+        <div className="shrink-0 pt-0.5">
           {botMeta ? (
             <span
               className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
@@ -351,19 +309,18 @@ export function MessageBubble({
           )}
         </div>
 
-        {/* Main Content Area (on Content messages, body drops below avatar flush to left corner; Subject keeps previous layout) */}
-        <div className={isContentBlock ? 'contents' : 'flex-1 min-w-0'}>
-          <div className="min-w-0">
-            {/* Pin Label */}
-            {message.pinned && !message.deleted && (
-              <div className="flex items-center gap-1.5 mb-1 text-[12px] leading-4 text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
-                <Pin className="h-3 w-3 shrink-0 -rotate-45" strokeWidth={1.9} />
-                <span className="truncate">Pinned by {pinnedByHandle}</span>
-              </div>
-            )}
+        {/* Main Content Area (Right of Avatar) */}
+        <div className="flex-1 min-w-0">
+          {/* Pin Label */}
+          {message.pinned && !message.deleted && (
+            <div className="flex items-center gap-1.5 mb-1 text-[12px] leading-4 text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
+              <Pin className="h-3 w-3 shrink-0 -rotate-45" strokeWidth={1.9} />
+              <span className="truncate">Pinned by {pinnedByHandle}</span>
+            </div>
+          )}
 
-            {/* Author Header */}
-            <div className={`flex items-center justify-between gap-2 min-w-0 ${isContentBlock ? '' : 'mb-1'}`}>
+          {/* Author Header */}
+          <div className="flex items-center justify-between gap-2 min-w-0 mb-1">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
               <span
                 className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
@@ -546,14 +503,7 @@ export function MessageBubble({
               </div>
             )}
           </div>
-          {contentParts.heading && (
-            <h1 className="font-display text-[17px] font-semibold tracking-tight leading-[1.3] text-[var(--text-primary)] mt-1 break-words">
-              {contentParts.heading}
-            </h1>
-          )}
-          </div>
 
-          <div className={isContentBlock ? 'col-span-2 min-w-0 w-full pt-0.5' : 'min-w-0'}>
           {/* Forwarded metadata */}
           {message.forwarded && !message.deleted && (
             <div className="flex items-center gap-1 text-[12px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1">
@@ -758,6 +708,65 @@ export function MessageBubble({
                   return <span key={idx}>{renderTextWithTimestamps(segment, `bot-${idx}`)}</span>;
                 })}
               </div>
+            ) : callMeta ? (
+              (() => {
+                const isMissed = callMeta.status === 'missed';
+                const isDeclined = callMeta.status === 'declined' || callMeta.status === 'canceled';
+                const isVideo = callMeta.callType === 'video';
+                const title = isMissed
+                  ? `Missed ${isVideo ? 'video' : 'voice'} call`
+                  : callMeta.status === 'declined'
+                  ? `Declined ${isVideo ? 'video' : 'voice'} call`
+                  : callMeta.status === 'canceled'
+                  ? `Canceled ${isVideo ? 'video' : 'voice'} call`
+                  : isVideo
+                  ? 'Video call'
+                  : 'Voice call';
+                const durationLabel =
+                  callMeta.status === 'completed' && callMeta.durationSeconds
+                    ? formatDuration(callMeta.durationSeconds)
+                    : null;
+                return (
+                  <div className="flex items-center gap-3 w-full max-w-[340px] px-3 py-2.5 rounded-xl bg-black/[0.035] dark:bg-[var(--bg-surface)] border border-black/[0.06] dark:border-white/[0.08]">
+                    <span
+                      className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 ${
+                        isMissed
+                          ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400'
+                          : isDeclined
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {isMissed ? (
+                        <PhoneMissed className="h-4.5 w-4.5" />
+                      ) : isDeclined ? (
+                        <PhoneOff className="h-4.5 w-4.5" />
+                      ) : isVideo ? (
+                        <Video className="h-4.5 w-4.5" />
+                      ) : (
+                        <Phone className="h-4.5 w-4.5" />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                        {title}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] font-mono tabular-nums">
+                        {durationLabel || formatTimeShort(message.createdAt)}
+                      </div>
+                    </div>
+                    {onCallBack && (
+                      <button
+                        type="button"
+                        onClick={() => onCallBack(callMeta.callType)}
+                        className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:opacity-85 transition-opacity shrink-0"
+                      >
+                        Call back
+                      </button>
+                    )}
+                  </div>
+                );
+              })()
             ) : pollMeta ? (
               (() => {
                 const voterIds = new Set<string>();
@@ -856,19 +865,6 @@ export function MessageBubble({
                   </div>
                 );
               })()
-            ) : databaseMeta ? (
-              <div className="pt-0.5">
-                <DatabaseCard
-                  database={databaseMeta}
-                  editable={Boolean(onUpdateDatabase)}
-                  onChange={
-                    onUpdateDatabase
-                      ? (nextDb) => onUpdateDatabase(message.id, nextDb)
-                      : undefined
-                  }
-                  onOpenPage={onOpenPage ? () => onOpenPage(message) : undefined}
-                />
-              </div>
             ) : (
               <div className="space-y-2">
                 {/* Reply quote block */}
@@ -887,59 +883,35 @@ export function MessageBubble({
                   </button>
                 )}
 
-                {/* Comment Text or left-aligned Notion Content Block */}
+                {/* Comment Text with inline timestamp pills & Read more truncation */}
                 {message.text && (
-                  isContentBlock ? (
-                    contentParts.body ? (
-                      <div className="w-full text-left space-y-2">
-                        <NotionBlockRenderer
-                          text={contentParts.body}
-                          onToggleChecklist={
-                            onToggleChecklist
-                              ? (lineIdx, checked) => {
-                                  const nextText = toggleChecklistLine(
-                                    message.text,
-                                    lineIdx + contentParts.lineOffset,
-                                    checked
-                                  );
-                                  if (nextText !== message.text) {
-                                    onToggleChecklist(message.id, nextText);
-                                  }
-                                }
-                              : undefined
-                          }
-                        />
-                      </div>
-                    ) : null
-                  ) : (
-                    <div className="whitespace-pre-wrap break-words text-[var(--text-primary)] dark:text-[var(--text-primary)]">
-                      {plainTrunc.isTruncated && !expanded ? (
-                        <>
-                          {renderTextWithTimestamps(plainTrunc.truncated, `msg-${message.id}-t`)}
+                  <div className="whitespace-pre-wrap break-words text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+                    {plainTrunc.isTruncated && !expanded ? (
+                      <>
+                        {renderTextWithTimestamps(plainTrunc.truncated, `msg-${message.id}-t`)}
+                        <button
+                          type="button"
+                          onClick={() => setExpanded(true)}
+                          className="ml-1 text-[13.5px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+                        >
+                          ... Read more
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {renderTextWithTimestamps(message.text, `msg-${message.id}-f`)}
+                        {plainTrunc.isTruncated && (
                           <button
                             type="button"
-                            onClick={() => setExpanded(true)}
-                            className="ml-1 text-[13.5px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+                            onClick={() => setExpanded(false)}
+                            className="block mt-1 text-[13px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
                           >
-                            ... Read more
+                            Show less
                           </button>
-                        </>
-                      ) : (
-                        <>
-                          {renderTextWithTimestamps(message.text, `msg-${message.id}-f`)}
-                          {plainTrunc.isTruncated && (
-                            <button
-                              type="button"
-                              onClick={() => setExpanded(false)}
-                              className="block mt-1 text-[13px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
-                            >
-                              Show less
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )
+                        )}
+                      </>
+                    )}
+                  </div>
                 )}
 
                 {/* Image attachment */}
@@ -1119,37 +1091,8 @@ export function MessageBubble({
                   </button>
                 );
               })}
-
-              {/* Content actions on the same row as Like */}
-              {isContentBlock && message.text && (
-                <div className="ml-auto flex items-center gap-1 shrink-0">
-                  {onOpenPage && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenPage(message)}
-                      className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                      <span>Open as page</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleCopyText}
-                    className="h-6 px-2 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                  >
-                    {copiedText ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span>{copiedText ? 'Copied' : 'Copy Markdown'}</span>
-                  </button>
-                </div>
-              )}
             </div>
           )}
-          </div>
         </div>
       </div>
     </article>

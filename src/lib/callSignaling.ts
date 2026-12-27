@@ -1,0 +1,242 @@
+export type CallSignalMessage =
+  | { type: 'call:registered'; payload: { ok: boolean; userId: string } }
+  | { type: 'call:invited'; payload: { ok: boolean; callId: string; onlineTargets: string[] } }
+  | {
+      type: 'call:incoming';
+      payload: {
+        callId: string;
+        conversationId: string;
+        callType: 'audio' | 'video';
+        callerId: string;
+        callerName: string;
+        callerAvatarUrl?: string;
+        conversationTitle: string;
+        isGroup: boolean;
+        participantIds: string[];
+      };
+    }
+  | {
+      type: 'call:accepted';
+      payload: {
+        callId: string;
+        userId: string;
+        userName: string;
+        userAvatarUrl?: string;
+        activeUserIds: string[];
+        existingPeerIds: string[];
+        connectedAt?: string;
+      };
+    }
+  | {
+      type: 'call:rejected';
+      payload: {
+        callId: string;
+        userId: string;
+        userName: string;
+        reason: 'declined' | 'busy';
+      };
+    }
+  | {
+      type: 'call:offer';
+      payload: {
+        callId: string;
+        fromUserId: string;
+        sdp: RTCSessionDescriptionInit;
+      };
+    }
+  | {
+      type: 'call:answer';
+      payload: {
+        callId: string;
+        fromUserId: string;
+        sdp: RTCSessionDescriptionInit;
+      };
+    }
+  | {
+      type: 'call:ice-candidate';
+      payload: {
+        callId: string;
+        fromUserId: string;
+        candidate: RTCIceCandidateInit;
+      };
+    }
+  | {
+      type: 'call:media-state';
+      payload: {
+        callId: string;
+        userId: string;
+        audioMuted: boolean;
+        videoEnabled: boolean;
+        screenSharing: boolean;
+      };
+    }
+  | {
+      type: 'call:peer-left';
+      payload: {
+        callId: string;
+        userId: string;
+        activeUserIds: string[];
+      };
+    }
+  | {
+      type: 'call:ended';
+      payload: {
+        callId: string;
+        endedBy?: string;
+        reason?: 'ended' | 'missed' | 'canceled' | 'declined' | 'busy';
+        durationSeconds?: number;
+      };
+    };
+
+export class CallSignalingClient {
+  private ws: WebSocket | null = null;
+  private userId: string | null = null;
+  private shouldReconnect = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private queue: string[] = [];
+  private listeners = new Set<(msg: CallSignalMessage) => void>();
+  private connectPromise: Promise<void> | null = null;
+
+  private getWsUrl(): string {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  }
+
+  public onMessage(listener: (msg: CallSignalMessage) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public connect(userId: string): void {
+    if (!userId) return;
+    if (this.userId === userId && this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    this.userId = userId;
+    this.shouldReconnect = true;
+    this.openSocket();
+  }
+
+  private openSocket(): Promise<void> {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      return Promise.resolve();
+    }
+    if (this.connectPromise) return this.connectPromise;
+
+    this.connectPromise = new Promise((resolve) => {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(this.getWsUrl());
+      } catch {
+        this.connectPromise = null;
+        this.scheduleReconnect();
+        resolve();
+        return;
+      }
+
+      this.ws = ws;
+
+      ws.onopen = () => {
+        this.connectPromise = null;
+        if (this.userId) {
+          ws.send(JSON.stringify({ type: 'call:register', payload: { userId: this.userId } }));
+        }
+        while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
+          const item = this.queue.shift();
+          if (item) ws.send(item);
+        }
+        if (this.pingTimer) clearInterval(this.pingTimer);
+        this.pingTimer = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 25000);
+        resolve();
+      };
+
+      ws.onmessage = (ev) => {
+        let msg: any;
+        try {
+          msg = JSON.parse(String(ev.data));
+        } catch {
+          return;
+        }
+        if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('call:')) return;
+        for (const listener of this.listeners) {
+          listener(msg as CallSignalMessage);
+        }
+      };
+
+      ws.onerror = () => {
+        this.connectPromise = null;
+        resolve();
+      };
+
+      ws.onclose = () => {
+        this.connectPromise = null;
+        if (this.pingTimer) {
+          clearInterval(this.pingTimer);
+          this.pingTimer = null;
+        }
+        if (this.ws === ws) this.ws = null;
+        if (this.shouldReconnect && this.userId) {
+          this.scheduleReconnect();
+        }
+        resolve();
+      };
+    });
+
+    return this.connectPromise;
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || !this.shouldReconnect || !this.userId) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.shouldReconnect && this.userId) {
+        this.openSocket();
+      }
+    }, 2000);
+  }
+
+  public send(type: string, payload: Record<string, unknown>): void {
+    const packet = JSON.stringify({ type, payload });
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(packet);
+      return;
+    }
+    this.queue.push(packet);
+    if (this.userId) {
+      this.openSocket();
+    }
+  }
+
+  public disconnect(): void {
+    this.shouldReconnect = false;
+    this.userId = null;
+    this.queue = [];
+    this.connectPromise = null;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (this.ws) {
+      const ws = this.ws;
+      this.ws = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
+    }
+  }
+}

@@ -281,25 +281,3 @@
     animation: none;
   }
 }
-
-/* Ephemeral mode backdrop: pitch-black upper half radiating softly into midnight-red at bottom-right */
-.ephemeral-midnight-red {
-  background-color: #000000;
-  background-image:
-    radial-gradient(62% 58% at 96% 96%, rgba(162, 24, 52, 0.56) 0%, rgba(112, 16, 38, 0.34) 36%, rgba(44, 6, 16, 0.16) 64%, rgba(0, 0, 0, 0) 88%),
-    radial-gradient(48% 42% at 78% 100%, rgba(190, 32, 62, 0.32) 0%, rgba(92, 12, 30, 0.18) 46%, rgba(0, 0, 0, 0) 82%),
-    linear-gradient(180deg, #000000 0%, #000000 46%, #0b0205 74%, #1a040a 100%);
-}
-
-/* Maintain crisp legibility over the dark ephemeral backdrop even when a light theme is active */
-.ephemeral-canvas {
-  --bg-canvas: transparent;
-  --bg-surface: rgba(18, 12, 15, 0.88);
-  --bg-elevated: rgba(255, 255, 255, 0.08);
-  --text-primary: #f5f5f7;
-  --text-secondary: #c4b5ba;
-  --text-muted: #937d85;
-  --border-subtle: rgba(255, 255, 255, 0.11);
-  color: #f5f5f7;
-}
-

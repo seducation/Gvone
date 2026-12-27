@@ -2,7 +2,6 @@ import type {
   ChatConversation,
   ChatMessage,
   ChatUser,
-  DatabaseMeta,
   MessageAttachment,
   MessageType,
   PollMeta,
@@ -78,7 +77,6 @@ export interface ChatAdapter {
   togglePinMessage?: (messageId: string) => Promise<void>;
   votePoll?: (messageId: string, optionId: string) => Promise<void>;
   closePoll?: (messageId: string) => Promise<void>;
-  updateDatabase?: (messageId: string, database: DatabaseMeta) => Promise<void>;
   listScheduledMessages?: () => Promise<ScheduledMessage[]>;
   createScheduledMessage?: (input: {
     conversationId: string;
