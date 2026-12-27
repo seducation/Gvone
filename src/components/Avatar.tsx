@@ -58,7 +58,7 @@ export function Avatar({
       )}
       {isOnline && !isGroup && (
         <span
-          className={`absolute bottom-0 right-0 rounded-full bg-[#10B981] border-white dark:border-[#161B22] ${DOT_CLASSES[size]}`}
+          className={`absolute bottom-0 right-0 rounded-full bg-[#10B981] border-white dark:border-[var(--bg-surface)] ${DOT_CLASSES[size]}`}
           title="Online"
           aria-label="Online"
         />

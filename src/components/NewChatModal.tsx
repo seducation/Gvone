@@ -285,24 +285,24 @@ export function NewChatModal({
       onClick={onClose}
     >
       <div
-        className="modal-enter w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] shadow-2xl overflow-hidden"
+        className="modal-enter w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E1E6EB] dark:border-white/[0.08]">
-          <h2 className="font-display font-semibold text-base text-[#0D1117] dark:text-[#F0F6FC]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] dark:border-white/[0.08]">
+          <h2 className="font-display font-semibold text-base text-[var(--text-primary)] dark:text-[var(--text-primary)]">
             New conversation
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="h-9 w-9 rounded-lg flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] transition-colors"
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
             aria-label="Close"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="px-5 pt-3 border-b border-[#E1E6EB] dark:border-white/[0.08] flex items-center gap-5 overflow-x-auto relay-scroll shrink-0">
+        <div className="px-5 pt-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08] flex items-center gap-5 overflow-x-auto relay-scroll shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -311,8 +311,8 @@ export function NewChatModal({
             }}
             className={`pb-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               tab === 'direct'
-                ? 'border-[#0284C7] dark:border-[#00F2FE] text-[#0284C7] dark:text-[#00F2FE]'
-                : 'border-transparent text-[#6E7781] dark:text-[#8B949E]'
+                ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
             }`}
           >
             Direct
@@ -325,8 +325,8 @@ export function NewChatModal({
             }}
             className={`pb-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               tab === 'group'
-                ? 'border-[#0284C7] dark:border-[#00F2FE] text-[#0284C7] dark:text-[#00F2FE]'
-                : 'border-transparent text-[#6E7781] dark:text-[#8B949E]'
+                ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
             }`}
           >
             Group
@@ -340,8 +340,8 @@ export function NewChatModal({
               }}
               className={`pb-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                 tab === 'rss'
-                  ? 'border-[#0284C7] dark:border-[#00F2FE] text-[#0284C7] dark:text-[#00F2FE]'
-                  : 'border-transparent text-[#6E7781] dark:text-[#8B949E]'
+                  ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
               }`}
             >
               <Rss className="h-3.5 w-3.5" />
@@ -357,8 +357,8 @@ export function NewChatModal({
               }}
               className={`pb-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                 tab === 'bot'
-                  ? 'border-[#0284C7] dark:border-[#00F2FE] text-[#0284C7] dark:text-[#00F2FE]'
-                  : 'border-transparent text-[#6E7781] dark:text-[#8B949E]'
+                  ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
               }`}
             >
               <Bot className="h-3.5 w-3.5" />
@@ -368,9 +368,9 @@ export function NewChatModal({
         </div>
 
         {tab === 'group' && (
-          <form onSubmit={handleGroupSubmit} className="p-5 border-b border-[#E1E6EB] dark:border-white/[0.08] space-y-3">
+          <form onSubmit={handleGroupSubmit} className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3">
             <div className="flex items-center gap-3">
-              <div className="h-11 w-11 rounded-full bg-[#0284C7]/10 dark:bg-[#00F2FE]/12 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
+              <div className="h-11 w-11 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                 <Users className="h-5 w-5" />
               </div>
               <input
@@ -379,7 +379,7 @@ export function NewChatModal({
                 value={groupTitle}
                 onChange={(e) => setGroupTitle(e.target.value)}
                 placeholder="Group name"
-                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#0284C7]/50 dark:focus:ring-[#00F2FE]/50"
+                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40"
               />
             </div>
             <input
@@ -387,16 +387,16 @@ export function NewChatModal({
               value={groupDesc}
               onChange={(e) => setGroupDesc(e.target.value)}
               placeholder="Optional description"
-              className="w-full px-3 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#0284C7]/50 dark:focus:ring-[#00F2FE]/50"
+              className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40"
             />
             <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-[#6E7781] dark:text-[#8B949E] tabular-nums">
+              <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
                 {selectedIds.length} member{selectedIds.length === 1 ? '' : 's'} selected
               </span>
               <button
                 type="submit"
                 disabled={submitting || !groupTitle.trim()}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] disabled:opacity-50 inline-flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] disabled:opacity-50 inline-flex items-center gap-1.5"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Create group
@@ -406,7 +406,7 @@ export function NewChatModal({
         )}
 
         {tab === 'rss' && onCreateRss && (
-          <form onSubmit={handleRssSubmit} className="p-5 border-b border-[#E1E6EB] dark:border-white/[0.08] space-y-3">
+          <form onSubmit={handleRssSubmit} className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3">
             <div className="flex items-center gap-3">
               <div className="h-11 w-11 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Rss className="h-5 w-5" />
@@ -417,7 +417,7 @@ export function NewChatModal({
                 value={rssUrl}
                 onChange={(e) => setRssUrl(e.target.value)}
                 placeholder="https://example.com/rss.xml"
-                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-amber-500"
+                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-amber-500"
               />
             </div>
             <input
@@ -425,7 +425,7 @@ export function NewChatModal({
               value={rssTitle}
               onChange={(e) => setRssTitle(e.target.value)}
               placeholder="Optional feed name (auto-detected from RSS)"
-              className="w-full px-3 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-amber-500"
+              className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-amber-500"
             />
             <div className="flex flex-wrap gap-1.5">
               {RSS_PRESETS.map((preset) => (
@@ -437,14 +437,14 @@ export function NewChatModal({
                     setRssTitle(preset.name);
                     setError(null);
                   }}
-                  className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[#F0F3F6] dark:bg-[#1F2937] text-[#57606A] dark:text-[#8B949E] hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 transition-colors"
+                  className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 transition-colors"
                 >
                   {preset.name}
                 </button>
               ))}
             </div>
             <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-[#6E7781] dark:text-[#8B949E] tabular-nums">
+              <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
                 {selectedIds.length === 0
                   ? 'Solo RSS bot chat'
                   : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
@@ -464,10 +464,10 @@ export function NewChatModal({
         {tab === 'bot' && onCreateBot && (
           <form
             onSubmit={handleBotSubmit}
-            className="p-5 border-b border-[#E1E6EB] dark:border-white/[0.08] space-y-3 overflow-y-auto max-h-[54vh] relay-scroll shrink-0"
+            className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 overflow-y-auto max-h-[54vh] relay-scroll shrink-0"
           >
             {/* Provider Selector */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F0F3F6] dark:bg-[#0D1117] border border-[#E1E6EB]/70 dark:border-white/[0.06]">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border border-[var(--border-subtle)]/70 dark:border-white/[0.06]">
               {(
                 [
                   { id: 'gemini', label: 'Gemini' },
@@ -481,8 +481,8 @@ export function NewChatModal({
                   onClick={() => handleSelectBotProvider(opt.id)}
                   className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
                     botProvider === opt.id
-                      ? 'bg-white dark:bg-[#1F2937] text-[#0284C7] dark:text-[#00F2FE] shadow-sm'
-                      : 'text-[#57606A] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
+                      ? 'bg-[var(--bg-elevated)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {opt.label}
@@ -491,7 +491,7 @@ export function NewChatModal({
             </div>
 
             <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-xl bg-[#0284C7]/12 dark:bg-[#00F2FE]/12 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
+              <div className="h-10 w-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                 <Bot className="h-5 w-5" />
               </div>
               <input
@@ -505,7 +505,7 @@ export function NewChatModal({
                       ? 'Bot name (e.g. ChatGPT Helper)'
                       : 'Bot name (e.g. MCP Tools)'
                 }
-                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#0284C7]/50 dark:focus:ring-[#00F2FE]/50"
+                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40"
               />
             </div>
 
@@ -522,7 +522,7 @@ export function NewChatModal({
                       setMcpTestMsg(null);
                     }}
                     placeholder="https://your-mcp-server.example.com/mcp"
-                    className="flex-1 px-3 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#0284C7]/50 dark:focus:ring-[#00F2FE]/50 font-mono"
+                    className="flex-1 px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
                   />
                   <button
                     type="button"
@@ -542,13 +542,13 @@ export function NewChatModal({
                     {mcpTools.slice(0, 8).map((tool) => (
                       <span
                         key={tool.name}
-                        className="px-2 py-0.5 rounded-md bg-[#0284C7]/10 dark:bg-[#00F2FE]/10 text-[#0284C7] dark:text-[#00F2FE] text-[10.5px] font-mono"
+                        className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] text-[10.5px] font-mono"
                       >
                         {tool.name}
                       </span>
                     ))}
                     {mcpTools.length > 8 && (
-                      <span className="text-[10.5px] text-[#6E7781] dark:text-[#8B949E] self-center">
+                      <span className="text-[10.5px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] self-center">
                         +{mcpTools.length - 8} more
                       </span>
                     )}
@@ -573,18 +573,18 @@ export function NewChatModal({
                         ? 'OpenAI / ChatGPT API key (sk-...)'
                         : 'Optional Bearer token / API key'
                   }
-                  className="w-full pl-3 pr-9 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#0284C7]/50 dark:focus:ring-[#00F2FE]/50 font-mono"
+                  className="w-full pl-3 pr-9 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
                 />
                 <button
                   type="button"
                   onClick={() => setShowBotKey((v) => !v)}
                   aria-label={showBotKey ? 'Hide key' : 'Show key'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded flex items-center justify-center text-[#6E7781] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]"
                 >
                   {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[#6E7781] dark:text-[#8B949E]">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
                   Device-only key, never saved in chat DB
@@ -610,7 +610,7 @@ export function NewChatModal({
                     setBotModel(e.target.value);
                     setCustomModel('');
                   }}
-                  className="px-2.5 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none"
+                  className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none"
                 >
                   {(botProvider === 'gemini' ? GEMINI_MODEL_OPTIONS : OPENAI_MODEL_OPTIONS).map((m) => (
                     <option key={m.id} value={m.id}>
@@ -623,7 +623,7 @@ export function NewChatModal({
                   value={customModel}
                   onChange={(e) => setCustomModel(e.target.value)}
                   placeholder="Or custom model ID"
-                  className="px-3 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none font-mono"
+                  className="px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none font-mono"
                 />
               </div>
             )}
@@ -632,7 +632,7 @@ export function NewChatModal({
             <button
               type="button"
               onClick={() => setShowAdvancedBot((v) => !v)}
-              className="text-[11px] font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline"
+              className="text-[11px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline"
             >
               {showAdvancedBot ? 'Hide advanced options' : 'Advanced options (system prompt, custom URL)'}
             </button>
@@ -645,19 +645,19 @@ export function NewChatModal({
                     value={botEndpoint}
                     onChange={(e) => setBotEndpoint(e.target.value)}
                     placeholder="Custom base URL (default https://api.openai.com/v1)"
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none font-mono"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none font-mono"
                   />
                 )}
                 {botProvider === 'mcp' && (
-                  <div className="space-y-1.5 rounded-xl bg-[#F0F3F6]/70 dark:bg-[#0D1117]/70 p-2.5 border border-[#E1E6EB]/70 dark:border-white/[0.06]">
-                    <p className="text-[11px] text-[#57606A] dark:text-[#8B949E]">
+                  <div className="space-y-1.5 rounded-xl bg-[var(--bg-elevated)]/70 dark:bg-[var(--bg-canvas)]/70 p-2.5 border border-[var(--border-subtle)]/70 dark:border-white/[0.06]">
+                    <p className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                       Optional AI router to automatically pick &amp; run MCP tools from plain chat:
                     </p>
                     <div className="grid grid-cols-[110px_1fr] gap-2">
                       <select
                         value={mcpRouterProvider}
                         onChange={(e) => setMcpRouterProvider(e.target.value as '' | 'gemini' | 'openai')}
-                        className="px-2 py-1.5 text-xs rounded-lg bg-white dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none"
+                        className="px-2 py-1.5 text-xs rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none"
                       >
                         <option value="">None</option>
                         <option value="gemini">Gemini</option>
@@ -670,7 +670,7 @@ export function NewChatModal({
                         disabled={!mcpRouterProvider}
                         placeholder="Router model API key"
                         autoComplete="off"
-                        className="px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none disabled:opacity-40 font-mono"
+                        className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none disabled:opacity-40 font-mono"
                       />
                     </div>
                   </div>
@@ -680,13 +680,13 @@ export function NewChatModal({
                   onChange={(e) => setBotSystemPrompt(e.target.value)}
                   rows={2}
                   placeholder="Optional system prompt (persona, tone, or instructions)"
-                  className="w-full px-3 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none resize-none"
+                  className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none resize-none"
                 />
               </div>
             )}
 
             <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-[#6E7781] dark:text-[#8B949E] tabular-nums">
+              <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
                 {selectedIds.length === 0
                   ? 'Solo AI bot chat'
                   : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
@@ -697,7 +697,7 @@ export function NewChatModal({
                   submitting ||
                   (botProvider === 'mcp' ? !botEndpoint.trim() : !botApiKey.trim())
                 }
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] disabled:opacity-50 inline-flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] disabled:opacity-50 inline-flex items-center gap-1.5"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {submitting ? 'Creating...' : 'Create AI bot'}
@@ -706,15 +706,15 @@ export function NewChatModal({
           </form>
         )}
 
-        <div className="px-5 py-3 border-b border-[#E1E6EB] dark:border-white/[0.08]">
+        <div className="px-5 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08]">
           <div className="relative">
-            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6E7781] dark:text-[#8B949E]" />
+            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-[var(--text-secondary)]" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search by name, mobile number, or email"
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] outline-none"
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] outline-none"
             />
           </div>
         </div>
@@ -723,13 +723,13 @@ export function NewChatModal({
           <div className="px-5 pt-3 text-xs text-red-600 dark:text-red-400">{error}</div>
         )}
 
-        <div className="flex-1 overflow-y-auto relay-scroll divide-y divide-[#F0F2F5] dark:divide-white/[0.06]">
+        <div className="flex-1 overflow-y-auto relay-scroll divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06]">
           {filtered.length === 0 ? (
             <div className="p-8 text-center space-y-2">
-              <p className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC]">
+              <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                 {others.length === 0 ? 'No other users yet' : 'No matching contacts'}
               </p>
-              <p className="text-xs text-[#6E7781] dark:text-[#8B949E] leading-relaxed">
+              <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] leading-relaxed">
                 {others.length === 0
                   ? 'Open this app in another browser tab or sign up a second account to start messaging in real time.'
                   : 'Try searching a different name or email address.'}
@@ -738,7 +738,7 @@ export function NewChatModal({
                 <button
                   type="button"
                   onClick={() => handleDirect(currentUserId)}
-                  className="mt-3 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#0284C7]/10 dark:bg-[#00F2FE]/12 text-[#0284C7] dark:text-[#00F2FE] hover:bg-[#0284C7]/20 transition-colors"
+                  className="mt-3 px-3.5 py-2 text-xs font-medium rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90 transition-colors"
                 >
                   Message yourself (Saved Notes)
                 </button>
@@ -753,7 +753,7 @@ export function NewChatModal({
                   type="button"
                   disabled={submitting}
                   onClick={() => (tab === 'direct' ? handleDirect(person.id) : toggleMember(person.id))}
-                  className="w-full px-5 py-3 flex items-center gap-3.5 hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] transition-colors text-left"
+                  className="w-full px-5 py-3 flex items-center gap-3.5 hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors text-left"
                 >
                   <Avatar
                     name={person.name}
@@ -763,10 +763,10 @@ export function NewChatModal({
                     isOnline={person.isOnline}
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                    <div className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                       {person.name}
                     </div>
-                    <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate">
+                    <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
                       {person.phone || person.email || person.about}
                     </div>
                   </div>
@@ -774,7 +774,7 @@ export function NewChatModal({
                     <div
                       className={`h-5 w-5 rounded-full flex items-center justify-center border transition-colors ${
                         selected
-                          ? 'bg-[#0284C7] dark:bg-[#00F2FE] border-[#0284C7] dark:border-[#00F2FE] text-white dark:text-[#0D1117]'
+                          ? 'bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)]'
                           : 'border-[#AEB6BC] dark:border-[#4B5A63]'
                       }`}
                     >

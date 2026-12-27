@@ -72,6 +72,20 @@ export interface McpToolSummary {
   inputSchema?: Record<string, unknown>;
 }
 
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+export interface PollMeta {
+  isPoll: true;
+  question: string;
+  options: PollOption[];
+  allowMultiple: boolean;
+  closed?: boolean;
+}
+
 export interface MessageAttachment {
   id: string;
   name: string;
@@ -82,6 +96,7 @@ export interface MessageAttachment {
   snap?: SnapMeta;
   rss?: RssItemMeta;
   bot?: BotMessageMeta;
+  poll?: PollMeta;
 }
 
 export type MessageType = 'text' | 'image' | 'file' | 'audio';
@@ -106,9 +121,26 @@ export interface ChatMessage {
   deleteAfterViewing?: boolean;
   /** User IDs for whom this ephemeral message has already disappeared */
   expiredBy?: string[];
+  pinned?: boolean;
+  pinnedBy?: string;
+  pinnedAt?: string;
+  forwarded?: boolean;
+  forwardedFromName?: string;
   createdAt: string;
   pending?: boolean;
   failed?: boolean;
+}
+
+export interface ScheduledMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  sendAt: string;
+  deleteAfterViewing?: boolean;
+  poll?: PollMeta;
+  createdAt: string;
 }
 
 export interface ChatConversation {
@@ -175,5 +207,7 @@ export interface RealtimeCallbacks {
   onProfilePostDelete?: (postId: string) => void;
   onStatusUpsert?: (status: UserStatus) => void;
   onStatusDelete?: (statusId: string) => void;
+  onScheduledUpsert?: (scheduled: ScheduledMessage) => void;
+  onScheduledDelete?: (scheduledId: string) => void;
   onConnectionChange: (connected: boolean) => void;
 }

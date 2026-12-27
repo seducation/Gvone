@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Heart, Loader2, Trash2, X } from 'lucide-react';
-import { formatSidebarTimestamp } from '../lib/appwriteConfig';
+import { Check, Copy, Loader2, ThumbsUp, Trash2, X } from 'lucide-react';
+import { formatTimeShort } from '../lib/appwriteConfig';
 import type { ChatUser, ProfilePost } from '../types/chat';
 import { Avatar } from './Avatar';
+import {
+  CreatorHeartBadge,
+  formatRelativeAge,
+  renderTextWithTimestamps,
+  toHandle,
+} from './commentText';
 
 interface PostModalProps {
   post: ProfilePost | null;
@@ -23,10 +29,12 @@ export function PostModal({
 }: PostModalProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setConfirmDelete(false);
     setDeleting(false);
+    setCopied(false);
   }, [post?.id]);
 
   useEffect(() => {
@@ -44,6 +52,8 @@ export function PostModal({
   const liked = post.likes.includes(currentUserId);
   const likeCount = post.likes.length;
   const displayName = author?.name || post.authorName || 'Relay user';
+  const authorHandle = toHandle(displayName);
+  const relativeAge = formatRelativeAge(post.createdAt);
   const hasMedia = Boolean(post.media?.url);
 
   const handleDeleteClick = async () => {
@@ -61,9 +71,16 @@ export function PostModal({
     }
   };
 
+  const handleCopy = () => {
+    if (!post.caption) return;
+    navigator.clipboard?.writeText(post.caption).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6 font-['Roboto',system-ui,-apple-system,sans-serif]"
       role="dialog"
       aria-modal="true"
       aria-label="Profile post"
@@ -72,14 +89,14 @@ export function PostModal({
       <button
         type="button"
         onClick={onClose}
-        className="fixed top-4 right-4 z-10 h-10 w-10 rounded-full bg-black/65 backdrop-blur-sm hover:bg-black/70 text-white flex items-center justify-center transition-colors"
+        className="fixed top-4 right-4 z-10 h-10 w-10 rounded-full bg-black/70 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
         aria-label="Close post"
       >
         <X className="h-5 w-5" />
       </button>
 
       <div
-        className={`panel-enter w-full rounded-2xl overflow-hidden bg-white dark:bg-[#161B22] border border-white/10 dark:border-white/[0.08] shadow-2xl flex flex-col ${
+        className={`panel-enter w-full rounded-2xl overflow-hidden bg-[var(--bg-canvas)] border border-black/[0.08] dark:border-white/[0.1] shadow-2xl flex flex-col ${
           hasMedia ? 'max-w-4xl md:flex-row max-h-[88dvh]' : 'max-w-lg max-h-[82dvh]'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -97,11 +114,13 @@ export function PostModal({
 
         <div
           className={`flex flex-col min-h-0 ${
-            hasMedia ? 'w-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-[#E1E6EB] dark:border-white/[0.08]' : 'w-full'
+            hasMedia
+              ? 'w-full md:w-[360px] shrink-0 border-t md:border-t-0 md:border-l border-black/[0.07] dark:border-white/[0.08]'
+              : 'w-full'
           }`}
         >
           {/* Author header */}
-          <div className="px-4 py-3.5 flex items-center gap-3 border-b border-[#F1F3F5] dark:border-white/[0.06] shrink-0">
+          <div className="px-4 py-3.5 flex items-center gap-3 border-b border-black/[0.06] dark:border-white/[0.08] shrink-0">
             <Avatar
               name={displayName}
               seed={post.authorId}
@@ -109,51 +128,96 @@ export function PostModal({
               size="sm"
               isOnline={Boolean(author?.isOnline)}
             />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
-                {displayName}
-              </div>
-              <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">
-                {formatSidebarTimestamp(post.createdAt)}
-              </div>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+              <span
+                className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
+                title={displayName}
+              >
+                {authorHandle}
+              </span>
+              <span
+                className="text-[12px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] tabular-nums shrink-0"
+                title={formatTimeShort(post.createdAt)}
+              >
+                • {relativeAge}
+              </span>
+              {isOwner && (
+                <span className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] shrink-0">
+                  • You
+                </span>
+              )}
             </div>
           </div>
 
           {/* Caption / content */}
-          <div className={`flex-1 overflow-y-auto relay-scroll ${hasMedia ? 'px-4 py-4' : 'px-6 py-8 sm:py-10'}`}>
+          <div className={`flex-1 overflow-y-auto relay-scroll ${hasMedia ? 'px-4 py-4' : 'px-5 py-6'}`}>
             {post.caption ? (
-              <p
-                className={`whitespace-pre-wrap break-words text-[#0D1117] dark:text-[#F0F6FC] ${
-                  hasMedia
-                    ? 'text-sm leading-relaxed'
-                    : 'font-display text-lg sm:text-xl leading-relaxed text-center'
+              <div
+                className={`whitespace-pre-wrap break-words text-[var(--text-primary)] dark:text-[var(--text-primary)] ${
+                  hasMedia ? 'text-[14px] leading-[1.52]' : 'text-[16px] leading-[1.55]'
                 }`}
               >
-                {post.caption}
-              </p>
+                {renderTextWithTimestamps(post.caption, `post-modal-${post.id}`)}
+              </div>
             ) : (
-              <p className="text-xs italic text-[#8B949E]">No caption</p>
+              <p className="text-xs italic text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">No caption</p>
             )}
           </div>
 
           {/* Actions footer */}
-          <div className="px-4 py-3 border-t border-[#F1F3F5] dark:border-white/[0.06] flex items-center justify-between gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => onToggleLike(post.id)}
-              className={`h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold transition-colors ${
-                liked
-                  ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                  : 'bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#E4E7EB] dark:hover:bg-[#253041]'
-              }`}
-              aria-pressed={liked}
-              aria-label={liked ? 'Unlike post' : 'Like post'}
-            >
-              <Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
-              <span className="tabular-nums">
-                {likeCount === 0 ? 'Like' : likeCount === 1 ? '1 like' : `${likeCount} likes`}
-              </span>
-            </button>
+          <div className="px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-3.5">
+              <button
+                type="button"
+                onClick={() => onToggleLike(post.id)}
+                aria-pressed={liked}
+                aria-label={liked ? 'Unlike post' : 'Like post'}
+                className={`inline-flex items-center gap-1.5 py-1 rounded-full text-[13px] tabular-nums transition-colors ${
+                  liked
+                    ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                    : 'text-[var(--text-primary)]/85 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
+                }`}
+              >
+                <ThumbsUp
+                  className={`h-[17px] w-[17px] ${liked ? 'fill-current' : ''}`}
+                  strokeWidth={1.65}
+                />
+                {likeCount > 0 && <span>{likeCount}</span>}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onToggleLike(post.id)}
+                aria-label={liked ? 'Remove heart' : 'Heart post'}
+                aria-pressed={liked}
+                className={`inline-flex items-center py-0.5 transition-opacity ${
+                  liked || likeCount > 0 ? 'opacity-100' : 'opacity-60 hover:opacity-100'
+                }`}
+              >
+                <CreatorHeartBadge
+                  src={author?.avatarUrl}
+                  name={displayName}
+                  seed={post.authorId}
+                  active={liked || likeCount > 0}
+                />
+              </button>
+
+              {post.caption && (
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  aria-label="Copy post text"
+                  title={copied ? 'Copied' : 'Copy text'}
+                  className="inline-flex items-center gap-1 py-1 text-[12.5px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+                >
+                  {copied ? (
+                    <Check className="h-4 w-4 text-[#10B981]" strokeWidth={2} />
+                  ) : (
+                    <Copy className="h-4 w-4" strokeWidth={1.65} />
+                  )}
+                </button>
+              )}
+            </div>
 
             {isOwner && (
               <div className="flex items-center gap-1.5">
@@ -161,7 +225,7 @@ export function PostModal({
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="h-8 px-2.5 rounded-full text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] transition-colors"
+                    className="h-8 px-2.5 rounded-full text-[11.5px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors"
                   >
                     Cancel
                   </button>

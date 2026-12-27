@@ -137,15 +137,15 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[400px] max-h-[94dvh] flex flex-col rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] shadow-2xl overflow-hidden"
+        className="w-full max-w-[400px] max-h-[94dvh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] shadow-2xl overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#E1E6EB] dark:border-white/[0.08] shrink-0">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08] shrink-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">New status</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">New status</h2>
           </div>
 
-          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#F3F4F6] dark:bg-[#0D1117] border border-[#E1E6EB]/70 dark:border-white/[0.06]">
+          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[#F3F4F6] dark:bg-[var(--bg-canvas)] border border-[var(--border-subtle)]/70 dark:border-white/[0.06]">
             <button
               type="button"
               onClick={() => {
@@ -154,8 +154,8 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
               }}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                 mode === 'media'
-                  ? 'bg-white dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] shadow-sm'
-                  : 'text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-muted)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
               }`}
             >
               <ImagePlus className="h-3.5 w-3.5" />
@@ -169,8 +169,8 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
               }}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                 mode === 'text'
-                  ? 'bg-white dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] shadow-sm'
-                  : 'text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-muted)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
               }`}
             >
               <Type className="h-3.5 w-3.5" />
@@ -182,7 +182,7 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="h-8 w-8 rounded-full flex items-center justify-center text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F3F4F6] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] transition-colors disabled:opacity-50"
+            className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-muted)] dark:text-[var(--text-secondary)] hover:bg-[#F3F4F6] dark:hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors disabled:opacity-50"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -230,7 +230,7 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
                     title={opt.label}
                     className={`h-7 w-7 rounded-full ${opt.swatch} transition-transform ${
                       bgColor === opt.key
-                        ? 'scale-110 ring-2 ring-offset-2 ring-[#0284C7] dark:ring-[#00F2FE] ring-offset-white dark:ring-offset-[#161B22]'
+                        ? 'scale-110 ring-2 ring-offset-2 ring-[var(--accent-primary)] dark:ring-[var(--accent-primary)] ring-offset-white dark:ring-offset-[#161B22]'
                         : 'opacity-80 hover:opacity-100 hover:scale-105'
                     }`}
                   />
@@ -238,7 +238,7 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
               </div>
             </>
           ) : (
-            <div className="relative aspect-[9/14] max-h-[54dvh] w-full rounded-2xl overflow-hidden bg-[#0D1117] border border-[#E1E6EB] dark:border-white/[0.08] flex items-center justify-center">
+            <div className="relative aspect-[9/14] max-h-[54dvh] w-full rounded-2xl overflow-hidden bg-[#0D1117] border border-[var(--border-subtle)] dark:border-white/[0.08] flex items-center justify-center">
               {previewUrl ? (
                 <>
                   {isVideo ? (
@@ -296,14 +296,14 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center text-[#8B949E] hover:text-[#F0F6FC] hover:bg-white/[0.03] transition-colors"
+                  className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.03] transition-colors"
                 >
                   <span className="h-14 w-14 rounded-2xl bg-[#161B22] border border-white/[0.08] flex items-center justify-center text-[#00F2FE]">
                     <ImagePlus className="h-6 w-6" />
                   </span>
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-[#F0F6FC]">Choose a photo or video</p>
-                    <p className="text-xs text-[#8B949E]">Up to 15 MB · Vertical 9:16 looks best</p>
+                    <p className="text-xs text-[var(--text-muted)]">Up to 15 MB · Vertical 9:16 looks best</p>
                   </div>
                 </button>
               )}
@@ -318,15 +318,15 @@ export function StatusComposerModal({ open, onClose, onCreateStatus }: StatusCom
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-[#E1E6EB] dark:border-white/[0.08] shrink-0">
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-[#6E7781] dark:text-[#8B949E]">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-[var(--border-subtle)] dark:border-white/[0.08] shrink-0">
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
             <Clock className="h-3.5 w-3.5" />
             Visible for 24 hours
           </span>
           <button
             type="submit"
             disabled={submitting || (mode === 'media' && !selectedFile) || (mode === 'text' && !caption.trim())}
-            className="h-9 px-4 rounded-xl bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity disabled:opacity-45 disabled:cursor-not-allowed"
+            className="h-9 px-4 rounded-xl bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity disabled:opacity-45 disabled:cursor-not-allowed"
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {submitting ? 'Sharing...' : 'Share status'}

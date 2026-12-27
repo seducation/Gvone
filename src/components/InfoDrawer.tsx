@@ -155,7 +155,7 @@ function MediaTileImage({ src, alt }: { src: string; alt: string }) {
 
   if (failed) {
     return (
-      <div className="h-full w-full flex flex-col items-center justify-center p-2 bg-[#ECEFF3] dark:bg-[#1F2937] text-[#6E7781] dark:text-[#8B949E] text-center gap-1">
+      <div className="h-full w-full flex flex-col items-center justify-center p-2 bg-[#ECEFF3] dark:bg-[var(--bg-elevated)] text-[var(--text-muted)] dark:text-[var(--text-secondary)] text-center gap-1">
         <ImageIcon className="h-5 w-5 opacity-60" />
         <span className="text-[10px] line-clamp-2 leading-tight">{alt}</span>
       </div>
@@ -443,7 +443,7 @@ export function InfoDrawer({
             onOpenPost?.(post);
           }
         }}
-        className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] dark:focus-visible:ring-[#00F2FE]"
+        className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]"
       >
         {hasMedia ? (
           <MediaTileImage
@@ -451,12 +451,12 @@ export function InfoDrawer({
             alt={post.caption || post.media!.name || 'Profile post'}
           />
         ) : (
-          <div className="h-full w-full p-3 sm:p-4 flex flex-col items-center justify-center bg-[#EEF2F6] dark:bg-[#161B22] text-center gap-1.5">
-            <p className="text-[11px] sm:text-xs font-medium text-[#0D1117] dark:text-[#F0F6FC] line-clamp-5 leading-snug">
+          <div className="h-full w-full p-3 sm:p-4 flex flex-col items-center justify-center bg-[#EEF2F6] dark:bg-[var(--bg-surface)] text-center gap-1.5">
+            <p className="text-[11px] sm:text-xs font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] line-clamp-5 leading-snug">
               {post.caption}
             </p>
             {isGroup && (
-              <span className="text-[10px] text-[#6E7781] dark:text-[#8B949E] truncate max-w-full">
+              <span className="text-[10px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate max-w-full">
                 {author?.name || post.authorName}
               </span>
             )}
@@ -509,7 +509,7 @@ export function InfoDrawer({
             onPreviewImage(message.attachment!.url, alt);
           }
         }}
-        className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] dark:focus-visible:ring-[#00F2FE]"
+        className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]"
       >
         <MediaTileImage src={message.attachment!.url} alt={alt} />
 
@@ -544,21 +544,21 @@ export function InfoDrawer({
   return (
     <section
       aria-label={headerTitle}
-      className="panel-enter absolute inset-0 z-20 flex flex-col bg-[#F6F8FA] dark:bg-[#0D1117] overflow-hidden"
+      className="panel-enter absolute inset-0 z-20 flex flex-col bg-[var(--bg-canvas)] overflow-hidden"
     >
       {/* Top Bar */}
-      <header className="h-[58px] px-3 sm:px-6 flex items-center justify-between gap-3 border-b border-[#E1E6EB] dark:border-white/[0.08] bg-white/90 dark:bg-[#161B22]/90 backdrop-blur-md shrink-0">
+      <header className="h-[58px] px-3 sm:px-6 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08] bg-[var(--bg-surface)]/90 backdrop-blur-md shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="h-10 w-10 rounded-full flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] transition-colors shrink-0"
+            className="h-10 w-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors shrink-0"
             aria-label="Back to chat"
             title="Back to chat"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <h2 className="font-display font-semibold text-sm sm:text-[15px] text-[#0D1117] dark:text-[#F0F6FC] truncate">
+          <h2 className="font-display font-semibold text-sm sm:text-[15px] text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
             {headerTitle}
           </h2>
         </div>
@@ -568,8 +568,8 @@ export function InfoDrawer({
           onClick={() => setActiveTab((prev) => (prev === 'settings' ? 'grid' : 'settings'))}
           className={`h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
             activeTab === 'settings'
-              ? 'bg-[#0284C7]/10 dark:bg-[#00F2FE]/15 text-[#0284C7] dark:text-[#00F2FE]'
-              : 'text-[#57606A] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
+              ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+              : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
           }`}
           aria-label="Conversation settings"
         >
@@ -586,7 +586,7 @@ export function InfoDrawer({
             <div className="flex items-start sm:items-center gap-5 sm:gap-8">
               <div className="shrink-0">
                 <div className="p-0.5 rounded-full bg-gradient-to-tr from-[#0284C7]/60 via-[#00F2FE]/50 to-[#10B981]/60">
-                  <div className="p-0.5 rounded-full bg-[#F6F8FA] dark:bg-[#0D1117]">
+                  <div className="p-0.5 rounded-full bg-[var(--bg-canvas)]">
                     <Avatar
                       name={display.title}
                       seed={isGroup ? conversation.id : display.peer?.id || conversation.id}
@@ -602,20 +602,20 @@ export function InfoDrawer({
 
               <div className="flex-1 min-w-0 space-y-3">
                 <div className="min-w-0">
-                  <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate tracking-tight">
+                  <h1 className="font-display text-xl sm:text-2xl font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate tracking-tight">
                     {display.title}
                   </h1>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6E7781] dark:text-[#8B949E] mt-0.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] mt-0.5">
                     {isThread && parentConversation && parentDisplay ? (
                       <button
                         type="button"
                         onClick={() => onOpenConversation?.(parentConversation.id, true)}
-                        className="inline-flex items-center gap-1 hover:text-[#0284C7] dark:hover:text-[#00F2FE] transition-colors text-left"
+                        className="inline-flex items-center gap-1 hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] transition-colors text-left"
                       >
                         <CornerUpLeft className="h-3 w-3 shrink-0" />
                         <span>
                           Thread in{' '}
-                          <span className="font-medium text-[#0D1117] dark:text-[#F0F6FC]">
+                          <span className="font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                             {parentDisplay.title}
                           </span>
                         </span>
@@ -657,10 +657,10 @@ export function InfoDrawer({
                     onClick={() => setActiveTab('media')}
                     className="text-left group focus-visible:outline-none focus-visible:underline"
                   >
-                    <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC] group-hover:text-[#0284C7] dark:group-hover:text-[#00F2FE] transition-colors">
+                    <span className="font-display text-base font-semibold tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
                       {mediaMessages.length}
                     </span>{' '}
-                    <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">media</span>
+                    <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">media</span>
                   </button>
 
                   {!isRss && (
@@ -669,10 +669,10 @@ export function InfoDrawer({
                       onClick={() => setActiveTab('posts')}
                       className="text-left group focus-visible:outline-none focus-visible:underline"
                     >
-                      <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC] group-hover:text-[#0284C7] dark:group-hover:text-[#00F2FE] transition-colors">
+                      <span className="font-display text-base font-semibold tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
                         {sortedPosts.length}
                       </span>{' '}
-                      <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                      <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                         {sortedPosts.length === 1 ? 'post' : 'posts'}
                       </span>
                     </button>
@@ -684,10 +684,10 @@ export function InfoDrawer({
                       onClick={() => setActiveTab('members')}
                       className="text-left group focus-visible:outline-none focus-visible:underline"
                     >
-                      <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC] group-hover:text-[#0284C7] dark:group-hover:text-[#00F2FE] transition-colors">
+                      <span className="font-display text-base font-semibold tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
                         {members.length}
                       </span>{' '}
-                      <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                      <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                         {members.length === 1 ? 'member' : 'members'}
                       </span>
                     </button>
@@ -698,10 +698,10 @@ export function InfoDrawer({
                     onClick={() => setActiveTab('links')}
                     className="text-left group focus-visible:outline-none focus-visible:underline"
                   >
-                    <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC] group-hover:text-[#0284C7] dark:group-hover:text-[#00F2FE] transition-colors">
+                    <span className="font-display text-base font-semibold tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)] group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
                       {linkItems.length}
                     </span>{' '}
-                    <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                    <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                       {linkItems.length === 1 ? 'link' : 'links'}
                     </span>
                   </button>
@@ -711,27 +711,27 @@ export function InfoDrawer({
 
             {/* Bio / Description */}
             {(isGroup ? conversation.description : display.peer?.about) && (
-              <div className="text-sm text-[#374151] dark:text-[#C9D1D9] leading-relaxed max-w-xl">
+              <div className="text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] leading-relaxed max-w-xl">
                 {isBot && botConfig ? (
-                  <div className="rounded-xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-3.5 space-y-1.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#0D1117] dark:text-[#F0F6FC] font-medium">
-                      <span className="inline-flex items-center gap-1.5 text-[#0284C7] dark:text-[#00F2FE]">
+                  <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-3.5 space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--text-primary)] dark:text-[var(--text-primary)] font-medium">
+                      <span className="inline-flex items-center gap-1.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]">
                         <Bot className="h-3.5 w-3.5" />
                         {getBotProviderLabel(botConfig.provider)}
                       </span>
                       {botConfig.model && (
-                        <span className="font-mono text-[#6E7781] dark:text-[#8B949E]">
+                        <span className="font-mono text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                           {botConfig.model}
                         </span>
                       )}
                       {botConfig.endpoint && (
-                        <span className="font-mono text-[#6E7781] dark:text-[#8B949E] truncate">
+                        <span className="font-mono text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
                           {getBotHostLabel(botConfig.endpoint)}
                         </span>
                       )}
                     </div>
                     {botConfig.systemPrompt && (
-                      <p className="text-[#57606A] dark:text-[#8B949E] leading-relaxed">
+                      <p className="text-[var(--text-secondary)] dark:text-[var(--text-secondary)] leading-relaxed">
                         {botConfig.systemPrompt}
                       </p>
                     )}
@@ -741,7 +741,7 @@ export function InfoDrawer({
                     href={rssFeedUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[#0284C7] dark:text-[#00F2FE] hover:underline break-all"
+                    className="inline-flex items-center gap-1.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline break-all"
                   >
                     <span>{rssFeedUrl}</span>
                     <ExternalLink className="h-3.5 w-3.5 shrink-0" />
@@ -761,8 +761,8 @@ export function InfoDrawer({
                   aria-label={isFollowed ? `Unfollow ${followLabel}` : `Follow ${followLabel}`}
                   className={`h-9 px-5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
                     isFollowed
-                      ? 'bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#E2E5E9] dark:hover:bg-[#253041]'
-                      : 'bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117]'
+                      ? 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
+                      : 'bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)]'
                   }`}
                 >
                   {isFollowed ? <Check className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
@@ -773,7 +773,7 @@ export function InfoDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-9 px-4 rounded-full bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-semibold hover:bg-[#E2E5E9] dark:hover:bg-[#253041] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="h-9 px-4 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-semibold hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>Message</span>
@@ -784,8 +784,8 @@ export function InfoDrawer({
                 onClick={() => onTogglePref('mutedBy', !isMuted)}
                 className={`h-9 px-4 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   isMuted
-                    ? 'bg-[#0284C7]/10 dark:bg-[#00F2FE]/15 text-[#0284C7] dark:text-[#00F2FE]'
-                    : 'bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#E2E5E9] dark:hover:bg-[#253041]'
+                    ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
                 }`}
               >
                 {isMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
@@ -797,8 +797,8 @@ export function InfoDrawer({
                 onClick={() => onTogglePref('pinnedBy', !isPinned)}
                 className={`h-9 px-4 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   isPinned
-                    ? 'bg-[#0284C7]/10 dark:bg-[#00F2FE]/15 text-[#0284C7] dark:text-[#00F2FE]'
-                    : 'bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#E2E5E9] dark:hover:bg-[#253041]'
+                    ? 'bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                    : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
                 }`}
               >
                 <Pin className="h-3.5 w-3.5" />
@@ -809,10 +809,10 @@ export function InfoDrawer({
 
           {/* Main Conversation / Group Info & Origin Card (for Threads) */}
           {isThread && (
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#EAEFF4] dark:border-white/[0.06] flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
-                  <CornerUpLeft className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#00F2FE]" />
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.06] flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+                  <CornerUpLeft className="h-3.5 w-3.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                   <span>
                     {parentConversation
                       ? parentIsRss
@@ -826,14 +826,14 @@ export function InfoDrawer({
                 <button
                   type="button"
                   onClick={() => setActiveTab('origin')}
-                  className="text-[11px] font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline whitespace-nowrap shrink-0"
+                  className="text-[11px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline whitespace-nowrap shrink-0"
                 >
                   Origin details
                 </button>
               </div>
 
               {parentConversation && parentDisplay && (
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center gap-3.5 border-b border-[#EAEFF4] dark:border-white/[0.06]">
+                <div className="p-4 flex flex-col sm:flex-row sm:items-center gap-3.5 border-b border-[var(--border-subtle)] dark:border-white/[0.06]">
                   <button
                     type="button"
                     onClick={() => onOpenConversation?.(parentConversation.id, true)}
@@ -848,10 +848,10 @@ export function InfoDrawer({
                       isOnline={Boolean(parentDisplay.peer?.isOnline)}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate group-hover:text-[#0284C7] dark:group-hover:text-[#00F2FE] transition-colors">
+                      <div className="text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
                         {parentDisplay.title}
                       </div>
-                      <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate tabular-nums mt-0.5">
+                      <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate tabular-nums mt-0.5">
                         {parentIsRss
                           ? 'RSS Bot'
                           : parentIsGroup
@@ -865,7 +865,7 @@ export function InfoDrawer({
                           : ''}
                       </div>
                       {(parentIsGroup ? parentConversation.description : parentDisplay.peer?.about) && (
-                        <p className="text-xs text-[#57606A] dark:text-[#8B949E] truncate mt-0.5">
+                        <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate mt-0.5">
                           {parentIsGroup ? parentConversation.description : parentDisplay.peer?.about}
                         </p>
                       )}
@@ -877,14 +877,14 @@ export function InfoDrawer({
                       <button
                         type="button"
                         onClick={() => onOpenConversation(parentConversation.id, false)}
-                        className="h-8 px-3 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] text-xs font-semibold transition-colors whitespace-nowrap"
+                        className="h-8 px-3 rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold transition-colors whitespace-nowrap"
                       >
                         {parentIsGroup ? 'Open group' : 'Open chat'}
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenConversation(parentConversation.id, true)}
-                        className="h-8 px-3 rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] hover:bg-[#E1E6EB] dark:hover:bg-[#253041] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                        className="h-8 px-3 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
                       >
                         <Info className="h-3.5 w-3.5" />
                         <span>Info</span>
@@ -894,10 +894,10 @@ export function InfoDrawer({
                 </div>
               )}
 
-              <div className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#57606A] dark:text-[#8B949E]">
+              <div className="px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                 <span>
                   Started by{' '}
-                  <span className="font-medium text-[#0D1117] dark:text-[#F0F6FC]">{creatorName}</span>
+                  <span className="font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">{creatorName}</span>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums inline-flex items-center gap-1">
@@ -910,7 +910,7 @@ export function InfoDrawer({
                     <button
                       type="button"
                       onClick={() => onJumpToMessage(firstMessage.id)}
-                      className="text-[#0284C7] dark:text-[#00F2FE] hover:underline font-medium"
+                      className="text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline font-medium"
                     >
                       Jump to opening message
                     </button>
@@ -941,10 +941,10 @@ export function InfoDrawer({
                       className={`p-0.5 rounded-full transition-colors ${
                         member.isOnline
                           ? 'bg-[#10B981]'
-                          : 'bg-[#D0D7DE] dark:bg-white/15 group-hover:bg-[#0284C7] dark:group-hover:bg-[#00F2FE]'
+                          : 'bg-[#D0D7DE] dark:bg-white/15 group-hover:bg-[var(--accent-primary)] dark:group-hover:bg-[#00F2FE]'
                       }`}
                     >
-                      <div className="p-0.5 rounded-full bg-[#F6F8FA] dark:bg-[#0D1117]">
+                      <div className="p-0.5 rounded-full bg-[var(--bg-canvas)]">
                         <Avatar
                           name={member.name}
                           seed={member.id}
@@ -953,7 +953,7 @@ export function InfoDrawer({
                         />
                       </div>
                     </div>
-                    <span className="text-[11px] font-medium text-[#374151] dark:text-[#C9D1D9] truncate w-full text-center">
+                    <span className="text-[11px] font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate w-full text-center">
                       {firstName}
                     </span>
                   </button>
@@ -966,10 +966,10 @@ export function InfoDrawer({
                   onClick={() => setActiveTab('members')}
                   className="flex flex-col items-center gap-1.5 w-16 shrink-0 group"
                 >
-                  <div className="h-[56px] w-[56px] rounded-full border border-[#D0D7DE] dark:border-white/15 bg-white dark:bg-[#161B22] flex items-center justify-center text-xs font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC] group-hover:border-[#0284C7] dark:group-hover:border-[#00F2FE] transition-colors">
+                  <div className="h-[56px] w-[56px] rounded-full border border-[#D0D7DE] dark:border-white/15 bg-[var(--bg-surface)] flex items-center justify-center text-xs font-semibold tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)] group-hover:border-[var(--accent-primary)] dark:group-hover:border-[#00F2FE] transition-colors">
                     +{members.length - 12}
                   </div>
-                  <span className="text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E]">
+                  <span className="text-[11px] font-medium text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                     All
                   </span>
                 </button>
@@ -979,7 +979,7 @@ export function InfoDrawer({
 
           {/* Category Underline Tabs */}
           <nav
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#E1E6EB] dark:border-white/[0.08]"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-[var(--border-subtle)] dark:border-white/[0.08]"
             role="tablist"
             aria-label="Info categories"
           >
@@ -994,14 +994,14 @@ export function InfoDrawer({
                   onClick={() => setActiveTab(id)}
                   className={`px-3 sm:px-3.5 py-3 inline-flex items-center gap-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'border-[#0D1117] dark:border-[#00F2FE] text-[#0D1117] dark:text-[#F0F6FC]'
-                      : 'border-transparent text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#E9EDEF]'
+                      ? 'border-[#0D1117] dark:border-[var(--accent-primary)] text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                      : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{label}</span>
                   {typeof count === 'number' && count > 0 && (
-                    <span className="text-[11px] font-normal tabular-nums text-[#8B949E]">
+                    <span className="text-[11px] font-normal tabular-nums text-[var(--text-muted)]">
                       {count}
                     </span>
                   )}
@@ -1014,16 +1014,16 @@ export function InfoDrawer({
           {activeTab === 'origin' && isThread && (
             <div className="space-y-4">
               {parentConversation && parentDisplay ? (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-[#EAEFF4] dark:border-white/[0.06] flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] dark:border-white/[0.06] flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                       {parentIsRss
                         ? 'Originating RSS feed'
                         : parentIsGroup
                         ? 'Originating group info'
                         : 'Originating conversation info'}
                     </span>
-                    <span className="text-[11px] tabular-nums text-[#6E7781] dark:text-[#8B949E]">
+                    <span className="text-[11px] tabular-nums text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                       {parentIsGroup ? `${parentConversation.participantIds.length} members` : 'Direct'}
                     </span>
                   </div>
@@ -1038,10 +1038,10 @@ export function InfoDrawer({
                         isOnline={Boolean(parentDisplay.peer?.isOnline)}
                       />
                       <div className="min-w-0 flex-1 space-y-1">
-                        <h3 className="font-display text-base font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                        <h3 className="font-display text-base font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                           {parentDisplay.title}
                         </h3>
-                        <p className="text-xs text-[#6E7781] dark:text-[#8B949E] tabular-nums">
+                        <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
                           {parentIsRss
                             ? 'RSS Bot'
                             : parentIsGroup
@@ -1054,7 +1054,7 @@ export function InfoDrawer({
                             : ''}
                         </p>
                         {(parentIsGroup ? parentConversation.description : parentDisplay.peer?.about) && (
-                          <p className="text-xs text-[#374151] dark:text-[#C9D1D9] leading-relaxed pt-1">
+                          <p className="text-xs text-[var(--text-primary)] dark:text-[var(--text-primary)] leading-relaxed pt-1">
                             {parentIsGroup ? parentConversation.description : parentDisplay.peer?.about}
                           </p>
                         )}
@@ -1066,7 +1066,7 @@ export function InfoDrawer({
                         <button
                           type="button"
                           onClick={() => onOpenConversation(parentConversation.id, false)}
-                          className="h-9 px-4 rounded-full bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          className="h-9 px-4 rounded-full bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <MessageSquare className="h-3.5 w-3.5" />
                           <span>{parentIsGroup ? 'Open main group' : 'Open main chat'}</span>
@@ -1074,7 +1074,7 @@ export function InfoDrawer({
                         <button
                           type="button"
                           onClick={() => onOpenConversation(parentConversation.id, true)}
-                          className="h-9 px-4 rounded-full bg-[#ECEEF1] dark:bg-[#1F2937] hover:bg-[#E2E5E9] dark:hover:bg-[#253041] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          className="h-9 px-4 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                         >
                           <Info className="h-3.5 w-3.5" />
                           <span>{parentIsGroup ? 'View full group info' : 'View contact info'}</span>
@@ -1084,26 +1084,26 @@ export function InfoDrawer({
                   </div>
                 </div>
               ) : (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-5 text-xs text-[#6E7781] dark:text-[#8B949E]">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-5 text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                   The parent conversation for this thread is no longer available.
                 </div>
               )}
 
-              <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+              <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
                 <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">Originator</span>
+                  <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">Originator</span>
                   <div className="flex items-center gap-2 min-w-0">
                     {creator && (
                       <Avatar name={creator.name} seed={creator.id} src={creator.avatarUrl} size="xs" />
                     )}
-                    <span className="text-xs font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                    <span className="text-xs font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                       {creatorName}
                     </span>
                     {creator && creator.id !== currentUserId && onStartDirect && (
                       <button
                         type="button"
                         onClick={() => onStartDirect(creator.id)}
-                        className="text-[11px] font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline shrink-0"
+                        className="text-[11px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline shrink-0"
                       >
                         Message
                       </button>
@@ -1112,15 +1112,15 @@ export function InfoDrawer({
                 </div>
 
                 <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">Created on</span>
-                  <span className="text-xs font-medium tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+                  <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">Created on</span>
+                  <span className="text-xs font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                     {formatFullDateTime(conversation.createdAt)}
                   </span>
                 </div>
 
                 <div className="px-5 py-3.5 flex items-center justify-between gap-3">
-                  <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">Messages in thread</span>
-                  <span className="text-xs font-medium tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+                  <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">Messages in thread</span>
+                  <span className="text-xs font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                     {messages.filter((m) => !m.deleted).length}
                   </span>
                 </div>
@@ -1128,21 +1128,21 @@ export function InfoDrawer({
                 {firstMessage && (
                   <div className="px-5 py-3.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                      <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                         Opening message
                       </span>
                       {onJumpToMessage && (
                         <button
                           type="button"
                           onClick={() => onJumpToMessage(firstMessage.id)}
-                          className="text-[11px] font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline inline-flex items-center gap-0.5"
+                          className="text-[11px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline inline-flex items-center gap-0.5"
                         >
                           <span>View in thread</span>
                           <ArrowUpRight className="h-3 w-3" />
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-[#0D1117] dark:text-[#F0F6FC] leading-relaxed line-clamp-3">
+                    <p className="text-xs text-[var(--text-primary)] dark:text-[var(--text-primary)] leading-relaxed line-clamp-3">
                       <span className="font-semibold">
                         {firstMessage.senderId === currentUserId ? 'You' : firstMessage.senderName}:{' '}
                       </span>
@@ -1228,19 +1228,19 @@ export function InfoDrawer({
             <div className="space-y-4">
               {members.length > 5 && (
                 <div className="relative">
-                  <Search className="h-4 w-4 text-[#8B949E] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={memberQuery}
                     onChange={(e) => setMemberQuery(e.target.value)}
                     placeholder="Search members..."
-                    className="w-full h-10 pl-10 pr-9 rounded-xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] text-sm text-[#0D1117] dark:text-[#F0F6FC] placeholder:text-[#8B949E] outline-none focus:border-[#0284C7] dark:focus:border-[#00F2FE]/60 transition-colors"
+                    className="w-full h-10 pl-10 pr-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)]/60 transition-colors"
                   />
                   {memberQuery && (
                     <button
                       type="button"
                       onClick={() => setMemberQuery('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full flex items-center justify-center text-[#8B949E] hover:text-[#0D1117] dark:hover:text-white"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-white"
                       aria-label="Clear search"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -1249,9 +1249,9 @@ export function InfoDrawer({
                 </div>
               )}
 
-              <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+              <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
                 {filteredMembers.length === 0 ? (
-                  <p className="p-6 text-center text-xs text-[#6E7781] dark:text-[#8B949E]">
+                  <p className="p-6 text-center text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                     No members match "{memberQuery}".
                   </p>
                 ) : (
@@ -1261,7 +1261,7 @@ export function InfoDrawer({
                     return (
                       <div
                         key={member.id}
-                        className="px-4 py-3.5 flex items-center gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                        className="px-4 py-3.5 flex items-center gap-3 hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                       >
                         <Avatar
                           name={member.name}
@@ -1272,16 +1272,16 @@ export function InfoDrawer({
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                            <span className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                               {member.name}
                             </span>
                             {isSelf && (
-                              <span className="text-[11px] text-[#6E7781] dark:text-[#8B949E] shrink-0">
+                              <span className="text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] shrink-0">
                                 · You
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate mt-0.5">
+                          <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate mt-0.5">
                             {member.about || 'Available on Relay'}
                             {memberPostCount > 0 && (
                               <span className="tabular-nums">
@@ -1295,7 +1295,7 @@ export function InfoDrawer({
                           <button
                             type="button"
                             onClick={() => onStartDirect(member.id)}
-                            className="h-8 px-3 rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] hover:bg-[#E1E6EB] dark:hover:bg-[#253041] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-medium transition-colors shrink-0"
+                            className="h-8 px-3 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium transition-colors shrink-0"
                           >
                             Message
                           </button>
@@ -1318,22 +1318,22 @@ export function InfoDrawer({
                   description="Documents, PDFs, and other attachments shared in this chat will be grouped here."
                 />
               ) : (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
                   {fileMessages.map((m) => {
                     const senderLabel = m.senderId === currentUserId ? 'You' : m.senderName;
                     return (
                       <div
                         key={m.id}
-                        className="px-4 py-3.5 flex items-center gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                        className="px-4 py-3.5 flex items-center gap-3 hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                       >
-                        <div className="h-10 w-10 rounded-xl bg-[#0284C7]/10 dark:bg-[#00F2FE]/10 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
+                        <div className="h-10 w-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                           <FileText className="h-5 w-5" />
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                          <div className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                             {m.attachment!.name}
                           </div>
-                          <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate tabular-nums mt-0.5">
+                          <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate tabular-nums mt-0.5">
                             {formatFileSize(m.attachment!.size)} · {senderLabel} ·{' '}
                             {formatSidebarTimestamp(m.createdAt)}
                           </div>
@@ -1343,7 +1343,7 @@ export function InfoDrawer({
                             <button
                               type="button"
                               onClick={() => onJumpToMessage(m.id)}
-                              className="h-8 w-8 rounded-lg flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#ECEEF1] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] transition-colors"
+                              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
                               title="View in chat"
                               aria-label="View in chat"
                             >
@@ -1355,7 +1355,7 @@ export function InfoDrawer({
                             target="_blank"
                             rel="noopener noreferrer"
                             download={m.attachment!.name}
-                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[#0284C7] dark:text-[#00F2FE] hover:bg-[#0284C7]/10 dark:hover:bg-[#00F2FE]/10 transition-colors"
+                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] dark:hover:bg-[#00F2FE]/10 transition-colors"
                             title="Download file"
                             aria-label={`Download ${m.attachment!.name}`}
                           >
@@ -1380,18 +1380,18 @@ export function InfoDrawer({
                   description="Web links and articles shared inside this chat will appear here."
                 />
               ) : (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
                   {linkItems.map((item) => (
                     <div
                       key={item.key}
-                      className="px-4 py-3.5 flex items-start gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                      className="px-4 py-3.5 flex items-start gap-3 hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                     >
                       {item.imageUrl ? (
                         <img
                           src={item.imageUrl}
                           alt={item.title}
                           referrerPolicy="no-referrer"
-                          className="h-12 w-12 rounded-lg object-cover bg-[#ECEEF1] dark:bg-[#1F2937] shrink-0"
+                          className="h-12 w-12 rounded-lg object-cover bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] shrink-0"
                         />
                       ) : (
                         <div className="h-10 w-10 rounded-xl bg-[#10B981]/10 text-[#059669] dark:text-[#10B981] flex items-center justify-center shrink-0 mt-0.5">
@@ -1404,16 +1404,16 @@ export function InfoDrawer({
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] hover:text-[#0284C7] dark:hover:text-[#00F2FE] line-clamp-2 transition-colors"
+                          className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] line-clamp-2 transition-colors"
                         >
                           {item.title}
                         </a>
                         {item.excerpt && item.excerpt !== item.title && (
-                          <p className="text-xs text-[#6E7781] dark:text-[#8B949E] line-clamp-2 mt-0.5">
+                          <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] line-clamp-2 mt-0.5">
                             {item.excerpt}
                           </p>
                         )}
-                        <div className="text-[11px] text-[#8B949E] mt-1 tabular-nums">
+                        <div className="text-[11px] text-[var(--text-muted)] mt-1 tabular-nums">
                           {item.host} · {item.senderName} · {formatSidebarTimestamp(item.createdAt)}
                         </div>
                       </div>
@@ -1423,7 +1423,7 @@ export function InfoDrawer({
                           <button
                             type="button"
                             onClick={() => onJumpToMessage(item.messageId)}
-                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#ECEEF1] dark:hover:bg-[#1F2937] transition-colors"
+                            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                             title="View in chat"
                             aria-label="View in chat"
                           >
@@ -1434,7 +1434,7 @@ export function InfoDrawer({
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="h-8 w-8 rounded-lg flex items-center justify-center text-[#0284C7] dark:text-[#00F2FE] hover:bg-[#0284C7]/10 dark:hover:bg-[#00F2FE]/10 transition-colors"
+                          className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] dark:hover:bg-[#00F2FE]/10 transition-colors"
                           title="Open link"
                           aria-label="Open link"
                         >
@@ -1458,21 +1458,21 @@ export function InfoDrawer({
                   description="Voice notes and audio clips shared in this chat will be listed here."
                 />
               ) : (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
                   {audioMessages.map((m) => {
                     const senderLabel = m.senderId === currentUserId ? 'You' : m.senderName;
                     return (
                       <div key={m.id} className="px-4 py-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="h-8 w-8 rounded-lg bg-[#0284C7]/10 dark:bg-[#00F2FE]/10 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
+                            <div className="h-8 w-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                               <Mic className="h-4 w-4" />
                             </div>
                             <div className="min-w-0">
-                              <div className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                              <div className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                                 {senderLabel}
                               </div>
-                              <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E] tabular-nums">
+                              <div className="text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
                                 {formatDuration(m.attachment?.duration)} ·{' '}
                                 {formatSidebarTimestamp(m.createdAt)}
                               </div>
@@ -1482,7 +1482,7 @@ export function InfoDrawer({
                             <button
                               type="button"
                               onClick={() => onJumpToMessage(m.id)}
-                              className="h-8 w-8 rounded-lg flex items-center justify-center text-[#57606A] dark:text-[#8B949E] hover:bg-[#ECEEF1] dark:hover:bg-[#1F2937] transition-colors shrink-0"
+                              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
                               title="View in chat"
                               aria-label="View in chat"
                             >
@@ -1514,7 +1514,7 @@ export function InfoDrawer({
                   description="Star important messages in this chat to keep them organized here."
                 />
               ) : (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
                   {starredMessages.map((m) => {
                     const senderLabel = m.senderId === currentUserId ? 'You' : m.senderName;
                     return (
@@ -1522,14 +1522,14 @@ export function InfoDrawer({
                         key={m.id}
                         type="button"
                         onClick={() => onJumpToMessage?.(m.id)}
-                        className="w-full text-left px-4 py-3.5 flex items-start gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                        className="w-full text-left px-4 py-3.5 flex items-start gap-3 hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                       >
                         {m.type === 'image' && m.attachment?.url ? (
                           <img
                             src={m.attachment.url}
                             alt={m.attachment.name}
                             referrerPolicy="no-referrer"
-                            className="h-11 w-11 rounded-lg object-cover shrink-0 bg-[#ECEEF1] dark:bg-[#1F2937]"
+                            className="h-11 w-11 rounded-lg object-cover shrink-0 bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)]"
                           />
                         ) : (
                           <div className="h-9 w-9 rounded-lg bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
@@ -1538,14 +1538,14 @@ export function InfoDrawer({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                            <span className="text-xs font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                               {senderLabel}
                             </span>
-                            <span className="text-[11px] tabular-nums text-[#8B949E] shrink-0">
+                            <span className="text-[11px] tabular-nums text-[var(--text-muted)] shrink-0">
                               {formatSidebarTimestamp(m.createdAt)}
                             </span>
                           </div>
-                          <p className="text-xs text-[#4B5563] dark:text-[#C9D1D9] line-clamp-2 mt-0.5 leading-relaxed">
+                          <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-primary)] line-clamp-2 mt-0.5 leading-relaxed">
                             {m.text || m.attachment?.name || (m.type === 'audio' ? 'Voice message' : 'Photo')}
                           </p>
                         </div>
@@ -1559,7 +1559,7 @@ export function InfoDrawer({
 
           {/* THREADS */}
           {activeTab === 'threads' && (
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
               {(isThread ? siblingThreads : childThreads).map((thread) => {
                 const count = threadMessageCounts?.get(thread.id) || 0;
                 return (
@@ -1567,20 +1567,20 @@ export function InfoDrawer({
                     key={thread.id}
                     type="button"
                     onClick={() => onOpenThread?.(thread.id)}
-                    className="w-full px-4 py-3.5 flex items-center gap-3 text-left hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                    className="w-full px-4 py-3.5 flex items-center gap-3 text-left hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                   >
-                    <div className="h-9 w-9 rounded-lg bg-[#0284C7]/10 dark:bg-[#00F2FE]/10 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
+                    <div className="h-9 w-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                       <Hash className="h-4 w-4" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                      <div className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                         {thread.title}
                       </div>
-                      <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate mt-0.5">
+                      <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate mt-0.5">
                         {thread.lastMessageText || 'No messages yet'}
                       </div>
                     </div>
-                    <span className="text-xs tabular-nums text-[#8B949E] shrink-0">
+                    <span className="text-xs tabular-nums text-[var(--text-muted)] shrink-0">
                       {count} {count === 1 ? 'msg' : 'msgs'}
                     </span>
                   </button>
@@ -1593,10 +1593,10 @@ export function InfoDrawer({
           {activeTab === 'settings' && (
             <div className="space-y-4">
               {isBot && botConfig && (
-                <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-4 sm:p-5 space-y-3">
+                <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-4 sm:p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
-                      <KeyRound className="h-4 w-4 text-[#0284C7] dark:text-[#00F2FE]" />
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+                      <KeyRound className="h-4 w-4 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                       <span>{getBotProviderLabel(botConfig.provider)} API Key</span>
                     </div>
                     <span className="inline-flex items-center gap-1 text-[11px] text-[#059669] dark:text-[#10B981]">
@@ -1604,7 +1604,7 @@ export function InfoDrawer({
                       Device-only
                     </span>
                   </div>
-                  <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                  <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                     Your key stays on this device and proxies through Relay when you chat. Other group members never see it.
                   </p>
                   <div className="relative">
@@ -1618,19 +1618,19 @@ export function InfoDrawer({
                           ? 'Optional Bearer token / API key'
                           : 'Paste your API key'
                       }
-                      className="w-full pl-3 pr-9 py-2 text-xs rounded-lg bg-[#F0F3F6] dark:bg-[#0D1117] text-[#0D1117] dark:text-[#F0F6FC] border border-[#E1E6EB] dark:border-white/[0.08] outline-none font-mono"
+                      className="w-full pl-3 pr-9 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] text-[var(--text-primary)] dark:text-[var(--text-primary)] border border-[var(--border-subtle)] dark:border-white/[0.08] outline-none font-mono"
                     />
                     <button
                       type="button"
                       onClick={() => setShowBotKey((v) => !v)}
                       aria-label={showBotKey ? 'Hide key' : 'Show key'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded flex items-center justify-center text-[#6E7781] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]"
                     >
                       {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-1.5 text-xs text-[#57606A] dark:text-[#8B949E] cursor-pointer select-none">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)] cursor-pointer select-none">
                       <input
                         type="checkbox"
                         checked={botRememberDraft}
@@ -1656,7 +1656,7 @@ export function InfoDrawer({
                         <button
                           type="button"
                           onClick={() => onSaveBotKey(botKeyDraft, botRememberDraft)}
-                          className="h-8 px-3.5 rounded-lg bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold hover:opacity-90 transition-opacity"
+                          className="h-8 px-3.5 rounded-lg bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold hover:opacity-90 transition-opacity"
                         >
                           Save key
                         </button>
@@ -1664,17 +1664,17 @@ export function InfoDrawer({
                     </div>
                   </div>
                   {botConfig.provider === 'mcp' && (
-                    <div className="pt-2 border-t border-[#EAEFF4] dark:border-white/[0.06] space-y-2">
+                    <div className="pt-2 border-t border-[var(--border-subtle)] dark:border-white/[0.06] space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-[#0D1117] dark:text-[#F0F6FC] inline-flex items-center gap-1.5">
-                          <Wrench className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#00F2FE]" />
+                        <span className="text-xs font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                          <Wrench className="h-3.5 w-3.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                           MCP Tools ({mcpTools.length})
                         </span>
                         {onRefreshMcpTools && (
                           <button
                             type="button"
                             onClick={onRefreshMcpTools}
-                            className="text-xs font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline"
+                            className="text-xs font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline"
                           >
                             Refresh
                           </button>
@@ -1683,10 +1683,10 @@ export function InfoDrawer({
                       {mcpTools.length > 0 && (
                         <div className="space-y-1.5 max-h-40 overflow-y-auto relay-scroll">
                           {mcpTools.map((tool) => (
-                            <div key={tool.name} className="text-xs px-2.5 py-1.5 rounded-lg bg-[#F6F8FA] dark:bg-[#0D1117]">
-                              <div className="font-mono text-[#0284C7] dark:text-[#00F2FE]">{tool.name}</div>
+                            <div key={tool.name} className="text-xs px-2.5 py-1.5 rounded-lg bg-[var(--bg-canvas)]">
+                              <div className="font-mono text-[var(--accent-primary)] dark:text-[var(--accent-primary)]">{tool.name}</div>
                               {tool.description && (
-                                <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E] mt-0.5 line-clamp-2">
+                                <div className="text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] mt-0.5 line-clamp-2">
                                   {tool.description}
                                 </div>
                               )}
@@ -1699,17 +1699,17 @@ export function InfoDrawer({
                 </div>
               )}
 
-              <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+              <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
               <button
                 type="button"
                 onClick={() => onTogglePref('pinnedBy', !isPinned)}
-                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
               >
                 <span className="inline-flex items-center gap-3">
-                  <Pin className={`h-4 w-4 ${isPinned ? 'text-[#0284C7] dark:text-[#00F2FE]' : 'text-[#6E7781]'}`} />
+                  <Pin className={`h-4 w-4 ${isPinned ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]' : 'text-[var(--text-muted)]'}`} />
                   <span>{isPinned ? 'Unpin conversation' : 'Pin conversation'}</span>
                 </span>
-                <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                   {isPinned ? 'Pinned' : 'Off'}
                 </span>
               </button>
@@ -1717,17 +1717,17 @@ export function InfoDrawer({
               <button
                 type="button"
                 onClick={() => onTogglePref('mutedBy', !isMuted)}
-                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
               >
                 <span className="inline-flex items-center gap-3">
                   {isMuted ? (
-                    <BellOff className="h-4 w-4 text-[#0284C7] dark:text-[#00F2FE]" />
+                    <BellOff className="h-4 w-4 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                   ) : (
-                    <Bell className="h-4 w-4 text-[#6E7781]" />
+                    <Bell className="h-4 w-4 text-[var(--text-muted)]" />
                   )}
                   <span>{isMuted ? 'Unmute notifications' : 'Mute notifications'}</span>
                 </span>
-                <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                   {isMuted ? 'Muted' : 'On'}
                 </span>
               </button>
@@ -1735,13 +1735,13 @@ export function InfoDrawer({
               <button
                 type="button"
                 onClick={() => onTogglePref('archivedBy', !isArchived)}
-                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
               >
                 <span className="inline-flex items-center gap-3">
-                  <Archive className="h-4 w-4 text-[#6E7781]" />
+                  <Archive className="h-4 w-4 text-[var(--text-muted)]" />
                   <span>{isArchived ? 'Unarchive chat' : 'Archive chat'}</span>
                 </span>
-                <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                   {isArchived ? 'Archived' : 'Active'}
                 </span>
               </button>
@@ -1764,7 +1764,7 @@ export function InfoDrawer({
                     <button
                       type="button"
                       onClick={() => setConfirmClear(false)}
-                      className="h-8 px-3 rounded-lg bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-medium"
+                      className="h-8 px-3 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium"
                     >
                       Cancel
                     </button>
@@ -1804,19 +1804,19 @@ function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] py-14 px-6 text-center space-y-3">
-      <div className="mx-auto h-12 w-12 rounded-full bg-[#F0F3F6] dark:bg-[#1F2937] flex items-center justify-center text-[#57606A] dark:text-[#8B949E]">
+    <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] py-14 px-6 text-center space-y-3">
+      <div className="mx-auto h-12 w-12 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
         <Icon className="h-5 w-5" />
       </div>
-      <p className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">{title}</p>
-      <p className="text-xs text-[#6E7781] dark:text-[#8B949E] max-w-xs mx-auto leading-relaxed">
+      <p className="text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">{title}</p>
+      <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] max-w-xs mx-auto leading-relaxed">
         {description}
       </p>
       {actionLabel && onAction && (
         <button
           type="button"
           onClick={onAction}
-          className="mt-1 h-9 px-4 rounded-full bg-[#111111] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+          className="mt-1 h-9 px-4 rounded-full bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
         >
           <span>{actionLabel}</span>
         </button>

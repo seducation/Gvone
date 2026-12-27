@@ -4,8 +4,10 @@ import type {
   ChatUser,
   MessageAttachment,
   MessageType,
+  PollMeta,
   ProfilePost,
   RealtimeCallbacks,
+  ScheduledMessage,
   StatusBgKey,
   UserStatus,
 } from '../types/chat';
@@ -15,6 +17,7 @@ export interface AuthBootstrapResult {
   profiles: ChatUser[];
   conversations: ChatConversation[];
   messages: ChatMessage[];
+  scheduledMessages?: ScheduledMessage[];
 }
 
 export interface SendMessageInput {
@@ -27,6 +30,8 @@ export interface SendMessageInput {
   replyPreview?: string;
   replySenderName?: string;
   deleteAfterViewing?: boolean;
+  forwarded?: boolean;
+  forwardedFromName?: string;
 }
 
 export interface ChatAdapter {
@@ -69,6 +74,19 @@ export interface ChatAdapter {
   deleteMessage: (messageId: string) => Promise<void>;
   toggleReaction: (messageId: string, emoji: string) => Promise<void>;
   toggleStar: (messageId: string) => Promise<void>;
+  togglePinMessage?: (messageId: string) => Promise<void>;
+  votePoll?: (messageId: string, optionId: string) => Promise<void>;
+  closePoll?: (messageId: string) => Promise<void>;
+  listScheduledMessages?: () => Promise<ScheduledMessage[]>;
+  createScheduledMessage?: (input: {
+    conversationId: string;
+    text: string;
+    sendAt: string;
+    deleteAfterViewing?: boolean;
+    poll?: PollMeta;
+  }) => Promise<ScheduledMessage>;
+  cancelScheduledMessage?: (scheduledId: string) => Promise<void>;
+  sendScheduledNow?: (scheduledId: string) => Promise<ChatMessage | null>;
   markConversationRead: (conversationId: string) => Promise<void>;
   recordSnapView?: (messageId: string, action: 'view' | 'replay') => Promise<ChatMessage | null>;
   expireViewedMessages?: (conversationId: string, messageIds: string[]) => Promise<void>;

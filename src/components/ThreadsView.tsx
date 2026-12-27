@@ -56,13 +56,13 @@ export function ThreadsView({
     .slice(0, 12);
 
   return (
-    <div className="h-full w-full overflow-y-auto relay-scroll bg-[#F6F8FA] dark:bg-[#0D1117] pb-28">
+    <div className="h-full w-full overflow-y-auto relay-scroll bg-[var(--bg-canvas)] pb-28">
       <div className="max-w-3xl mx-auto px-5 sm:px-8 pt-8 sm:pt-12 space-y-9">
         <header className="space-y-1">
-          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#0D1117] dark:text-[#F0F6FC]">
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)] dark:text-[var(--text-primary)]">
             Threads &amp; saved
           </h1>
-          <p className="text-sm text-[#6E7781] dark:text-[#8B949E]">
+          <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
             Active conversation threads, pinned chats, starred messages, and shared photos.
           </p>
         </header>
@@ -70,11 +70,11 @@ export function ThreadsView({
         {/* Active Conversation Threads */}
         {activeThreads.length > 0 && (
           <section className="space-y-3">
-            <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] flex items-center gap-2">
-              <Hash className="h-4 w-4 text-[#6B7280]" strokeWidth={1.6} />
+            <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
+              <Hash className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
               Active threads
             </h2>
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
               {activeThreads.map((thread) => {
                 const parentId = getThreadParentId(thread);
                 const parent = parentId ? convMap.get(parentId) : undefined;
@@ -83,26 +83,26 @@ export function ThreadsView({
                 return (
                   <div
                     key={thread.id}
-                    className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                    className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                   >
                     <button
                       type="button"
                       onClick={() => onOpenChat(thread.id)}
                       className="flex-1 min-w-0 flex items-center gap-3 text-left"
                     >
-                      <div className="h-9 w-9 rounded-lg bg-[#0284C7]/10 dark:bg-[#00F2FE]/12 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center shrink-0">
+                      <div className="h-9 w-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                         <Hash className="h-4 w-4" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                          <span className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                             {thread.title || 'Untitled thread'}
                           </span>
-                          <span className="text-[11px] font-mono tabular-nums text-[#6E7781] dark:text-[#8B949E] shrink-0">
+                          <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] dark:text-[var(--text-secondary)] shrink-0">
                             {formatSidebarTimestamp(thread.lastMessageAt || thread.createdAt)}
                           </span>
                         </div>
-                        <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate">
+                        <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
                           {parentDisplay ? `${parentDisplay.title} · ` : ''}
                           {thread.lastMessageText || 'No messages yet'}
                         </div>
@@ -116,8 +116,8 @@ export function ThreadsView({
                       }}
                       className={`h-7 px-2.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors shrink-0 ${
                         isFollowed
-                          ? 'bg-[#0284C7]/10 dark:bg-[#10B981]/15 text-[#0284C7] dark:text-[#00F2FE] hover:bg-[#0284C7]/20'
-                          : 'bg-[#F0F3F6] dark:bg-[#1F2937] text-[#57606A] dark:text-[#8B949E] hover:bg-[#E1E6EB] dark:hover:bg-[#253041]'
+                          ? 'bg-[var(--accent-soft)] dark:bg-[#10B981]/15 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90'
+                          : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
                       }`}
                     >
                       {isFollowed ? <Check className="h-3 w-3" /> : <Bell className="h-3 w-3" />}
@@ -133,18 +133,18 @@ export function ThreadsView({
         {/* Followed Chats, Groups & RSS Feeds */}
         {followedConversations.length > 0 && (
           <section className="space-y-3">
-            <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#0284C7] dark:text-[#00F2FE]" strokeWidth={1.6} />
+            <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
+              <Bell className="h-4 w-4 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" strokeWidth={1.6} />
               Following
             </h2>
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
               {followedConversations.map((conv) => {
                 const display = getConversationDisplay(conv, currentUserId, profilesMap);
                 const isRss = isRssConversation(conv);
                 return (
                   <div
                     key={conv.id}
-                    className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                    className="w-full px-4 py-3 flex items-center gap-3 hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                   >
                     <button
                       type="button"
@@ -165,14 +165,14 @@ export function ThreadsView({
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                          <span className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                             {display.title}
                           </span>
-                          <span className="text-[11px] font-mono tabular-nums text-[#6E7781] dark:text-[#8B949E] shrink-0">
+                          <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] dark:text-[var(--text-secondary)] shrink-0">
                             {formatSidebarTimestamp(conv.lastMessageAt || conv.createdAt)}
                           </span>
                         </div>
-                        <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate">
+                        <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
                           {isRss ? 'RSS Feed · ' : conv.type === 'group' ? 'Group · ' : ''}
                           {conv.lastMessageText || 'No messages yet'}
                         </div>
@@ -184,7 +184,7 @@ export function ThreadsView({
                         e.stopPropagation();
                         onToggleFollowThread(conv.id);
                       }}
-                      className="h-7 px-2.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors shrink-0 bg-[#0284C7]/10 dark:bg-[#10B981]/15 text-[#0284C7] dark:text-[#00F2FE] hover:bg-[#0284C7]/20"
+                      className="h-7 px-2.5 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors shrink-0 bg-[var(--accent-soft)] dark:bg-[#10B981]/15 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90"
                     >
                       <Check className="h-3 w-3" />
                       Following
@@ -198,16 +198,16 @@ export function ThreadsView({
 
         {/* Pinned Chats */}
         <section className="space-y-3">
-          <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] flex items-center gap-2">
-            <Pin className="h-4 w-4 text-[#6B7280]" strokeWidth={1.6} />
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
+            <Pin className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
             Pinned chats
           </h2>
           {pinnedConversations.length === 0 ? (
-            <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+            <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
               Pin any conversation from its info drawer to keep it here.
             </p>
           ) : (
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
               {pinnedConversations.map((conv) => {
                 const display = getConversationDisplay(conv, currentUserId, profilesMap);
                 return (
@@ -215,7 +215,7 @@ export function ThreadsView({
                     key={conv.id}
                     type="button"
                     onClick={() => onOpenChat(conv.id)}
-                    className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                    className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
                   >
                     <Avatar
                       name={display.title}
@@ -225,10 +225,10 @@ export function ThreadsView({
                       isGroup={conv.type === 'group'}
                     />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                      <div className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                         {display.title}
                       </div>
-                      <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate">
+                      <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
                         {conv.lastMessageText || 'No messages yet'}
                       </div>
                     </div>
@@ -241,34 +241,34 @@ export function ThreadsView({
 
         {/* Starred Messages */}
         <section className="space-y-3">
-          <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] flex items-center gap-2">
-            <Heart className="h-4 w-4 text-[#6B7280]" strokeWidth={1.6} />
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
+            <Heart className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
             Starred messages
           </h2>
           {starredMessages.length === 0 ? (
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-8 text-center">
-              <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-8 text-center">
+              <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                 Star messages inside any conversation to bookmark them here.
               </p>
             </div>
           ) : (
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
               {starredMessages.map((msg) => (
                 <button
                   key={msg.id}
                   type="button"
                   onClick={() => onJumpToMessage(msg.conversationId, msg.id)}
-                  className="w-full px-4 py-3.5 text-left hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors space-y-1"
+                  className="w-full px-4 py-3.5 text-left hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)] transition-colors space-y-1"
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs text-[#6E7781] dark:text-[#8B949E]">
-                    <span className="font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
+                    <span className="font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                       {msg.senderName}
                     </span>
                     <span className="font-mono tabular-nums shrink-0">
                       {formatSidebarTimestamp(msg.createdAt)}
                     </span>
                   </div>
-                  <p className="text-sm text-[#4B5563] dark:text-[#8B949E] line-clamp-2">
+                  <p className="text-sm text-[var(--text-secondary)] dark:text-[var(--text-secondary)] line-clamp-2">
                     {msg.deleted
                       ? 'This message was deleted'
                       : msg.text || msg.attachment?.name || (msg.type === 'audio' ? 'Voice message' : 'Photo')}
@@ -281,12 +281,12 @@ export function ThreadsView({
 
         {/* Shared Photos */}
         <section className="space-y-3">
-          <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] flex items-center gap-2">
-            <ImageIcon className="h-4 w-4 text-[#6B7280]" strokeWidth={1.6} />
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
+            <ImageIcon className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.6} />
             Shared photos
           </h2>
           {sharedPhotos.length === 0 ? (
-            <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+            <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
               Images shared inside chats will collect here.
             </p>
           ) : (
@@ -296,7 +296,7 @@ export function ThreadsView({
                   key={m.id}
                   type="button"
                   onClick={() => onPreviewImage(m.attachment!.url, m.attachment!.name)}
-                  className="aspect-square rounded-xl overflow-hidden bg-[#ECEEF1] dark:bg-[#161B22] hover:opacity-90 transition-opacity"
+                  className="aspect-square rounded-xl overflow-hidden bg-[var(--bg-elevated)] dark:bg-[var(--bg-surface)] hover:opacity-90 transition-opacity"
                 >
                   <img
                     src={m.attachment!.url}

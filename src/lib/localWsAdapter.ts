@@ -5,6 +5,7 @@ import type {
   MessageAttachment,
   ProfilePost,
   RealtimeCallbacks,
+  ScheduledMessage,
   UserStatus,
 } from '../types/chat';
 import type { AuthBootstrapResult, ChatAdapter, SendMessageInput } from './chatAdapter';
@@ -168,6 +169,10 @@ export function createLocalWsAdapter(): ChatAdapter {
           callbacks?.onStatusUpsert?.(msg.payload as UserStatus);
         } else if (msg.type === 'status:deleted' && msg.payload?.statusId) {
           callbacks?.onStatusDelete?.(String(msg.payload.statusId));
+        } else if (msg.type === 'scheduled:upserted' && msg.payload) {
+          callbacks?.onScheduledUpsert?.(msg.payload as ScheduledMessage);
+        } else if (msg.type === 'scheduled:deleted' && msg.payload?.scheduledId) {
+          callbacks?.onScheduledDelete?.(String(msg.payload.scheduledId));
         }
       };
     });
@@ -332,6 +337,8 @@ export function createLocalWsAdapter(): ChatAdapter {
         replyPreview: input.replyPreview,
         replySenderName: input.replySenderName,
         deleteAfterViewing: input.deleteAfterViewing,
+        forwarded: input.forwarded,
+        forwardedFromName: input.forwardedFromName,
       });
     },
 
@@ -349,6 +356,35 @@ export function createLocalWsAdapter(): ChatAdapter {
 
     async toggleStar(messageId) {
       sendPacket('message:star', { messageId });
+    },
+
+    async togglePinMessage(messageId) {
+      sendPacket('message:pin', { messageId });
+    },
+
+    async votePoll(messageId, optionId) {
+      sendPacket('message:poll-vote', { messageId, optionId });
+    },
+
+    async closePoll(messageId) {
+      sendPacket('message:poll-close', { messageId });
+    },
+
+    async listScheduledMessages() {
+      const res = await request<{ scheduledMessages: ScheduledMessage[] }>('scheduled:list', {});
+      return res.scheduledMessages || [];
+    },
+
+    async createScheduledMessage(input) {
+      return request<ScheduledMessage>('scheduled:create', input);
+    },
+
+    async cancelScheduledMessage(scheduledId) {
+      await request<{ ok: boolean }>('scheduled:cancel', { scheduledId });
+    },
+
+    async sendScheduledNow(scheduledId) {
+      return request<ChatMessage | null>('scheduled:send-now', { scheduledId });
     },
 
     async markConversationRead(conversationId) {

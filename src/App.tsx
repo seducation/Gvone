@@ -4,12 +4,16 @@ import { AppwriteSetupModal } from './components/AppwriteSetupModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ChatThread } from './components/ChatThread';
 import { FloatingBottomNav, type NavTab } from './components/FloatingBottomNav';
+import { ForwardMessageModal, type ForwardTarget } from './components/ForwardMessageModal';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { HomeView } from './components/HomeView';
 import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
 import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
+import { PollComposerModal } from './components/PollComposerModal';
 import { PostModal } from './components/PostModal';
 import { ProfileView } from './components/ProfileView';
+import { ScheduleMessageModal } from './components/ScheduleMessageModal';
 import { Sidebar } from './components/Sidebar';
 import { SnapModal } from './components/SnapModal';
 import { StatusComposerModal } from './components/StatusComposerModal';
@@ -26,11 +30,15 @@ import {
   isBotConversation,
   isRssConversation,
   loadAppwriteConfig,
-  loadStoredTheme,
   makeThreadDirectKey,
-  saveStoredTheme,
   serializeBotConfig,
 } from './lib/appwriteConfig';
+import {
+  applyThemeToDocument,
+  loadStoredThemeId,
+  saveStoredThemeId,
+  type ThemeId,
+} from './lib/themes';
 import {
   fetchMcpTools,
   isBotKeyRemembered,
@@ -58,7 +66,9 @@ import type {
   ChatMessage,
   ChatUser,
   McpToolSummary,
+  PollMeta,
   ProfilePost,
+  ScheduledMessage,
   StatusBgKey,
   TransportMode,
   TypingState,
@@ -70,7 +80,7 @@ function generateClientId(): string {
 }
 
 export default function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadStoredTheme());
+  const [themeId, setThemeId] = useState<ThemeId>(() => loadStoredThemeId());
   const [config, setConfig] = useState<AppwriteConfig>(() => loadAppwriteConfig());
   const appwriteReady = isAppwriteConfigured(config);
   const [mode, setMode] = useState<TransportMode>(() => (isAppwriteConfigured(loadAppwriteConfig()) ? 'appwrite' : 'local'));
@@ -95,6 +105,12 @@ export default function App() {
   const [statuses, setStatuses] = useState<UserStatus[]>([]);
   const [statusComposerOpen, setStatusComposerOpen] = useState(false);
   const [statusViewerAuthorId, setStatusViewerAuthorId] = useState<string | null>(null);
+  const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>([]);
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [scheduleInitialText, setScheduleInitialText] = useState('');
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
   const [savedProfiles, setSavedProfiles] = useState<SavedProfileEntry[]>(() => loadSavedProfiles(mode));
   const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [authPrefill, setAuthPrefill] = useState<{ email?: string; phone?: string; name?: string } | null>(null);
@@ -192,13 +208,11 @@ export default function App() {
     }, 3200);
   }, []);
 
-  // Sync dark class onto <html>
+  // Sync selected theme onto <html>
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') root.classList.add('dark');
-    else root.classList.remove('dark');
-    saveStoredTheme(theme);
-  }, [theme]);
+    applyThemeToDocument(themeId);
+    saveStoredThemeId(themeId);
+  }, [themeId]);
 
   useEffect(() => {
     setSavedProfiles(loadSavedProfiles(mode));
@@ -222,12 +236,36 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  // Global Cmd/Ctrl+K shortcut to open Global Search
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!currentUserRef.current) return;
+        e.preventDefault();
+        setGlobalSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
+  }, []);
+
   const applyBootstrap = useCallback(
-    (data: { user: ChatUser; profiles: ChatUser[]; conversations: ChatConversation[]; messages: ChatMessage[] }) => {
+    (data: {
+      user: ChatUser;
+      profiles: ChatUser[];
+      conversations: ChatConversation[];
+      messages: ChatMessage[];
+      scheduledMessages?: ScheduledMessage[];
+    }) => {
       setCurrentUser(data.user);
       setProfiles(data.profiles);
       setConversations(data.conversations);
       setMessages(data.messages);
+      setScheduledMessages(
+        Array.isArray(data.scheduledMessages)
+          ? [...data.scheduledMessages].sort((a, b) => a.sendAt.localeCompare(b.sendAt))
+          : []
+      );
       setAuthPrefill(null);
       setSavedProfiles(rememberProfile(data.user, mode));
       const localKey = `relay_followed_threads_${mode}_${data.user.id}`;
@@ -370,6 +408,16 @@ export default function App() {
         onStatusDelete: (statusId) => {
           setStatuses((prev) => prev.filter((s) => s.id !== statusId));
         },
+        onScheduledUpsert: (item) => {
+          setScheduledMessages((prev) => {
+            const exists = prev.some((s) => s.id === item.id);
+            const next = exists ? prev.map((s) => (s.id === item.id ? item : s)) : [...prev, item];
+            return next.sort((a, b) => a.sendAt.localeCompare(b.sendAt));
+          });
+        },
+        onScheduledDelete: (scheduledId) => {
+          setScheduledMessages((prev) => prev.filter((s) => s.id !== scheduledId));
+        },
       });
 
       setBooting(true);
@@ -386,6 +434,7 @@ export default function App() {
             setProfilePosts([]);
             setActivePostModalId(null);
             setStatuses([]);
+            setScheduledMessages([]);
             setStatusViewerAuthorId(null);
             setStatusComposerOpen(false);
             setActiveConversationId(null);
@@ -436,6 +485,8 @@ export default function App() {
         !m.attachment?.snap?.isSnap &&
         !m.attachment?.rss?.isRss &&
         !m.attachment?.bot?.isBot &&
+        !m.attachment?.poll?.isPoll &&
+        !m.pinned &&
         m.deleteAfterViewing !== false &&
         !m.starredBy.includes(userId) &&
         !(m.expiredBy || []).includes(userId) &&
@@ -589,6 +640,16 @@ export default function App() {
     [messages, activeConversationId]
   );
 
+  const activeScheduledMessages = useMemo(
+    () =>
+      activeConversationId
+        ? scheduledMessages
+            .filter((s) => s.conversationId === activeConversationId)
+            .sort((a, b) => a.sendAt.localeCompare(b.sendAt))
+        : [],
+    [scheduledMessages, activeConversationId]
+  );
+
   const activeHeaderSnapStatus = useMemo<'unopened' | 'replay' | 'sent' | null>(() => {
     if (!activeConversationId || !currentUser) return null;
     let status: 'unopened' | 'replay' | 'sent' | null = null;
@@ -726,6 +787,11 @@ export default function App() {
     setProfilePosts([]);
     setActivePostModalId(null);
     setStatuses([]);
+    setScheduledMessages([]);
+    setPollModalOpen(false);
+    setScheduleModalOpen(false);
+    setGlobalSearchOpen(false);
+    setForwardingMessage(null);
     setStatusViewerAuthorId(null);
     setStatusComposerOpen(false);
   };
@@ -1462,11 +1528,19 @@ export default function App() {
     [snapModal.conversationId, showToast]
   );
 
-  const handleSendText = async (text: string, replyTo?: ChatMessage) => {
+  const handleSendText = async (
+    text: string,
+    replyTo?: ChatMessage,
+    deleteAfterViewingOverride?: boolean
+  ) => {
     if (!adapterRef.current || !currentUser || !activeConversationId) return;
     const activeConvObj = conversations.find((c) => c.id === activeConversationId) || null;
     const isBotChat = Boolean(activeConvObj && isBotConversation(activeConvObj));
-    const shouldDeleteAfterViewing = isBotChat ? false : !keepChatsMap[activeConversationId];
+    const shouldDeleteAfterViewing = isBotChat
+      ? false
+      : deleteAfterViewingOverride !== undefined
+      ? deleteAfterViewingOverride
+      : !keepChatsMap[activeConversationId];
     const clientId = generateClientId();
     const optimistic: ChatMessage = {
       id: clientId,
@@ -1538,6 +1612,219 @@ export default function App() {
     );
   };
 
+  const handlePinMessage = useCallback(
+    async (message: ChatMessage) => {
+      const adapter = adapterRef.current;
+      if (!adapter?.togglePinMessage) {
+        showToast('Pinning messages is not available right now.');
+        return;
+      }
+      const nextPinned = !message.pinned;
+      try {
+        await adapter.togglePinMessage(message.id);
+        showToast(nextPinned ? 'Message pinned.' : 'Message unpinned.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update pin.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreatePoll = useCallback(
+    async (poll: PollMeta) => {
+      if (!adapterRef.current || !currentUser || !activeConversationId) return;
+      const clientId = generateClientId();
+      const confirmed = await adapterRef.current.sendMessage({
+        id: clientId,
+        conversationId: activeConversationId,
+        text: poll.question,
+        type: 'text',
+        deleteAfterViewing: false,
+        attachment: {
+          id: generateClientId(),
+          name: poll.question,
+          mimeType: 'application/json',
+          size: 0,
+          url: '',
+          poll,
+        },
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+      );
+      showToast('Poll sent.');
+    },
+    [currentUser, activeConversationId, showToast]
+  );
+
+  const handleVotePoll = useCallback(
+    async (messageId: string, optionId: string) => {
+      const adapter = adapterRef.current;
+      if (!adapter?.votePoll) {
+        showToast('Voting on polls is not available right now.');
+        return;
+      }
+      try {
+        await adapter.votePoll(messageId, optionId);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not record vote.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleClosePoll = useCallback(
+    async (messageId: string) => {
+      const adapter = adapterRef.current;
+      if (!adapter?.closePoll) {
+        showToast('Closing polls is not available right now.');
+        return;
+      }
+      try {
+        await adapter.closePoll(messageId);
+        showToast('Poll closed.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not close poll.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleScheduleMessage = useCallback(
+    async (text: string, sendAtIso: string) => {
+      const adapter = adapterRef.current;
+      if (!adapter?.createScheduledMessage || !activeConversationId) {
+        throw new Error('Scheduled messages are available in Relay local server mode.');
+      }
+      const created = await adapter.createScheduledMessage({
+        conversationId: activeConversationId,
+        text,
+        sendAt: sendAtIso,
+      });
+      setScheduledMessages((prev) => {
+        const exists = prev.some((s) => s.id === created.id);
+        const next = exists ? prev.map((s) => (s.id === created.id ? created : s)) : [...prev, created];
+        return next.sort((a, b) => a.sendAt.localeCompare(b.sendAt));
+      });
+      showToast('Message scheduled.');
+    },
+    [activeConversationId, showToast]
+  );
+
+  const handleCancelScheduled = useCallback(
+    async (scheduledId: string) => {
+      const adapter = adapterRef.current;
+      if (!adapter?.cancelScheduledMessage) return;
+      try {
+        await adapter.cancelScheduledMessage(scheduledId);
+        setScheduledMessages((prev) => prev.filter((s) => s.id !== scheduledId));
+        showToast('Scheduled message canceled.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not cancel scheduled message.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleSendScheduledNow = useCallback(
+    async (scheduledId: string) => {
+      const adapter = adapterRef.current;
+      if (!adapter?.sendScheduledNow) return;
+      try {
+        const sent = await adapter.sendScheduledNow(scheduledId);
+        setScheduledMessages((prev) => prev.filter((s) => s.id !== scheduledId));
+        if (sent) {
+          setMessages((prev) =>
+            prev.some((m) => m.id === sent.id) ? prev : [...prev, { ...sent, pending: false }]
+          );
+        }
+        showToast('Scheduled message sent.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not send scheduled message.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleForwardMessage = useCallback(
+    async (sourceMsg: ChatMessage, targets: ForwardTarget[], note: string) => {
+      const adapter = adapterRef.current;
+      const myUser = currentUserRef.current;
+      if (!adapter || !myUser) return;
+      if (sourceMsg.deleted || sourceMsg.attachment?.snap?.isSnap) {
+        throw new Error('This message cannot be forwarded.');
+      }
+      const trimmedTargets = targets.slice(0, 5);
+      const sourcePoll = sourceMsg.attachment?.poll?.isPoll ? sourceMsg.attachment.poll : null;
+      const clonedAttachment = sourceMsg.attachment
+        ? {
+            ...sourceMsg.attachment,
+            id: generateClientId(),
+            poll: sourcePoll
+              ? {
+                  isPoll: true as const,
+                  question: sourcePoll.question,
+                  allowMultiple: sourcePoll.allowMultiple,
+                  closed: false,
+                  options: sourcePoll.options.map((opt) => ({
+                    id: crypto.randomUUID().slice(0, 12),
+                    text: opt.text,
+                    votes: [],
+                  })),
+                }
+              : undefined,
+            snap: undefined,
+          }
+        : undefined;
+
+      let sentCount = 0;
+      const originName = sourceMsg.forwardedFromName || sourceMsg.senderName;
+      for (const target of trimmedTargets) {
+        let convId = target.id;
+        if (target.kind === 'user') {
+          const conv = await adapter.ensureDirectConversation(target.id);
+          setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+          convId = conv.id;
+        }
+        if (note) {
+          const noteMsg = await adapter.sendMessage({
+            id: generateClientId(),
+            conversationId: convId,
+            text: note,
+            type: 'text',
+            deleteAfterViewing: false,
+          });
+          setMessages((prev) =>
+            prev.some((m) => m.id === noteMsg.id) ? prev : [...prev, { ...noteMsg, pending: false }]
+          );
+        }
+        const confirmed = await adapter.sendMessage({
+          id: generateClientId(),
+          conversationId: convId,
+          text: sourcePoll ? sourcePoll.question : sourceMsg.text,
+          type: sourceMsg.type,
+          attachment: clonedAttachment
+            ? { ...clonedAttachment, id: generateClientId() }
+            : undefined,
+          deleteAfterViewing: false,
+          forwarded: true,
+          forwardedFromName: originName,
+        });
+        setMessages((prev) =>
+          prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+        );
+        sentCount += 1;
+      }
+
+      showToast(
+        sentCount === 1
+          ? `Forwarded to ${trimmedTargets[0].label}.`
+          : `Forwarded to ${sentCount} chats.`
+      );
+    },
+    [showToast]
+  );
+
   const handleJumpToMessage = useCallback(
     (conversationIdOrMessageId: string, maybeMessageId?: string) => {
       const convId = maybeMessageId ? conversationIdOrMessageId : activeConversationId;
@@ -1566,9 +1853,9 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="h-dvh w-screen flex flex-col items-center justify-center bg-[#F6F8FA] dark:bg-[#0D1117] gap-3">
-        <Loader2 className="h-6 w-6 animate-spin text-[#0284C7] dark:text-[#00F2FE]" />
-        <p className="text-xs text-[#667781] dark:text-[#8B949E]">Loading Relay...</p>
+      <div className="h-dvh w-screen flex flex-col items-center justify-center bg-[var(--bg-canvas)] gap-3">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
+        <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">Loading Relay...</p>
       </div>
     );
   }
@@ -1580,7 +1867,7 @@ export default function App() {
           mode={mode}
           config={config}
           appwriteReady={appwriteReady}
-          theme={theme}
+          themeId={themeId}
           prefill={authPrefill}
           savedProfiles={savedProfiles}
           onSelectSavedProfile={(profile) => {
@@ -1594,7 +1881,7 @@ export default function App() {
               });
             }
           }}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+          onSelectTheme={setThemeId}
           onOpenSetup={() => setSetupOpen(true)}
           onSwitchMode={(m) => setMode(m)}
           onRequestPhoneOtp={handleRequestPhoneOtp}
@@ -1604,11 +1891,11 @@ export default function App() {
           onSignUp={handleSignUp}
         />
       ) : (
-        <div className="h-dvh w-screen overflow-hidden relative bg-[#F6F8FA] dark:bg-[#0D1117]">
+        <div className="h-dvh w-screen overflow-hidden relative bg-[var(--bg-canvas)]">
           {activeTab === 'home' && (
             <HomeView
               currentUser={currentUser}
-              theme={theme}
+              themeId={themeId}
               conversations={conversations}
               messages={messages}
               profiles={profiles}
@@ -1630,7 +1917,7 @@ export default function App() {
               onGoToProfile={() => setActiveTab('profile')}
               onOpenNewChat={() => setNewChatOpen(true)}
               onOpenSetup={() => setSetupOpen(true)}
-              onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              onSelectTheme={setThemeId}
               onOpenPost={(post) => setActivePostModalId(post.id)}
               onToggleLikePost={handleToggleLikePost}
               onCreatePost={handleCreatePost}
@@ -1662,13 +1949,13 @@ export default function App() {
               user={currentUser}
               mode={mode}
               projectId={config.projectId}
-              theme={theme}
+              themeId={themeId}
               posts={profilePosts}
               followingCount={activeFollowingCount}
               contactsCount={contactsCount}
               savedProfiles={savedProfiles}
               switchingProfileId={switchingProfileId}
-              onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              onSelectTheme={setThemeId}
               onUpdateProfile={handleUpdateProfile}
               onCreatePost={handleCreatePost}
               onOpenPost={(post) => setActivePostModalId(post.id)}
@@ -1683,9 +1970,9 @@ export default function App() {
 
           {activeTab === 'chat' && (
             <div
-              className={`h-full w-full flex bg-[#F6F8FA] dark:bg-[#0D1117] ${
-                activeConversationId ? 'md:pb-24' : 'pb-24'
-              } ${isResizingSidebar ? 'select-none cursor-col-resize' : ''}`}
+              className={`h-full w-full flex bg-[var(--bg-canvas)] ${
+                isResizingSidebar ? 'select-none cursor-col-resize' : ''
+              }`}
             >
               {/* Resizable Sidebar (hidden on mobile when a chat is open) */}
               <div
@@ -1697,7 +1984,7 @@ export default function App() {
                   mode={mode}
                   projectId={config.projectId}
                   connected={connected}
-                  theme={theme}
+                  themeId={themeId}
                   conversations={conversations}
                   messages={messages}
                   profilesMap={profilesMap}
@@ -1706,12 +1993,14 @@ export default function App() {
                   starredMessages={starredMessages}
                   savedProfiles={savedProfiles}
                   switchingProfileId={switchingProfileId}
+                  followedThreadIds={followedThreadSet}
+                  onToggleFollowThread={handleToggleFollowThread}
                   onSelectConversation={(id) => {
                     setActiveConversationId(id);
                     setInfoOpen(false);
                   }}
                   onOpenNewChat={() => setNewChatOpen(true)}
-                  onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                  onSelectTheme={setThemeId}
                   onOpenSetup={() => setSetupOpen(true)}
                   onUpdateProfile={handleUpdateProfile}
                   onSwitchProfile={handleSwitchProfile}
@@ -1719,6 +2008,7 @@ export default function App() {
                   onRemoveSavedProfile={handleRemoveSavedProfile}
                   onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
                   onSnapProfile={handleOpenSnapForConversation}
+                  onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
                   onSignOut={handleSignOut}
                 />
                 {/* Desktop resize handle */}
@@ -1729,8 +2019,8 @@ export default function App() {
                   onMouseDown={startSidebarResize}
                   className={`hidden md:block absolute top-0 right-0 bottom-0 w-1 cursor-col-resize z-20 transition-colors ${
                     isResizingSidebar
-                      ? 'bg-[#0284C7] dark:bg-[#00F2FE]'
-                      : 'bg-transparent hover:bg-[#0284C7]/50 dark:hover:bg-[#00F2FE]/50'
+                      ? 'bg-[var(--accent-primary)]'
+                      : 'bg-transparent hover:bg-[var(--accent-primary)]/50'
                   }`}
                 />
               </div>
@@ -1853,6 +2143,20 @@ export default function App() {
                     setInfoInitialTab('settings');
                     setInfoOpen(true);
                   }}
+                  onPinMessage={handlePinMessage}
+                  onVotePoll={handleVotePoll}
+                  onClosePoll={handleClosePoll}
+                  onOpenPollModal={() => setPollModalOpen(true)}
+                  onOpenScheduleModal={(draftText) => {
+                    if (!adapterRef.current?.createScheduledMessage) {
+                      showToast('Scheduled messages are available in Relay local server mode.');
+                      return;
+                    }
+                    setScheduleInitialText(draftText);
+                    setScheduleModalOpen(true);
+                  }}
+                  scheduledCountInChat={activeScheduledMessages.length}
+                  onForwardMessage={(msg) => setForwardingMessage(msg)}
                 />
 
                 <ThreadsDrawer
@@ -2049,6 +2353,47 @@ export default function App() {
         onAddStatus={() => setStatusComposerOpen(true)}
       />
 
+      <PollComposerModal
+        open={pollModalOpen && Boolean(currentUser && activeConversationId)}
+        onClose={() => setPollModalOpen(false)}
+        onCreatePoll={handleCreatePoll}
+      />
+
+      <ScheduleMessageModal
+        open={scheduleModalOpen && Boolean(currentUser && activeConversationId)}
+        initialText={scheduleInitialText}
+        scheduledMessages={activeScheduledMessages}
+        onClose={() => setScheduleModalOpen(false)}
+        onSchedule={handleScheduleMessage}
+        onCancelScheduled={handleCancelScheduled}
+        onSendNow={handleSendScheduledNow}
+      />
+
+      <GlobalSearchModal
+        open={globalSearchOpen && Boolean(currentUser)}
+        currentUserId={currentUser?.id || ''}
+        conversations={conversations}
+        messages={messages}
+        profilesMap={profilesMap}
+        onClose={() => setGlobalSearchOpen(false)}
+        onSelectConversation={(convId) => {
+          setActiveConversationId(convId);
+          setInfoOpen(false);
+          setActiveTab('chat');
+        }}
+        onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
+      />
+
+      <ForwardMessageModal
+        message={currentUser ? forwardingMessage : null}
+        currentUserId={currentUser?.id || ''}
+        conversations={conversations}
+        profiles={profiles}
+        profilesMap={profilesMap}
+        onClose={() => setForwardingMessage(null)}
+        onForward={handleForwardMessage}
+      />
+
       {(() => {
         const snapConv = snapModal.conversationId
           ? conversations.find((c) => c.id === snapModal.conversationId) || null
@@ -2126,7 +2471,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="toast-enter fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#0D1117]/95 dark:bg-[#1F2937]/95 backdrop-blur-md text-[#F0F6FC] text-xs font-medium shadow-[0_8px_24px_rgba(0,0,0,0.35)] border border-white/10"
+          className="toast-enter fixed bottom-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#0D1117]/95 dark:bg-[var(--bg-elevated)]/95 backdrop-blur-md text-[#F0F6FC] text-xs font-medium shadow-[0_8px_24px_rgba(0,0,0,0.35)] border border-white/10"
         >
           {toast}
         </div>

@@ -76,6 +76,20 @@ interface StoredBotMeta {
   isError?: boolean;
 }
 
+interface StoredPollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+interface StoredPollMeta {
+  isPoll: true;
+  question: string;
+  options: StoredPollOption[];
+  allowMultiple: boolean;
+  closed?: boolean;
+}
+
 interface StoredAttachment {
   id: string;
   name: string;
@@ -86,6 +100,7 @@ interface StoredAttachment {
   snap?: StoredSnapMeta;
   rss?: StoredRssMeta;
   bot?: StoredBotMeta;
+  poll?: StoredPollMeta;
 }
 
 interface StoredMessage {
@@ -106,6 +121,23 @@ interface StoredMessage {
   deleted: boolean;
   deleteAfterViewing?: boolean;
   expiredBy?: string[];
+  pinned?: boolean;
+  pinnedBy?: string;
+  pinnedAt?: string;
+  forwarded?: boolean;
+  forwardedFromName?: string;
+  createdAt: string;
+}
+
+interface StoredScheduledMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  sendAt: string;
+  deleteAfterViewing?: boolean;
+  poll?: StoredPollMeta;
   createdAt: string;
 }
 
@@ -138,6 +170,7 @@ interface StoreState {
   messages: StoredMessage[];
   posts: StoredPost[];
   statuses: StoredStatus[];
+  scheduledMessages: StoredScheduledMessage[];
 }
 
 function loadStore(): StoreState {
@@ -150,12 +183,13 @@ function loadStore(): StoreState {
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
         posts: Array.isArray(parsed.posts) ? parsed.posts : [],
         statuses: Array.isArray(parsed.statuses) ? parsed.statuses : [],
+        scheduledMessages: Array.isArray(parsed.scheduledMessages) ? parsed.scheduledMessages : [],
       };
     }
   } catch (err) {
     console.error('Failed to read relay store, starting fresh:', err);
   }
-  return { users: [], conversations: [], messages: [], posts: [], statuses: [] };
+  return { users: [], conversations: [], messages: [], posts: [], statuses: [], scheduledMessages: [] };
 }
 
 const store = loadStore();
@@ -242,10 +276,42 @@ function computeMessagePreview(msg: { type: string; text: string; attachment?: S
   if (msg.attachment?.bot?.isBot) {
     return msg.text.slice(0, 120) || `${msg.attachment.bot.botName} replied`;
   }
+  if (msg.attachment?.poll?.isPoll) {
+    return `Poll: ${msg.attachment.poll.question}`.slice(0, 120);
+  }
   if (msg.type === 'image') return msg.text ? `Photo · ${msg.text}` : 'Photo';
   if (msg.type === 'audio') return 'Voice message';
   if (msg.type === 'file') return msg.attachment?.name || 'Document';
   return msg.text;
+}
+
+function sanitizePollInput(raw: any): StoredPollMeta | undefined {
+  if (!raw || !raw.isPoll) return undefined;
+  const question = sanitizeText(raw.question, 240);
+  const rawOptions = Array.isArray(raw.options) ? raw.options : [];
+  if (!question || rawOptions.length < 2) return undefined;
+  const seen = new Set<string>();
+  const options: StoredPollOption[] = [];
+  for (const opt of rawOptions.slice(0, 10)) {
+    const text = sanitizeText(opt?.text, 120);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    options.push({
+      id: sanitizeText(opt?.id, 40) || crypto.randomUUID().slice(0, 12),
+      text,
+      votes: [],
+    });
+  }
+  if (options.length < 2) return undefined;
+  return {
+    isPoll: true,
+    question,
+    options,
+    allowMultiple: Boolean(raw.allowMultiple),
+    closed: false,
+  };
 }
 
 const ALLOWED_MIME_PREFIXES = ['image/', 'audio/', 'video/', 'application/pdf', 'text/plain', 'application/zip', 'application/vnd.openxmlformats'];
@@ -1026,6 +1092,75 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
+  function dispatchScheduledMessage(item: StoredScheduledMessage): StoredMessage | null {
+    const conv = store.conversations.find((c) => c.id === item.conversationId);
+    if (!conv || !conv.participantIds.includes(item.senderId)) return null;
+    if (store.messages.some((m) => m.id === item.id)) {
+      return store.messages.find((m) => m.id === item.id) || null;
+    }
+    const now = new Date().toISOString();
+    const othersOnline = conv.participantIds.some((pid) => pid !== item.senderId && isUserOnline(pid));
+    const attachment: StoredAttachment | undefined = item.poll
+      ? {
+          id: crypto.randomUUID().slice(0, 16),
+          name: item.poll.question.slice(0, 120),
+          mimeType: 'application/json',
+          size: 0,
+          url: '',
+          poll: item.poll,
+        }
+      : undefined;
+    const message: StoredMessage = {
+      id: item.id,
+      conversationId: conv.id,
+      senderId: item.senderId,
+      senderName: item.senderName,
+      text: item.poll ? item.poll.question : item.text,
+      type: 'text',
+      attachment,
+      reactions: {},
+      readBy: [item.senderId],
+      starredBy: [],
+      edited: false,
+      deleted: false,
+      deleteAfterViewing: item.poll ? false : item.deleteAfterViewing !== false,
+      expiredBy: [],
+      createdAt: now,
+    };
+    store.messages.push(message);
+    conv.lastMessageText = computeMessagePreview(message);
+    conv.lastMessageSenderId = item.senderId;
+    conv.lastMessageAt = now;
+    conv.lastMessageStatus = othersOnline ? 'delivered' : 'sent';
+    broadcastToParticipants(conv.participantIds, {
+      type: 'message:created',
+      payload: message,
+    });
+    broadcastToParticipants(conv.participantIds, {
+      type: 'conversation:upserted',
+      payload: conv,
+    });
+    broadcastToParticipants([item.senderId], {
+      type: 'scheduled:deleted',
+      payload: { scheduledId: item.id },
+    });
+    return message;
+  }
+
+  const schedulerTimer = setInterval(() => {
+    if (store.scheduledMessages.length === 0) return;
+    const nowMs = Date.now();
+    const due = store.scheduledMessages.filter((sm) => new Date(sm.sendAt).getTime() <= nowMs);
+    if (due.length === 0) return;
+    const dueIds = new Set(due.map((sm) => sm.id));
+    store.scheduledMessages = store.scheduledMessages.filter((sm) => !dueIds.has(sm.id));
+    for (const item of due) {
+      dispatchScheduledMessage(item);
+    }
+    scheduleSave();
+  }, 2000);
+  schedulerTimer.unref?.();
+
   wss.on('connection', (ws) => {
     ws.on('message', (raw) => {
       let msg: { type: string; requestId?: string; payload?: Record<string, any> };
@@ -1123,11 +1258,16 @@ async function startServer() {
         const conversationIds = new Set(userConversations.map((c) => c.id));
         const userMessages = store.messages.filter((m) => conversationIds.has(m.conversationId));
 
+        const userScheduled = store.scheduledMessages
+          .filter((sm) => sm.senderId === user!.id)
+          .sort((a, b) => a.sendAt.localeCompare(b.sendAt));
+
         reply('auth:ready', {
           user: publicUser(user),
           profiles: store.users.map(publicUser),
           conversations: userConversations,
           messages: userMessages,
+          scheduledMessages: userScheduled,
         });
 
         broadcastAll({
@@ -1462,11 +1602,12 @@ async function startServer() {
                 isError: Boolean(rawBot.isError),
               }
             : undefined;
+        const pollMeta = sanitizePollInput(payload.attachment?.poll);
         const attachment: StoredAttachment | undefined =
-          payload.attachment && (typeof payload.attachment.url === 'string' || rssMeta || botMeta)
+          payload.attachment && (typeof payload.attachment.url === 'string' || rssMeta || botMeta || pollMeta)
             ? {
                 id: sanitizeText(payload.attachment.id, 80) || crypto.randomUUID(),
-                name: sanitizeText(payload.attachment.name, 140) || 'Attachment',
+                name: sanitizeText(payload.attachment.name, 140) || (pollMeta ? pollMeta.question : 'Attachment'),
                 mimeType: sanitizeText(payload.attachment.mimeType, 100) || 'application/octet-stream',
                 size: Number(payload.attachment.size) || 0,
                 url: sanitizeText(payload.attachment.url, 500),
@@ -1474,6 +1615,7 @@ async function startServer() {
                 snap: snapMeta,
                 rss: rssMeta,
                 bot: botMeta,
+                poll: pollMeta,
               }
             : undefined;
 
@@ -1482,7 +1624,7 @@ async function startServer() {
         const now = new Date().toISOString();
         const othersOnline = conv.participantIds.some((pid) => pid !== currentUser.id && isUserOnline(pid));
         const deleteAfterViewing =
-          rssMeta || botMeta
+          rssMeta || botMeta || pollMeta
             ? false
             : msgType === 'text'
               ? payload.deleteAfterViewing !== false
@@ -1492,7 +1634,7 @@ async function startServer() {
           conversationId: conv.id,
           senderId: currentUser.id,
           senderName: rssMeta ? rssMeta.sourceName : botMeta ? botMeta.botName : currentUser.name,
-          text,
+          text: pollMeta ? pollMeta.question : text,
           type: msgType,
           attachment,
           replyToId: sanitizeText(payload.replyToId, 80) || undefined,
@@ -1505,6 +1647,8 @@ async function startServer() {
           deleted: false,
           deleteAfterViewing,
           expiredBy: [],
+          forwarded: payload.forwarded ? true : undefined,
+          forwardedFromName: payload.forwarded ? sanitizeText(payload.forwardedFromName, 80) || undefined : undefined,
           createdAt: now,
         };
 
@@ -1599,6 +1743,145 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'message:pin') {
+        const message = store.messages.find((m) => m.id === payload.messageId);
+        if (!message || message.deleted) return;
+        const conv = store.conversations.find((c) => c.id === message.conversationId);
+        if (!conv || !conv.participantIds.includes(currentUser.id)) return;
+        const nextPinned = !message.pinned;
+        message.pinned = nextPinned;
+        message.pinnedBy = nextPinned ? currentUser.id : undefined;
+        message.pinnedAt = nextPinned ? new Date().toISOString() : undefined;
+        if (nextPinned) {
+          message.deleteAfterViewing = false;
+        }
+        scheduleSave();
+        broadcastToParticipants(conv.participantIds, { type: 'message:updated', payload: message });
+        return;
+      }
+
+      if (msg.type === 'message:poll-vote') {
+        const message = store.messages.find((m) => m.id === payload.messageId);
+        if (!message || message.deleted || !message.attachment?.poll?.isPoll) return;
+        const conv = store.conversations.find((c) => c.id === message.conversationId);
+        if (!conv || !conv.participantIds.includes(currentUser.id)) return;
+        const poll = message.attachment.poll;
+        if (poll.closed) return;
+        const optionId = sanitizeText(payload.optionId, 40);
+        const target = poll.options.find((o) => o.id === optionId);
+        if (!target) return;
+        const alreadyVoted = target.votes.includes(currentUser.id);
+        if (poll.allowMultiple) {
+          target.votes = alreadyVoted
+            ? target.votes.filter((uid) => uid !== currentUser.id)
+            : [...target.votes, currentUser.id];
+        } else {
+          for (const opt of poll.options) {
+            opt.votes = opt.votes.filter((uid) => uid !== currentUser.id);
+          }
+          if (!alreadyVoted) {
+            target.votes.push(currentUser.id);
+          }
+        }
+        scheduleSave();
+        broadcastToParticipants(conv.participantIds, { type: 'message:updated', payload: message });
+        return;
+      }
+
+      if (msg.type === 'message:poll-close') {
+        const message = store.messages.find((m) => m.id === payload.messageId);
+        if (!message || message.deleted || !message.attachment?.poll?.isPoll) return;
+        if (message.senderId !== currentUser.id) {
+          reply('error', { message: 'Only the poll creator can close this poll.' });
+          return;
+        }
+        const conv = store.conversations.find((c) => c.id === message.conversationId);
+        if (!conv || !conv.participantIds.includes(currentUser.id)) return;
+        message.attachment.poll.closed = true;
+        scheduleSave();
+        broadcastToParticipants(conv.participantIds, { type: 'message:updated', payload: message });
+        return;
+      }
+
+      if (msg.type === 'scheduled:list') {
+        const items = store.scheduledMessages
+          .filter((sm) => sm.senderId === currentUser.id)
+          .sort((a, b) => a.sendAt.localeCompare(b.sendAt));
+        reply('scheduled:list', { scheduledMessages: items });
+        return;
+      }
+
+      if (msg.type === 'scheduled:create') {
+        const conv = store.conversations.find((c) => c.id === payload.conversationId);
+        if (!conv || !conv.participantIds.includes(currentUser.id)) {
+          reply('error', { message: 'Conversation not found.' });
+          return;
+        }
+        const mineCount = store.scheduledMessages.filter((sm) => sm.senderId === currentUser.id).length;
+        if (mineCount >= 50) {
+          reply('error', { message: 'Maximum of 50 scheduled messages reached.' });
+          return;
+        }
+        const sendAtRaw = typeof payload.sendAt === 'string' ? payload.sendAt : '';
+        const sendAtMs = new Date(sendAtRaw).getTime();
+        const nowMs = Date.now();
+        if (!Number.isFinite(sendAtMs) || sendAtMs < nowMs + 5000 || sendAtMs > nowMs + 365 * 24 * 60 * 60 * 1000) {
+          reply('error', { message: 'Pick a future time (at least 5 seconds from now, within 1 year).' });
+          return;
+        }
+        const pollMeta = sanitizePollInput(payload.poll);
+        const text = sanitizeText(payload.text, 4000);
+        if (!text && !pollMeta) {
+          reply('error', { message: 'Message text or poll is required.' });
+          return;
+        }
+        const scheduled: StoredScheduledMessage = {
+          id: crypto.randomUUID(),
+          conversationId: conv.id,
+          senderId: currentUser.id,
+          senderName: currentUser.name,
+          text: pollMeta ? pollMeta.question : text,
+          sendAt: new Date(sendAtMs).toISOString(),
+          deleteAfterViewing: pollMeta ? false : payload.deleteAfterViewing !== false,
+          poll: pollMeta,
+          createdAt: new Date().toISOString(),
+        };
+        store.scheduledMessages.push(scheduled);
+        scheduleSave();
+        reply('scheduled:upserted', scheduled);
+        broadcastToParticipants([currentUser.id], { type: 'scheduled:upserted', payload: scheduled });
+        return;
+      }
+
+      if (msg.type === 'scheduled:cancel') {
+        const idx = store.scheduledMessages.findIndex((sm) => sm.id === payload.scheduledId);
+        if (idx === -1 || store.scheduledMessages[idx].senderId !== currentUser.id) {
+          reply('error', { message: 'Scheduled message not found.' });
+          return;
+        }
+        const [removed] = store.scheduledMessages.splice(idx, 1);
+        scheduleSave();
+        reply('scheduled:deleted', { ok: true, scheduledId: removed.id });
+        broadcastToParticipants([currentUser.id], {
+          type: 'scheduled:deleted',
+          payload: { scheduledId: removed.id },
+        });
+        return;
+      }
+
+      if (msg.type === 'scheduled:send-now') {
+        const idx = store.scheduledMessages.findIndex((sm) => sm.id === payload.scheduledId);
+        if (idx === -1 || store.scheduledMessages[idx].senderId !== currentUser.id) {
+          reply('error', { message: 'Scheduled message not found.' });
+          return;
+        }
+        const [item] = store.scheduledMessages.splice(idx, 1);
+        const sent = dispatchScheduledMessage(item);
+        scheduleSave();
+        reply('scheduled:sent', sent);
+        return;
+      }
+
       if (msg.type === 'message:snap-view') {
         const message = store.messages.find((m) => m.id === payload.messageId);
         if (!message || !message.attachment?.snap?.isSnap) {
@@ -1660,6 +1943,8 @@ async function startServer() {
           if (!message || message.deleted || message.type !== 'text') continue;
           if (message.deleteAfterViewing === false) continue;
           if (message.starredBy.includes(currentUser.id)) continue;
+          if (message.pinned) continue;
+          if (message.attachment?.poll?.isPoll) continue;
 
           const expired = new Set(message.expiredBy || []);
           expired.add(currentUser.id);

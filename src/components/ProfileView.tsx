@@ -6,19 +6,23 @@ import {
   Grid3X3,
   Heart,
   ImagePlus,
+  LayoutList,
   Loader2,
   LogOut,
-  Moon,
+  Palette,
   Plus,
   Settings,
-  Sun,
   UserPen,
   UserPlus,
   X,
 } from 'lucide-react';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
+import { getThemePreset, type ThemeId } from '../lib/themes';
 import type { ChatUser, ProfilePost, TransportMode } from '../types/chat';
 import { Avatar } from './Avatar';
+import { PostCard } from './PostCard';
+import { ThemeGrid } from './ThemePicker';
+import { toHandle } from './commentText';
 
 type ProfileTab = 'posts' | 'edit' | 'settings';
 
@@ -28,13 +32,13 @@ interface ProfileViewProps {
   user: ChatUser;
   mode: TransportMode;
   projectId: string;
-  theme: 'light' | 'dark';
+  themeId: ThemeId;
   posts: ProfilePost[];
   followingCount: number;
   contactsCount: number;
   savedProfiles: SavedProfileEntry[];
   switchingProfileId?: string | null;
-  onToggleTheme: () => void;
+  onSelectTheme: (themeId: ThemeId) => void;
   onUpdateProfile: (name: string, about: string) => Promise<void>;
   onCreatePost: (caption: string, file?: File) => Promise<void>;
   onOpenPost: (post: ProfilePost) => void;
@@ -50,13 +54,13 @@ export function ProfileView({
   user,
   mode,
   projectId,
-  theme,
+  themeId,
   posts,
   followingCount,
   contactsCount,
   savedProfiles,
   switchingProfileId = null,
-  onToggleTheme,
+  onSelectTheme,
   onUpdateProfile,
   onCreatePost,
   onOpenPost,
@@ -68,6 +72,7 @@ export function ProfileView({
   onSignOut,
 }: ProfileViewProps) {
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+  const [postsLayout, setPostsLayout] = useState<'feed' | 'grid'>('feed');
   const [name, setName] = useState(user.name);
   const [about, setAbout] = useState(user.about);
   const [saving, setSaving] = useState(false);
@@ -167,9 +172,9 @@ export function ProfileView({
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto relay-scroll bg-[#F6F8FA] dark:bg-[#0D1117] pb-28">
+    <div className="h-full w-full overflow-y-auto relay-scroll bg-[var(--bg-canvas)] font-['Roboto',system-ui,-apple-system,sans-serif] pb-28">
       <div className="max-w-2xl mx-auto px-4 sm:px-8 pt-8 sm:pt-12 space-y-6">
-        {/* Instagram-style Profile Header */}
+        {/* Profile Header */}
         <header className="space-y-5">
           <div className="flex items-start sm:items-center gap-5 sm:gap-8">
             <div className="shrink-0">
@@ -177,43 +182,48 @@ export function ProfileView({
             </div>
 
             <div className="flex-1 min-w-0 space-y-3">
-              <div className="min-w-0">
-                <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
-                  {user.name}
-                </h1>
-                <p className="text-xs font-mono text-[#6E7781] dark:text-[#8B949E] truncate mt-0.5">
-                  {[user.phone, user.email].filter(Boolean).join(' · ')}
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-xl sm:text-2xl font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
+                    {user.name}
+                  </h1>
+                  <span className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12px] font-medium">
+                    {toHandle(user.name)}
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate">
+                  {[user.phone, user.email].filter(Boolean).join(' • ')}
                 </p>
               </div>
 
               {/* Inline Stats */}
               <div className="flex items-center gap-5 sm:gap-7">
                 <div>
-                  <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+                  <span className="text-base font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                     {myPosts.length}
                   </span>{' '}
-                  <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                  <span className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                     {myPosts.length === 1 ? 'post' : 'posts'}
                   </span>
                 </div>
                 <div>
-                  <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+                  <span className="text-base font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                     {followingCount}
                   </span>{' '}
-                  <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">following</span>
+                  <span className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">following</span>
                 </div>
                 <div>
-                  <span className="font-display text-base font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+                  <span className="text-base font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                     {contactsCount}
                   </span>{' '}
-                  <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">contacts</span>
+                  <span className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">contacts</span>
                 </div>
               </div>
             </div>
           </div>
 
           {user.about && (
-            <p className="text-sm text-[#374151] dark:text-[#C9D1D9] leading-relaxed">
+            <p className="text-[14px] text-[var(--text-primary)]/85 dark:text-[var(--text-primary)]/90 leading-relaxed">
               {user.about}
             </p>
           )}
@@ -223,7 +233,7 @@ export function ProfileView({
             <button
               type="button"
               onClick={handleOpenComposer}
-              className="h-9 px-4 rounded-full bg-[#111111] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+              className="h-9 px-4 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
             >
               <Plus className="h-4 w-4" />
               <span>Post</span>
@@ -231,7 +241,7 @@ export function ProfileView({
             <button
               type="button"
               onClick={() => setActiveTab('edit')}
-              className="h-9 px-4 rounded-full bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-semibold hover:bg-[#E2E5E9] dark:hover:bg-[#253041] transition-colors inline-flex items-center gap-1.5"
+              className="h-9 px-4 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors inline-flex items-center gap-1.5"
             >
               <UserPen className="h-3.5 w-3.5" />
               <span>Edit profile</span>
@@ -239,7 +249,7 @@ export function ProfileView({
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
-              className="h-9 px-4 rounded-full bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-semibold hover:bg-[#E2E5E9] dark:hover:bg-[#253041] transition-colors inline-flex items-center gap-1.5"
+              className="h-9 px-4 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors inline-flex items-center gap-1.5"
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
               <span>Switch profile</span>
@@ -249,7 +259,7 @@ export function ProfileView({
 
         {/* Tab Bar */}
         <nav
-          className="flex border-b border-[#E1E6EB] dark:border-white/[0.08]"
+          className="flex border-b border-black/[0.08] dark:border-white/[0.1]"
           role="tablist"
           aria-label="Profile sections"
         >
@@ -268,10 +278,10 @@ export function ProfileView({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(id)}
-                className={`flex-1 py-3 flex items-center justify-center gap-1.5 text-xs font-semibold border-b-2 transition-colors ${
+                className={`flex-1 py-3 flex items-center justify-center gap-1.5 text-[13px] font-medium border-b-2 transition-colors ${
                   active
-                    ? 'border-[#0D1117] dark:border-[#00F2FE] text-[#0D1117] dark:text-[#F0F6FC]'
-                    : 'border-transparent text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#E9EDEF]'
+                    ? 'border-[var(--text-primary)] text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                    : 'border-transparent text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -283,20 +293,20 @@ export function ProfileView({
 
         {/* Posts Tab */}
         {activeTab === 'posts' && (
-          <section className="space-y-5">
+          <section className="space-y-4">
             {composerOpen && (
               <form
                 onSubmit={handleSubmitPost}
-                className="panel-enter rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-4 sm:p-5 space-y-4"
+                className="panel-enter rounded-2xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.1] p-4 sm:p-5 space-y-4"
               >
                 <div className="flex items-center justify-between">
-                  <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
-                    New profile post
-                  </h2>
+                  <span className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] font-medium">
+                    {toHandle(user.name)}
+                  </span>
                   <button
                     type="button"
                     onClick={handleCloseComposer}
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] transition-colors"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors"
                     aria-label="Close composer"
                   >
                     <X className="h-4 w-4" />
@@ -304,7 +314,7 @@ export function ProfileView({
                 </div>
 
                 {previewUrl && (
-                  <div className="relative rounded-xl overflow-hidden bg-black/5 dark:bg-black/30 max-h-80 flex items-center justify-center">
+                  <div className="relative rounded-xl overflow-hidden bg-black/5 dark:bg-black/40 max-h-80 flex items-center justify-center">
                     <img
                       src={previewUrl}
                       alt="Selected preview"
@@ -313,7 +323,7 @@ export function ProfileView({
                     <button
                       type="button"
                       onClick={() => setSelectedFile(null)}
-                      className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/65 hover:bg-black/80 text-white flex items-center justify-center transition-colors"
+                      className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/70 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
                       aria-label="Remove image"
                     >
                       <X className="h-4 w-4" />
@@ -327,7 +337,7 @@ export function ProfileView({
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
                   placeholder="Write a caption or share a thought..."
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[#F4F5F7] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder:text-[#8B949E] outline-none focus:ring-1 focus:ring-[#111111]/25 dark:focus:ring-[#00F2FE]/50 resize-none"
+                  className="w-full px-3.5 py-2.5 text-[14px] rounded-xl bg-[var(--bg-canvas)] border border-black/[0.08] dark:border-white/[0.1] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] dark:placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] resize-none"
                 />
 
                 {postError && (
@@ -346,9 +356,9 @@ export function ProfileView({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="h-9 px-3.5 rounded-full bg-[#F0F3F6] dark:bg-[#1F2937] hover:bg-[#E4E7EB] dark:hover:bg-[#253041] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                      className="h-9 px-3.5 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                     >
-                      <ImagePlus className="h-4 w-4 text-[#0284C7] dark:text-[#00F2FE]" />
+                      <ImagePlus className="h-4 w-4 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                       <span>{selectedFile ? 'Change photo' : 'Add photo'}</span>
                     </button>
                   </div>
@@ -356,31 +366,31 @@ export function ProfileView({
                   <button
                     type="submit"
                     disabled={posting || (!caption.trim() && !selectedFile)}
-                    className="h-9 px-5 rounded-full bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="h-9 px-5 rounded-full bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-xs font-medium inline-flex items-center gap-1.5 transition-opacity disabled:opacity-45"
                   >
                     {posting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{posting ? 'Sharing...' : 'Share post'}</span>
+                    <span>{posting ? 'Sharing...' : 'Post'}</span>
                   </button>
                 </div>
               </form>
             )}
 
             {myPosts.length === 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] py-14 px-6 text-center space-y-3">
-                <div className="mx-auto h-12 w-12 rounded-full bg-[#F0F3F6] dark:bg-[#1F2937] flex items-center justify-center text-[#57606A] dark:text-[#8B949E]">
+              <div className="py-14 px-6 text-center space-y-3 border-b border-black/[0.06] dark:border-white/[0.08]">
+                <div className="mx-auto h-12 w-12 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                   <ImagePlus className="h-5 w-5" />
                 </div>
-                <p className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                   Share your first post
                 </p>
-                <p className="text-xs text-[#6E7781] dark:text-[#8B949E] max-w-xs mx-auto leading-relaxed">
+                <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)] max-w-xs mx-auto leading-relaxed">
                   Post photos or short updates straight to your profile for your contacts to see and like.
                 </p>
                 {!composerOpen && (
                   <button
                     type="button"
                     onClick={handleOpenComposer}
-                    className="mt-1 h-9 px-4 rounded-full bg-[#111111] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+                    className="mt-1 h-9 px-4 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
                   >
                     <Plus className="h-4 w-4" />
                     <span>Create post</span>
@@ -388,63 +398,109 @@ export function ProfileView({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
-                {myPosts.map((post) => {
-                  const hasMedia = Boolean(post.media?.url);
-                  const liked = post.likes.includes(user.id);
-                  return (
-                    <div
-                      key={post.id}
-                      onClick={() => onOpenPost(post)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onOpenPost(post);
-                        }
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00F2FE]/50"
-                    >
-                      {hasMedia ? (
-                        <img
-                          src={post.media!.url}
-                          alt={post.caption || post.media!.name || 'Post'}
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        />
-                      ) : (
-                        <div className="h-full w-full p-3 sm:p-4 flex items-center justify-center bg-[#F4F5F7] dark:bg-[#161B22] text-center">
-                          <p className="text-[11px] sm:text-xs font-medium text-[#0D1117] dark:text-[#F0F6FC] line-clamp-5 leading-snug">
-                            {post.caption}
-                          </p>
-                        </div>
-                      )}
+              <>
+                <div className="flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPostsLayout('feed')}
+                    aria-pressed={postsLayout === 'feed'}
+                    className={`h-8 px-2.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                      postsLayout === 'feed'
+                        ? 'bg-[#0F0F0F] dark:bg-[var(--bg-elevated)] text-white dark:text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <LayoutList className="h-3.5 w-3.5" />
+                    <span>Feed</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPostsLayout('grid')}
+                    aria-pressed={postsLayout === 'grid'}
+                    className={`h-8 px-2.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                      postsLayout === 'grid'
+                        ? 'bg-[#0F0F0F] dark:bg-[var(--bg-elevated)] text-white dark:text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <Grid3X3 className="h-3.5 w-3.5" />
+                    <span>Grid</span>
+                  </button>
+                </div>
 
-                      {/* Hover overlay with likes & caption preview */}
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/45 transition-colors flex flex-col items-center justify-center gap-1.5 p-2 opacity-0 group-hover:opacity-100">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleLikePost(post.id);
+                {postsLayout === 'feed' ? (
+                  <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                    {myPosts.map((post) => (
+                      <PostCard
+                        key={post.id}
+                        post={post}
+                        author={user}
+                        currentUserId={user.id}
+                        onOpenPost={onOpenPost}
+                        onToggleLike={onToggleLikePost}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">
+                    {myPosts.map((post) => {
+                      const hasMedia = Boolean(post.media?.url);
+                      const liked = post.likes.includes(user.id);
+                      return (
+                        <div
+                          key={post.id}
+                          onClick={() => onOpenPost(post)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onOpenPost(post);
+                            }
                           }}
-                          className="inline-flex items-center gap-1 text-white text-xs font-semibold"
-                          aria-label={liked ? 'Unlike post' : 'Like post'}
+                          role="button"
+                          tabIndex={0}
+                          className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-[var(--bg-elevated)] dark:bg-[var(--bg-surface)] border border-black/[0.06] dark:border-white/[0.08] cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/40"
                         >
-                          <Heart className={`h-4 w-4 ${liked ? 'fill-rose-500 text-rose-500' : ''}`} />
-                          <span className="tabular-nums">{post.likes.length}</span>
-                        </button>
-                        {hasMedia && post.caption && (
-                          <p className="text-[10px] text-white/90 text-center line-clamp-2 max-w-full">
-                            {post.caption}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                          {hasMedia ? (
+                            <img
+                              src={post.media!.url}
+                              alt={post.caption || post.media!.name || 'Post'}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="h-full w-full p-3 sm:p-4 flex items-center justify-center bg-[var(--bg-elevated)] dark:bg-[var(--bg-surface)] text-center">
+                              <p className="text-[11px] sm:text-xs font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] line-clamp-5 leading-snug">
+                                {post.caption}
+                              </p>
+                            </div>
+                          )}
+
+                          {/* Hover overlay with likes & caption preview */}
+                          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/45 transition-colors flex flex-col items-center justify-center gap-1.5 p-2 opacity-0 group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleLikePost(post.id);
+                              }}
+                              className="inline-flex items-center gap-1 text-white text-xs font-medium"
+                              aria-label={liked ? 'Unlike post' : 'Like post'}
+                            >
+                              <Heart className={`h-4 w-4 ${liked ? 'fill-[#FF0033] text-[#FF0033]' : ''}`} />
+                              <span className="tabular-nums">{post.likes.length}</span>
+                            </button>
+                            {hasMedia && post.caption && (
+                              <p className="text-[10px] text-white/90 text-center line-clamp-2 max-w-full">
+                                {post.caption}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </section>
         )}
@@ -453,10 +509,10 @@ export function ProfileView({
         {activeTab === 'edit' && (
           <form
             onSubmit={handleSubmitProfile}
-            className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-6 space-y-4"
+            className="rounded-2xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.08] p-6 space-y-4"
           >
             <div>
-              <label className="block text-xs font-medium text-[#4B5563] dark:text-[#8B949E] mb-1.5">
+              <label className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5">
                 Display name
               </label>
               <input
@@ -464,24 +520,24 @@ export function ProfileView({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[#F4F5F7] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#111111]/25 dark:focus:ring-[#00F2FE]/50"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[var(--bg-canvas)] border border-black/[0.08] dark:border-white/[0.1] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#4B5563] dark:text-[#8B949E] mb-1.5">
+              <label className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5">
                 About / Bio
               </label>
               <input
                 type="text"
                 value={about}
                 onChange={(e) => setAbout(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[#F4F5F7] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] outline-none focus:ring-1 focus:ring-[#111111]/25 dark:focus:ring-[#00F2FE]/50"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[var(--bg-canvas)] border border-black/[0.08] dark:border-white/[0.1] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)]"
               />
             </div>
             <button
               type="submit"
               disabled={saving}
-              className="w-full py-2.5 rounded-full bg-[#111111] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-sm font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full py-2.5 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-sm font-medium hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {saved ? (
                 <>
@@ -498,25 +554,25 @@ export function ProfileView({
         {/* Settings Tab (includes Switch Profile) */}
         {activeTab === 'settings' && (
           <div className="space-y-5">
-            <section className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#F1F3F5] dark:border-white/[0.06] flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
-                  <ArrowLeftRight className="h-4 w-4 text-[#0284C7] dark:text-[#00F2FE]" />
+            <section className="rounded-2xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.08] overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+                  <ArrowLeftRight className="h-4 w-4 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                   <span>Switch profile</span>
                 </div>
-                <span className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">
+                <span className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                   {mode === 'local' ? 'Instant switch' : 'Password / OTP required'}
                 </span>
               </div>
 
-              <div className="divide-y divide-[#EAEFF4] dark:divide-white/[0.06]">
+              <div className="divide-y divide-black/[0.06] dark:divide-white/[0.06]">
                 {savedProfiles.map((profile) => {
                   const isActive = profile.id === user.id;
                   const isSwitching = switchingProfileId === profile.id;
                   return (
                     <div
                       key={`${profile.mode}-${profile.id}`}
-                      className="px-4 py-3 flex items-center gap-3 hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                      className="px-4 py-3 flex items-center gap-3 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
                     >
                       <button
                         type="button"
@@ -526,35 +582,35 @@ export function ProfileView({
                       >
                         <Avatar name={profile.name} seed={profile.id} src={profile.avatarUrl} size="sm" />
                         <div className="min-w-0 flex-1">
-                          <div className="text-sm font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate">
+                          <div className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
                             {profile.name}
                           </div>
-                          <div className="text-[11px] font-mono text-[#6E7781] dark:text-[#8B949E] truncate">
+                          <div className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate tabular-nums">
                             {profile.phone || profile.email}
                           </div>
                         </div>
                       </button>
 
                       {isActive ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0284C7]/10 dark:bg-[#10B981]/15 text-[#0284C7] dark:text-[#00F2FE] text-[11px] font-semibold shrink-0">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] text-[11px] font-medium shrink-0">
                           <Check className="h-3 w-3" />
                           Active
                         </span>
                       ) : isSwitching ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-[#0284C7] dark:text-[#00F2FE] shrink-0" />
+                        <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-primary)] dark:text-[var(--accent-primary)] shrink-0" />
                       ) : (
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => onSwitchProfile(profile)}
-                            className="h-7 px-2.5 rounded-md bg-[#F0F3F6] dark:bg-[#1F2937] hover:bg-[#E1E6EB] dark:hover:bg-[#253041] text-[#0D1117] dark:text-[#F0F6FC] text-[11px] font-medium transition-colors"
+                            className="h-7 px-2.5 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[11px] font-medium transition-colors"
                           >
                             Switch
                           </button>
                           <button
                             type="button"
                             onClick={() => onRemoveSavedProfile(profile.id)}
-                            className="h-7 w-7 rounded-md flex items-center justify-center text-[#8B949E] hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                            className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors"
                             title="Remove saved profile"
                             aria-label={`Remove ${profile.name}`}
                           >
@@ -569,7 +625,7 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={onAddAccount}
-                  className="w-full px-5 py-3.5 flex items-center gap-3 text-sm font-medium text-[#0284C7] dark:text-[#00F2FE] hover:bg-[#0284C7]/5 dark:hover:bg-[#00F2FE]/10 transition-colors"
+                  className="w-full px-5 py-3.5 flex items-center gap-3 text-sm font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
                 >
                   <UserPlus className="h-4 w-4" />
                   <span>Add or sign in to another profile</span>
@@ -577,30 +633,30 @@ export function ProfileView({
               </div>
             </section>
 
-            <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] divide-y divide-[#EAEFF4] dark:divide-white/[0.06] overflow-hidden">
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
-              >
-                <span className="inline-flex items-center gap-3">
-                  {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                  Appearance
+            <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-5 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <Palette className="h-4 w-4 text-[var(--accent-primary)]" />
+                  <span>Theme</span>
+                </div>
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  {getThemePreset(themeId).name}
                 </span>
-                <span className="text-xs text-[#6E7781] dark:text-[#8B949E]">
-                  {theme === 'dark' ? 'Dark' : 'Light'}
-                </span>
-              </button>
+              </div>
+              <ThemeGrid themeId={themeId} onSelectTheme={onSelectTheme} />
+            </section>
+
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden">
               <button
                 type="button"
                 onClick={onOpenSetup}
-                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[#0D1117] dark:text-[#F0F6FC] hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                className="w-full px-5 py-3.5 flex items-center justify-between text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
               >
                 <span className="inline-flex items-center gap-3">
                   <Database className="h-4 w-4" />
                   Appwrite settings
                 </span>
-                <span className="text-xs font-mono text-[#6E7781] dark:text-[#8B949E] truncate max-w-[140px]">
+                <span className="text-xs font-mono text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate max-w-[140px]">
                   {mode === 'appwrite' ? projectId : 'Local WS'}
                 </span>
               </button>

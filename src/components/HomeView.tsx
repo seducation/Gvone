@@ -6,29 +6,35 @@ import {
   Database,
   FileText,
   Hash,
-  Heart,
   ImagePlus,
   Loader2,
-  Maximize2,
-  MessageCircle,
+  MessageSquare,
   MessageSquarePlus,
   Mic,
-  Moon,
+  MoreHorizontal,
   Plus,
-  Reply,
   Star,
-  Sun,
   X,
 } from 'lucide-react';
 import {
   formatDuration,
   formatFileSize,
   formatSidebarTimestamp,
+  formatTimeShort,
   getConversationDisplay,
   isThreadConversation,
 } from '../lib/appwriteConfig';
 import type { ChatConversation, ChatMessage, ChatUser, ProfilePost, UserStatus } from '../types/chat';
 import { Avatar } from './Avatar';
+import {
+  computeTruncatedText,
+  formatRelativeAge,
+  renderTextWithTimestamps,
+  toHandle,
+} from './commentText';
+import type { ThemeId } from '../lib/themes';
+import { FeedMediaImage, PostCard } from './PostCard';
+import { ThemePickerButton } from './ThemePicker';
 
 const MAX_POST_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -40,7 +46,7 @@ type FeedItem =
 
 interface HomeViewProps {
   currentUser: ChatUser;
-  theme: 'light' | 'dark';
+  themeId: ThemeId;
   conversations: ChatConversation[];
   messages: ChatMessage[];
   profiles: ChatUser[];
@@ -56,7 +62,7 @@ interface HomeViewProps {
   onGoToProfile?: () => void;
   onOpenNewChat: () => void;
   onOpenSetup: () => void;
-  onToggleTheme: () => void;
+  onSelectTheme: (themeId: ThemeId) => void;
   onOpenPost?: (post: ProfilePost) => void;
   onToggleLikePost?: (postId: string) => void;
   onCreatePost?: (caption: string, file?: File) => Promise<void>;
@@ -66,7 +72,7 @@ interface HomeViewProps {
 
 export function HomeView({
   currentUser,
-  theme,
+  themeId,
   conversations,
   messages,
   profiles,
@@ -82,7 +88,7 @@ export function HomeView({
   onGoToProfile,
   onOpenNewChat,
   onOpenSetup,
-  onToggleTheme,
+  onSelectTheme,
   onOpenPost,
   onToggleLikePost,
   onCreatePost,
@@ -364,15 +370,15 @@ export function HomeView({
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto relay-scroll bg-[#F6F8FA] dark:bg-[#0D1117] pb-28">
+    <div className="h-full w-full overflow-y-auto relay-scroll bg-[var(--bg-canvas)] font-['Roboto',system-ui,-apple-system,sans-serif] pb-28">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 space-y-6">
         {/* Top Bar */}
         <header className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="font-display text-2xl sm:text-[26px] font-semibold tracking-tight text-[#0D1117] dark:text-[#F0F6FC] truncate">
+            <h1 className="font-display text-2xl sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
               Relay
             </h1>
-            <p className="text-xs sm:text-sm text-[#6E7781] dark:text-[#8B949E] mt-0.5 truncate">
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mt-0.5 truncate">
               {totalUnread > 0
                 ? `${totalUnread} new ${totalUnread === 1 ? 'message' : 'messages'} waiting`
                 : `Welcome back, ${currentUser.name.split(' ')[0]}`}
@@ -384,7 +390,7 @@ export function HomeView({
               <button
                 type="button"
                 onClick={() => setComposerOpen((v) => !v)}
-                className="h-9 px-3.5 rounded-full bg-[#111111] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+                className="h-9 px-3.5 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
               >
                 <Plus className="h-4 w-4" />
                 <span className="hidden sm:inline">Post</span>
@@ -393,25 +399,21 @@ export function HomeView({
             <button
               type="button"
               onClick={onOpenNewChat}
-              className="h-9 w-9 rounded-full bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#1F2937] transition-colors"
+              className="h-9 w-9 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
               aria-label="New chat"
               title="New chat"
             >
               <MessageSquarePlus className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="h-9 w-9 rounded-full bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#1F2937] transition-colors"
-              aria-label="Toggle theme"
-              title="Toggle theme"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            <ThemePickerButton
+              themeId={themeId}
+              onSelectTheme={onSelectTheme}
+              buttonClassName="h-9 w-9 rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-primary)] hover:opacity-85 transition-opacity"
+            />
             <button
               type="button"
               onClick={onOpenSetup}
-              className="h-9 w-9 rounded-full bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] flex items-center justify-center text-[#374151] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#1F2937] transition-colors"
+              className="h-9 w-9 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors"
               aria-label="Appwrite settings"
               title="Appwrite settings"
             >
@@ -441,11 +443,11 @@ export function HomeView({
                   aria-label={myHasActiveStatus ? 'View your status' : 'Add status'}
                   className={`block p-[2.5px] rounded-full transition-transform group-hover:scale-[1.03] ${
                     myHasActiveStatus
-                      ? 'bg-gradient-to-tr from-[#0284C7] via-[#00F2FE] to-[#10B981]'
+                      ? 'bg-gradient-to-tr from-[var(--accent-primary)] to-[var(--accent-secondary)]'
                       : 'bg-transparent'
                   }`}
                 >
-                  <div className={myHasActiveStatus ? 'rounded-full ring-2 ring-[#F6F8FA] dark:ring-[#0D1117]' : ''}>
+                  <div className={myHasActiveStatus ? 'rounded-full ring-2 ring-[var(--bg-canvas)]' : ''}>
                     <Avatar
                       name={currentUser.name}
                       seed={currentUser.id}
@@ -463,12 +465,12 @@ export function HomeView({
                   }}
                   aria-label="Add new status"
                   title="Add status"
-                  className="absolute bottom-0 right-0 h-5 w-5 rounded-full bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] ring-2 ring-[#F6F8FA] dark:ring-[#0D1117] flex items-center justify-center hover:scale-110 transition-transform"
+                  className="absolute bottom-0 right-0 h-5 w-5 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] ring-2 ring-[var(--bg-canvas)] flex items-center justify-center hover:scale-110 transition-transform"
                 >
                   <Plus className="h-3 w-3 stroke-[2.5]" />
                 </button>
               </div>
-              <span className="text-[11px] font-medium text-[#0D1117] dark:text-[#F0F6FC] truncate w-full text-center">
+              <span className="text-[11px] font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate w-full text-center">
                 Your status
               </span>
             </div>
@@ -482,7 +484,7 @@ export function HomeView({
                 : hasStatus
                   ? 'bg-[#D0D7DE] dark:bg-white/20'
                   : hasPost
-                    ? 'bg-gradient-to-tr from-[#0284C7] via-[#00F2FE] to-[#10B981]'
+                    ? 'bg-gradient-to-tr from-[var(--accent-primary)] to-[var(--accent-secondary)]'
                     : 'bg-transparent';
               const showRing = hasStatus || hasPost;
               return (
@@ -500,7 +502,7 @@ export function HomeView({
                   title={hasStatus ? `View ${person.name}'s status` : `Message ${person.name}`}
                 >
                   <div className={`p-[2.5px] rounded-full transition-transform group-hover:scale-[1.03] ${ringClass}`}>
-                    <div className={showRing ? 'rounded-full ring-2 ring-[#F6F8FA] dark:ring-[#0D1117]' : ''}>
+                    <div className={showRing ? 'rounded-full ring-2 ring-[var(--bg-canvas)]' : ''}>
                       <Avatar
                         name={person.name}
                         seed={person.id}
@@ -513,8 +515,8 @@ export function HomeView({
                   <span
                     className={`text-[11px] truncate w-full text-center transition-colors ${
                       hasUnseenStatus
-                        ? 'font-medium text-[#0D1117] dark:text-[#F0F6FC]'
-                        : 'text-[#4B5563] dark:text-[#8B949E] group-hover:text-[#0D1117] dark:group-hover:text-white'
+                        ? 'font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] dark:group-hover:text-[#F1F1F1]'
                     }`}
                   >
                     {person.name.split(' ')[0]}
@@ -527,13 +529,13 @@ export function HomeView({
 
         {/* Main Responsive Two-Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-6 lg:gap-8 items-start">
-          {/* Main Column: Unified Feed (Messages + Profile Posts as matching cards) */}
-          <main className="space-y-5 min-w-0">
+          {/* Main Column: Unified Feed styled like dark-mode YouTube comment stream */}
+          <main className="space-y-4 min-w-0">
             {/* Inline Quick Composer */}
             {composerOpen && onCreatePost && (
               <form
                 onSubmit={handleSubmitPost}
-                className="panel-enter rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] p-4 sm:p-5 space-y-3.5"
+                className="panel-enter rounded-2xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.1] p-4 sm:p-5 space-y-3.5"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -543,14 +545,14 @@ export function HomeView({
                       src={currentUser.avatarUrl}
                       size="sm"
                     />
-                    <span className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
-                      Share to your profile
+                    <span className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] font-medium">
+                      {toHandle(currentUser.name)}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={handleCloseComposer}
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] transition-colors"
+                    className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors"
                     aria-label="Close composer"
                   >
                     <X className="h-4 w-4" />
@@ -558,7 +560,7 @@ export function HomeView({
                 </div>
 
                 {previewUrl && (
-                  <div className="relative rounded-xl overflow-hidden bg-black/5 dark:bg-black/30 max-h-72 flex items-center justify-center">
+                  <div className="relative rounded-xl overflow-hidden bg-black/5 dark:bg-black/40 max-h-72 flex items-center justify-center">
                     <img
                       src={previewUrl}
                       alt="Selected preview"
@@ -567,7 +569,7 @@ export function HomeView({
                     <button
                       type="button"
                       onClick={() => setSelectedFile(null)}
-                      className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/65 hover:bg-black/80 text-white flex items-center justify-center transition-colors"
+                      className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/70 hover:bg-black/85 text-white flex items-center justify-center transition-colors"
                       aria-label="Remove image"
                     >
                       <X className="h-4 w-4" />
@@ -581,7 +583,7 @@ export function HomeView({
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
                   placeholder="Share a photo or thought with your contacts..."
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-[#F4F5F7] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder:text-[#8B949E] outline-none focus:ring-1 focus:ring-[#111111]/25 dark:focus:ring-[#00F2FE]/50 resize-none"
+                  className="w-full px-3.5 py-2.5 text-[14px] rounded-xl bg-[var(--bg-canvas)] border border-black/[0.08] dark:border-white/[0.1] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] dark:placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] resize-none"
                 />
 
                 {postError && (
@@ -600,9 +602,9 @@ export function HomeView({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="h-9 px-3.5 rounded-full bg-[#F0F3F6] dark:bg-[#1F2937] hover:bg-[#E4E7EB] dark:hover:bg-[#253041] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                      className="h-9 px-3.5 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                     >
-                      <ImagePlus className="h-4 w-4 text-[#0284C7] dark:text-[#00F2FE]" />
+                      <ImagePlus className="h-4 w-4 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                       <span>{selectedFile ? 'Change photo' : 'Add photo'}</span>
                     </button>
                   </div>
@@ -610,18 +612,18 @@ export function HomeView({
                   <button
                     type="submit"
                     disabled={posting || (!caption.trim() && !selectedFile)}
-                    className="h-9 px-5 rounded-full bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="h-9 px-5 rounded-full bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-xs font-medium inline-flex items-center gap-1.5 transition-opacity disabled:opacity-45"
                   >
                     {posting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{posting ? 'Sharing...' : 'Share post'}</span>
+                    <span>{posting ? 'Sharing...' : 'Post'}</span>
                   </button>
                 </div>
               </form>
             )}
 
             {/* Feed Filter Tabs */}
-            <div className="flex items-center justify-between gap-3 border-b border-[#E1E6EB] dark:border-white/[0.08]">
-              <nav className="flex items-center gap-4 sm:gap-6 overflow-x-auto" aria-label="Feed filter">
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.08] dark:border-white/[0.1]">
+              <nav className="flex items-center gap-5 sm:gap-6 overflow-x-auto" aria-label="Feed filter">
                 {(
                   [
                     { id: 'all', label: 'All' },
@@ -636,10 +638,10 @@ export function HomeView({
                       key={id}
                       type="button"
                       onClick={() => setFeedFilter(id)}
-                      className={`pb-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-colors ${
+                      className={`pb-2.5 text-[13px] font-medium whitespace-nowrap border-b-2 transition-colors ${
                         active
-                          ? 'border-[#0D1117] dark:border-[#00F2FE] text-[#0D1117] dark:text-[#F0F6FC]'
-                          : 'border-transparent text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#E9EDEF]'
+                          ? 'border-[var(--text-primary)] text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                          : 'border-transparent text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {label}
@@ -650,11 +652,11 @@ export function HomeView({
             </div>
 
             {unifiedFeed.length === 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] py-14 px-6 text-center space-y-3">
-                <div className="mx-auto h-12 w-12 rounded-full bg-[#F0F3F6] dark:bg-[#1F2937] flex items-center justify-center text-[#57606A] dark:text-[#8B949E]">
+              <div className="py-16 px-6 text-center space-y-3 border-b border-black/[0.06] dark:border-white/[0.08]">
+                <div className="mx-auto h-12 w-12 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                   <ImagePlus className="h-5 w-5" />
                 </div>
-                <p className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                   {feedFilter === 'messages'
                     ? 'No messages yet'
                     : feedFilter === 'posts'
@@ -663,9 +665,9 @@ export function HomeView({
                     ? 'No photos yet'
                     : 'Your feed is quiet'}
                 </p>
-                <p className="text-xs text-[#6E7781] dark:text-[#8B949E] max-w-xs mx-auto leading-relaxed">
+                <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)] max-w-xs mx-auto leading-relaxed">
                   {feedFilter === 'messages'
-                    ? 'Start a chat with someone above and new messages will appear here as cards.'
+                    ? 'Start a chat with someone above and new messages will appear here.'
                     : 'Share a photo or message to see updates appear right here.'}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1">
@@ -673,7 +675,7 @@ export function HomeView({
                     <button
                       type="button"
                       onClick={() => setComposerOpen(true)}
-                      className="h-9 px-4 rounded-full bg-[#111111] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+                      className="h-9 px-4 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] text-xs font-medium hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
                     >
                       <Plus className="h-4 w-4" />
                       <span>Share post</span>
@@ -682,7 +684,7 @@ export function HomeView({
                   <button
                     type="button"
                     onClick={onOpenNewChat}
-                    className="h-9 px-4 rounded-full bg-[#ECEEF1] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] text-xs font-semibold hover:bg-[#E2E5E9] dark:hover:bg-[#253041] transition-colors inline-flex items-center gap-1.5"
+                    className="h-9 px-4 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-xs font-medium hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] transition-colors inline-flex items-center gap-1.5"
                   >
                     <MessageSquarePlus className="h-4 w-4" />
                     <span>New chat</span>
@@ -690,396 +692,40 @@ export function HomeView({
                 </div>
               </div>
             ) : (
-              <div className="space-y-4 sm:space-y-5">
+              <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                 {unifiedFeed.map((item) => {
                   if (item.kind === 'post') {
-                    const { post } = item;
-                    const author = profilesMap.get(post.authorId);
-                    const authorName = author?.name || post.authorName || 'Relay user';
-                    const liked = post.likes.includes(currentUser.id);
-                    const likeCount = post.likes.length;
-                    const hasMedia = Boolean(post.media?.url);
-                    const isMe = post.authorId === currentUser.id;
-                    const isShortText = !hasMedia && post.caption.trim().length <= 160;
-                    const isCopied = copiedId === post.id;
-                    const showBurst = burstId === post.id;
-                    const otherLikes = liked ? likeCount - 1 : likeCount;
-                    const likeLabel =
-                      likeCount === 0
-                        ? ''
-                        : liked
-                        ? otherLikes === 0
-                          ? 'Liked by you'
-                          : `You and ${otherLikes} ${otherLikes === 1 ? 'other' : 'others'}`
-                        : `${likeCount} ${likeCount === 1 ? 'like' : 'likes'}`;
-
                     return (
-                      <article
+                      <PostCard
                         key={item.id}
-                        className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] hover:border-[#CBD5E1] dark:hover:border-white/[0.14] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none transition-colors overflow-hidden"
-                      >
-                        {/* Author Header */}
-                        <div className="px-4 sm:px-5 pt-4 pb-3 flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => (isMe ? onGoToProfile?.() : handlePersonClick(post.authorId))}
-                            className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] dark:focus-visible:ring-[#00F2FE]"
-                            title={isMe ? 'View your profile' : `Message ${authorName}`}
-                          >
-                            <Avatar
-                              name={authorName}
-                              seed={post.authorId}
-                              src={author?.avatarUrl || ''}
-                              size="md"
-                              isOnline={Boolean(author?.isOnline && !isMe)}
-                            />
-                          </button>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-[14px] font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
-                                {authorName}
-                              </span>
-                              {isMe && (
-                                <span className="text-[11px] text-[#6E7781] dark:text-[#8B949E] shrink-0">
-                                  · You
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 text-[11.5px] text-[#6E7781] dark:text-[#8B949E] mt-0.5 tabular-nums">
-                              <span>Post</span>
-                              <span aria-hidden="true">·</span>
-                              <span>{formatSidebarTimestamp(post.createdAt)}</span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            {!isMe && (
-                              <button
-                                type="button"
-                                onClick={() => handlePersonClick(post.authorId)}
-                                className="h-8 px-3 rounded-lg text-xs font-medium text-[#374151] dark:text-[#C9D1D9] bg-[#F3F5F8] dark:bg-[#1F2937] hover:bg-[#E7EBEF] dark:hover:bg-[#273446] inline-flex items-center gap-1.5 transition-colors"
-                                title={`Message ${authorName}`}
-                              >
-                                <MessageCircle className="h-3.5 w-3.5" />
-                                <span className="hidden sm:inline">Message</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => onOpenPost?.(post)}
-                              className="h-8 w-8 rounded-lg flex items-center justify-center text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F3F5F8] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] transition-colors"
-                              aria-label="Open post"
-                              title="Open post"
-                            >
-                              <Maximize2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Caption (above media for smooth reading flow) */}
-                        {post.caption && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenPost?.(post)}
-                            className={`block w-full text-left px-4 sm:px-5 focus-visible:outline-none ${
-                              hasMedia ? 'pb-3' : 'pb-4 pt-1'
-                            }`}
-                          >
-                            <p
-                              className={`whitespace-pre-wrap break-words text-[#0D1117] dark:text-[#F0F6FC] ${
-                                hasMedia
-                                  ? 'text-[14.5px] leading-relaxed text-[#1F2328] dark:text-[#E6EDF3]'
-                                  : isShortText
-                                  ? 'font-display text-[19px] sm:text-[22px] font-medium leading-[1.42] tracking-[-0.015em]'
-                                  : 'text-[15px] leading-[1.65] text-[#1F2328] dark:text-[#E6EDF3]'
-                              }`}
-                            >
-                              {post.caption}
-                            </p>
-                          </button>
-                        )}
-
-                        {/* Media Container (with double-click to like & fallback) */}
-                        {hasMedia && (
-                          <div className="px-0 sm:px-4 pb-1">
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => onOpenPost?.(post)}
-                              onDoubleClick={(e) => {
-                                e.stopPropagation();
-                                triggerLikeBurst(post.id, liked);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  onOpenPost?.(post);
-                                }
-                              }}
-                              className="relative group sm:rounded-xl overflow-hidden bg-[#F0F3F6] dark:bg-[#0D1117] border-y sm:border border-[#E1E6EB]/70 dark:border-white/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] dark:focus-visible:ring-[#00F2FE]"
-                            >
-                              <FeedMediaImage
-                                src={post.media!.url}
-                                alt={post.caption || post.media!.name || 'Profile post'}
-                              />
-                              {showBurst && (
-                                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/10">
-                                  <Heart className="h-20 w-20 text-white fill-rose-500 drop-shadow-lg animate-ping" />
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Action Bar */}
-                        <div className="px-3 sm:px-4 py-2.5 mt-1 border-t border-[#F0F2F5] dark:border-white/[0.05] flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-0.5 sm:gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onToggleLikePost?.(post.id)}
-                              className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-all active:scale-95 ${
-                                liked
-                                  ? 'text-rose-600 dark:text-rose-400 bg-rose-500/10'
-                                  : 'text-[#57606A] dark:text-[#8B949E] hover:bg-[#F3F5F8] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
-                              }`}
-                              aria-pressed={liked}
-                              aria-label={liked ? 'Unlike post' : 'Like post'}
-                            >
-                              <Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} strokeWidth={1.9} />
-                              <span className="tabular-nums">{likeCount > 0 ? likeCount : 'Like'}</span>
-                            </button>
-
-                            {!isMe && (
-                              <button
-                                type="button"
-                                onClick={() => handlePersonClick(post.authorId)}
-                                className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium text-[#57606A] dark:text-[#8B949E] hover:bg-[#F3F5F8] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] transition-colors"
-                              >
-                                <Reply className="h-4 w-4" strokeWidth={1.9} />
-                                <span>Reply</span>
-                              </button>
-                            )}
-
-                            {post.caption && (
-                              <button
-                                type="button"
-                                onClick={() => handleCopyText(post.id, post.caption)}
-                                className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                                  isCopied
-                                    ? 'text-[#059669] dark:text-[#10B981] bg-[#10B981]/10'
-                                    : 'text-[#57606A] dark:text-[#8B949E] hover:bg-[#F3F5F8] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
-                                }`}
-                                aria-label="Copy post text"
-                              >
-                                {isCopied ? (
-                                  <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" strokeWidth={1.9} />
-                                )}
-                                <span className="hidden sm:inline">{isCopied ? 'Copied' : 'Copy'}</span>
-                              </button>
-                            )}
-                          </div>
-
-                          {likeLabel ? (
-                            <span className="text-[11px] text-[#6E7781] dark:text-[#8B949E] truncate tabular-nums pr-1">
-                              {likeLabel}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onOpenPost?.(post)}
-                              className="text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] px-1 transition-colors shrink-0"
-                            >
-                              View details
-                            </button>
-                          )}
-                        </div>
-                      </article>
+                        post={item.post}
+                        author={profilesMap.get(item.post.authorId)}
+                        currentUserId={currentUser.id}
+                        isCopied={copiedId === item.post.id}
+                        showBurst={burstId === item.post.id}
+                        onCopy={handleCopyText}
+                        onOpenPost={onOpenPost}
+                        onToggleLike={onToggleLikePost}
+                        onLikeBurst={triggerLikeBurst}
+                        onGoToProfile={onGoToProfile}
+                        onMessageAuthor={handlePersonClick}
+                      />
                     );
                   }
 
-                  // Message Card (visually matched to upgraded Post Card)
-                  const { message, conversation } = item;
-                  const sender = profilesMap.get(message.senderId);
-                  const senderName = sender?.name || message.senderName || 'Relay user';
-                  const isMe = message.senderId === currentUser.id;
-                  const isUnread = !isMe && !message.readBy.includes(currentUser.id);
-                  const isStarred = message.starredBy.includes(currentUser.id);
-                  const isThread = isThreadConversation(conversation);
-                  const convDisplay = getConversationDisplay(conversation, currentUser.id, profilesMap);
-                  const contextLabel = isThread
-                    ? `# ${conversation.title}`
-                    : conversation.type === 'group'
-                    ? convDisplay.title
-                    : isMe
-                    ? `To ${convDisplay.title}`
-                    : 'Direct message';
-                  const hasImage = message.type === 'image' && Boolean(message.attachment?.url);
-                  const hasFile = message.type === 'file' && Boolean(message.attachment);
-                  const hasAudio = message.type === 'audio' && Boolean(message.attachment);
-                  const isShortMsg =
-                    !hasImage && !hasFile && !hasAudio && (message.text || '').trim().length <= 160;
-
                   return (
-                    <article
+                    <FeedMessageRow
                       key={item.id}
-                      className={`rounded-2xl bg-white dark:bg-[#161B22] border overflow-hidden transition-colors shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none ${
-                        isUnread
-                          ? 'border-[#0284C7]/45 dark:border-[#00F2FE]/45'
-                          : 'border-[#E1E6EB] dark:border-white/[0.08] hover:border-[#CBD5E1] dark:hover:border-white/[0.14]'
-                      }`}
-                    >
-                      {/* Message Card Header */}
-                      <div className="px-4 sm:px-5 pt-4 pb-3 flex items-center gap-3">
-                        <Avatar
-                          name={senderName}
-                          seed={message.senderId}
-                          src={sender?.avatarUrl || ''}
-                          size="md"
-                          isOnline={Boolean(sender?.isOnline && !isMe)}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="text-[14px] font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
-                              {isMe ? 'You' : senderName}
-                            </span>
-                            {isUnread && (
-                              <span className="text-[11px] font-medium text-[#0284C7] dark:text-[#00F2FE] shrink-0">
-                                · New
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11.5px] text-[#6E7781] dark:text-[#8B949E] truncate mt-0.5 tabular-nums">
-                            {contextLabel} · {formatSidebarTimestamp(message.createdAt)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenMessageCard(conversation.id, message.id)}
-                          className="h-8 px-3 rounded-lg text-xs font-medium text-[#0284C7] dark:text-[#00F2FE] bg-[#0284C7]/10 dark:bg-[#00F2FE]/12 hover:bg-[#0284C7]/15 dark:hover:bg-[#00F2FE]/20 inline-flex items-center gap-1.5 transition-colors shrink-0"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">Open</span>
-                        </button>
-                      </div>
-
-                      {/* Message Card Body */}
-                      <button
-                        type="button"
-                        onClick={() => handleOpenMessageCard(conversation.id, message.id)}
-                        className="block w-full text-left focus-visible:outline-none group"
-                      >
-                        {hasImage ? (
-                          <div className="space-y-3">
-                            {message.text && (
-                              <p className="px-4 sm:px-5 text-[14.5px] leading-relaxed text-[#1F2328] dark:text-[#E6EDF3] whitespace-pre-wrap break-words">
-                                {message.text}
-                              </p>
-                            )}
-                            <div className="px-0 sm:px-4 pb-1">
-                              <div className="sm:rounded-xl overflow-hidden bg-[#F0F3F6] dark:bg-[#0D1117] border-y sm:border border-[#E1E6EB]/70 dark:border-white/[0.06]">
-                                <FeedMediaImage
-                                  src={message.attachment!.url}
-                                  alt={message.text || message.attachment!.name || 'Shared photo'}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        ) : hasFile ? (
-                          <div className="mx-4 sm:mx-5 mb-2 p-4 rounded-xl bg-[#F6F8FA] dark:bg-[#0D1117] border border-[#E1E6EB] dark:border-white/[0.07] flex items-center gap-3.5">
-                            <div className="h-11 w-11 rounded-xl bg-white dark:bg-[#1F2937] border border-[#E1E6EB] dark:border-white/[0.08] flex items-center justify-center text-[#0284C7] dark:text-[#00F2FE] shrink-0">
-                              <FileText className="h-5 w-5" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC] truncate">
-                                {message.attachment!.name}
-                              </div>
-                              <div className="text-xs text-[#6E7781] dark:text-[#8B949E] tabular-nums mt-0.5">
-                                {formatFileSize(message.attachment!.size)}
-                              </div>
-                            </div>
-                          </div>
-                        ) : hasAudio ? (
-                          <div className="mx-4 sm:mx-5 mb-2 p-4 rounded-xl bg-[#F6F8FA] dark:bg-[#0D1117] border border-[#E1E6EB] dark:border-white/[0.07] flex items-center gap-3.5">
-                            <div className="h-11 w-11 rounded-full bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] flex items-center justify-center shrink-0">
-                              <Mic className="h-5 w-5" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
-                                Voice message
-                              </div>
-                              <div className="text-xs text-[#6E7781] dark:text-[#8B949E] tabular-nums mt-0.5">
-                                {formatDuration(message.attachment?.duration)}
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="px-4 sm:px-5 pb-4 pt-1 space-y-2.5">
-                            {message.replyPreview && (
-                              <div className="px-3 py-2 rounded-xl bg-[#F6F8FA] dark:bg-[#0D1117] border border-[#E1E6EB] dark:border-white/[0.07]">
-                                <div className="text-[11px] font-medium text-[#0284C7] dark:text-[#00F2FE]">
-                                  Replying to {message.replySenderName || 'message'}
-                                </div>
-                                <div className="text-xs text-[#6E7781] dark:text-[#8B949E] truncate mt-0.5">
-                                  {message.replyPreview}
-                                </div>
-                              </div>
-                            )}
-                            <p
-                              className={`whitespace-pre-wrap break-words text-[#0D1117] dark:text-[#F0F6FC] ${
-                                isShortMsg
-                                  ? 'font-display text-[19px] sm:text-[21px] font-medium leading-[1.42] tracking-[-0.015em]'
-                                  : 'text-[15px] leading-[1.65] text-[#1F2328] dark:text-[#E6EDF3]'
-                              }`}
-                            >
-                              {message.text}
-                            </p>
-                          </div>
-                        )}
-                      </button>
-
-                      {/* Message Card Footer */}
-                      <div className="px-3 sm:px-4 py-2.5 mt-1 border-t border-[#F0F2F5] dark:border-white/[0.05] flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-0.5 sm:gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenMessageCard(conversation.id, message.id)}
-                            className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium text-[#57606A] dark:text-[#8B949E] hover:bg-[#F3F5F8] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] transition-colors"
-                          >
-                            <Reply className="h-4 w-4" strokeWidth={1.9} />
-                            <span>Reply</span>
-                          </button>
-                          {onStarMessage && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onStarMessage(message.id).catch(() => {});
-                              }}
-                              className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                                isStarred
-                                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                                  : 'text-[#57606A] dark:text-[#8B949E] hover:bg-[#F3F5F8] dark:hover:bg-[#1F2937] hover:text-[#0D1117] dark:hover:text-[#F0F6FC]'
-                              }`}
-                              aria-pressed={isStarred}
-                              aria-label={isStarred ? 'Unstar message' : 'Star message'}
-                            >
-                              <Star className={`h-4 w-4 ${isStarred ? 'fill-current' : ''}`} strokeWidth={1.9} />
-                              <span>{isStarred ? 'Saved' : 'Save'}</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenChat(conversation.id)}
-                          className="text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#F0F6FC] px-1 transition-colors shrink-0"
-                        >
-                          {isUnread ? 'View unread chat' : 'Open chat'}
-                        </button>
-                      </div>
-                    </article>
+                      message={item.message}
+                      conversation={item.conversation}
+                      currentUserId={currentUser.id}
+                      profilesMap={profilesMap}
+                      isCopied={copiedId === item.message.id}
+                      onCopy={handleCopyText}
+                      onOpenMessage={handleOpenMessageCard}
+                      onOpenChat={onOpenChat}
+                      onStarMessage={onStarMessage}
+                    />
                   );
                 })}
               </div>
@@ -1088,14 +734,14 @@ export function HomeView({
 
           {/* Desktop Right Rail: Quick-jump inbox + stats */}
           <aside className="hidden lg:block space-y-4 lg:sticky lg:top-6">
-            <section className="rounded-2xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] overflow-hidden">
-              <div className="px-4 py-3.5 border-b border-[#F1F3F5] dark:border-white/[0.06] flex items-center justify-between gap-2">
+            <section className="rounded-2xl bg-[var(--bg-surface)] border border-black/[0.07] dark:border-white/[0.08] overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="font-display text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                  <h2 className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                     Inbox
                   </h2>
                   {totalUnread > 0 && (
-                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-[10px] font-semibold tabular-nums flex items-center justify-center">
+                    <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-[10px] font-medium tabular-nums flex items-center justify-center">
                       {totalUnread}
                     </span>
                   )}
@@ -1103,7 +749,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={onGoToChats}
-                  className="text-xs font-medium text-[#0284C7] dark:text-[#00F2FE] hover:opacity-80 inline-flex items-center gap-1 transition-opacity shrink-0"
+                  className="text-xs font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-80 inline-flex items-center gap-1 transition-opacity shrink-0"
                 >
                   <span>All chats</span>
                   <ArrowRight className="h-3 w-3" />
@@ -1112,12 +758,12 @@ export function HomeView({
 
               {orderedMessagesList.length === 0 ? (
                 <div className="px-5 py-8 text-center space-y-2">
-                  <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                  <p className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                     No conversations yet.
                   </p>
                 </div>
               ) : (
-                <div className="divide-y divide-[#F4F5F7] dark:divide-[#1C272E]">
+                <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06]">
                   {orderedMessagesList.map((conv) => {
                     const display = getConversationDisplay(conv, currentUser.id, profilesMap);
                     const unread = unreadByConv.get(conv.id) || 0;
@@ -1127,8 +773,8 @@ export function HomeView({
                         key={conv.id}
                         type="button"
                         onClick={() => onOpenChat(conv.id)}
-                        className={`w-full px-4 py-3 flex items-center gap-3 text-left transition-colors hover:bg-[#F7F8FA] dark:hover:bg-[#1C222B] ${
-                          isUnread ? 'bg-[#0284C7]/[0.04] dark:bg-[#00F2FE]/[0.06]' : ''
+                        className={`w-full px-4 py-3 flex items-center gap-3 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05] ${
+                          isUnread ? 'bg-[var(--accent-primary)]/[0.05] dark:bg-[var(--accent-primary)]/[0.07]' : ''
                         }`}
                       >
                         <Avatar
@@ -1144,28 +790,28 @@ export function HomeView({
                             <span
                               className={`text-xs truncate ${
                                 isUnread
-                                  ? 'font-semibold text-[#0D1117] dark:text-[#F0F6FC]'
-                                  : 'font-medium text-[#0D1117] dark:text-[#F0F6FC]'
+                                  ? 'font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]'
+                                  : 'font-normal text-[var(--text-primary)] dark:text-[var(--text-primary)]'
                               }`}
                             >
                               {display.title}
                             </span>
                             <span
-                              className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                              className={`text-[10.5px] tabular-nums shrink-0 ${
                                 isUnread
-                                  ? 'font-semibold text-[#0284C7] dark:text-[#00F2FE]'
-                                  : 'text-[#8B949E]'
+                                  ? 'font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                                  : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)]'
                               }`}
                             >
                               {formatSidebarTimestamp(conv.lastMessageAt || conv.createdAt)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2 mt-0.5">
-                            <span className="text-[11px] text-[#6E7781] dark:text-[#8B949E] truncate">
+                            <span className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate">
                               {conv.lastMessageText || 'No messages yet'}
                             </span>
                             {isUnread && (
-                              <span className="min-w-[16px] h-4 px-1 rounded-full bg-[#0284C7] dark:bg-[#00F2FE] text-white dark:text-[#0D1117] text-[9px] font-semibold tabular-nums flex items-center justify-center shrink-0">
+                              <span className="min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-[9px] font-medium tabular-nums flex items-center justify-center shrink-0">
                                 {unread}
                               </span>
                             )}
@@ -1181,10 +827,10 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={onGoToThreads}
-                  className="w-full px-4 py-2.5 border-t border-[#F1F3F5] dark:border-white/[0.06] flex items-center justify-between text-xs font-medium text-[#4B5563] dark:text-[#8B949E] hover:bg-[#F6F8FA] dark:hover:bg-[#1C222B] transition-colors"
+                  className="w-full px-4 py-2.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.04] dark:hover:bg-white/[0.05] transition-colors"
                 >
                   <span className="inline-flex items-center gap-1.5">
-                    <Hash className="h-3.5 w-3.5 text-[#0284C7] dark:text-[#00F2FE]" />
+                    <Hash className="h-3.5 w-3.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" />
                     <span>
                       {threadCount} active {threadCount === 1 ? 'thread' : 'threads'}
                     </span>
@@ -1196,23 +842,23 @@ export function HomeView({
 
             {/* Compact Overview Stats */}
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] py-3 text-center">
-                <div className="font-display text-lg font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+              <div className="rounded-xl bg-[var(--bg-surface)] border border-black/[0.07] dark:border-white/[0.08] py-3 text-center">
+                <div className="text-lg font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                   {mainConversations.length}
                 </div>
-                <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">Chats</div>
+                <div className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">Chats</div>
               </div>
-              <div className="rounded-xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] py-3 text-center">
-                <div className="font-display text-lg font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+              <div className="rounded-xl bg-[var(--bg-surface)] border border-black/[0.07] dark:border-white/[0.08] py-3 text-center">
+                <div className="text-lg font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                   {posts.length}
                 </div>
-                <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">Posts</div>
+                <div className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">Posts</div>
               </div>
-              <div className="rounded-xl bg-white dark:bg-[#161B22] border border-[#E1E6EB] dark:border-white/[0.08] py-3 text-center">
-                <div className="font-display text-lg font-semibold tabular-nums text-[#0D1117] dark:text-[#F0F6FC]">
+              <div className="rounded-xl bg-[var(--bg-surface)] border border-black/[0.07] dark:border-white/[0.08] py-3 text-center">
+                <div className="text-lg font-medium tabular-nums text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                   {starredCount}
                 </div>
-                <div className="text-[11px] text-[#6E7781] dark:text-[#8B949E]">Saved</div>
+                <div className="text-[11px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">Saved</div>
               </div>
             </div>
           </aside>
@@ -1222,26 +868,351 @@ export function HomeView({
   );
 }
 
-function FeedMediaImage({ src, alt }: { src: string; alt: string }) {
-  const [failed, setFailed] = useState(false);
+function FeedMessageRow({
+  message,
+  conversation,
+  currentUserId,
+  profilesMap,
+  isCopied,
+  onCopy,
+  onOpenMessage,
+  onOpenChat,
+  onStarMessage,
+}: {
+  message: ChatMessage;
+  conversation: ChatConversation;
+  currentUserId: string;
+  profilesMap: Map<string, ChatUser>;
+  isCopied: boolean;
+  onCopy: (id: string, text: string) => void;
+  onOpenMessage: (conversationId: string, messageId: string) => void;
+  onOpenChat: (conversationId: string) => void;
+  onStarMessage?: (messageId: string) => Promise<void>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  if (failed) {
-    return (
-      <div className="w-full py-16 px-6 flex flex-col items-center justify-center gap-2 bg-[#EEF2F6] dark:bg-[#161B22] text-[#6E7781] dark:text-[#8B949E] text-center">
-        <ImagePlus className="h-6 w-6 opacity-50" />
-        <span className="text-xs max-w-xs line-clamp-2">{alt || 'Image unavailable'}</span>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const sender = profilesMap.get(message.senderId);
+  const senderName = sender?.name || message.senderName || 'Relay user';
+  const senderHandle = toHandle(senderName);
+  const relativeAge = formatRelativeAge(message.createdAt);
+  const isMe = message.senderId === currentUserId;
+  const isUnread = !isMe && !message.readBy.includes(currentUserId);
+  const isStarred = message.starredBy.includes(currentUserId);
+  const isThread = isThreadConversation(conversation);
+  const convDisplay = getConversationDisplay(conversation, currentUserId, profilesMap);
+  const contextLabel = isThread
+    ? `# ${conversation.title}`
+    : conversation.type === 'group'
+    ? convDisplay.title
+    : isMe
+    ? `To ${convDisplay.title}`
+    : 'Direct message';
+  const hasImage = message.type === 'image' && Boolean(message.attachment?.url);
+  const hasFile = message.type === 'file' && Boolean(message.attachment);
+  const hasAudio = message.type === 'audio' && Boolean(message.attachment);
+  const trunc = useMemo(
+    () => (message.text ? computeTruncatedText(message.text) : { truncated: '', isTruncated: false }),
+    [message.text]
+  );
 
   return (
-    <img
-      src={src}
-      alt={alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="w-full max-h-[520px] object-cover transition-transform duration-300 group-hover:scale-[1.015]"
-    />
+    <article className="py-4 flex items-start gap-3 transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg">
+      {/* Left Column: 36px circular avatar */}
+      <button
+        type="button"
+        onClick={() => onOpenMessage(conversation.id, message.id)}
+        className="shrink-0 pt-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]"
+        aria-label={`Open message from ${senderName}`}
+      >
+        <Avatar
+          name={senderName}
+          seed={message.senderId}
+          src={sender?.avatarUrl || ''}
+          size="sm"
+          isOnline={Boolean(sender?.isOnline && !isMe)}
+        />
+      </button>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0">
+        {isUnread && (
+          <div className="mb-1 text-[11.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)]">
+            New message • {contextLabel}
+          </div>
+        )}
+
+        {/* Author Header */}
+        <div className="flex items-center justify-between gap-2 min-w-0 mb-1">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span
+              className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
+              title={senderName}
+            >
+              {senderHandle}
+            </span>
+            <span
+              className="text-[12px] leading-4 text-[var(--text-secondary)] dark:text-[var(--text-secondary)] tabular-nums shrink-0"
+              title={formatTimeShort(message.createdAt)}
+            >
+              • {relativeAge}
+            </span>
+            {!isUnread && (
+              <span className="text-[11.5px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate">
+                • {contextLabel}
+              </span>
+            )}
+          </div>
+
+          <div ref={menuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="More message actions"
+              aria-expanded={menuOpen}
+              className="h-7 w-7 -mr-1.5 rounded-full flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-primary)]/80 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors"
+            >
+              <MoreHorizontal className="h-4.5 w-4.5" strokeWidth={1.75} />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                className="panel-enter absolute right-0 top-full mt-1 z-30 min-w-[168px] py-1.5 rounded-xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.1] shadow-xl text-[13px] text-[var(--text-primary)] dark:text-[var(--text-primary)]"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenMessage(conversation.id, message.id);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left transition-colors"
+                >
+                  <MessageSquare className="h-4 w-4 text-[var(--text-secondary)] dark:text-[var(--text-secondary)]" strokeWidth={1.75} />
+                  <span>Open in chat</span>
+                </button>
+                {onStarMessage && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onStarMessage(message.id).catch(() => {});
+                      setMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left transition-colors"
+                  >
+                    <Star
+                      className={`h-4 w-4 ${
+                        isStarred ? 'text-[#D97706] fill-current' : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)]'
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span>{isStarred ? 'Unsave' : 'Save'}</span>
+                  </button>
+                )}
+                {message.text && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onCopy(message.id, message.text);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-left transition-colors"
+                  >
+                    {isCopied ? (
+                      <Check className="h-4 w-4 text-[#10B981]" strokeWidth={2} />
+                    ) : (
+                      <Copy className="h-4 w-4 text-[var(--text-secondary)] dark:text-[var(--text-secondary)]" strokeWidth={1.75} />
+                    )}
+                    <span>{isCopied ? 'Copied' : 'Copy text'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Message Body */}
+        <div className="space-y-2 text-[14px] leading-[1.48] text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+          {message.replyPreview && (
+            <button
+              type="button"
+              onClick={() => onOpenMessage(conversation.id, message.id)}
+              className="w-full text-left px-3 py-2 rounded-lg bg-black/[0.035] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08]"
+            >
+              <div className="text-[11.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] truncate">
+                Replying to {toHandle(message.replySenderName || 'message')}
+              </div>
+              <div className="text-[12.5px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] truncate mt-0.5">
+                {message.replyPreview}
+              </div>
+            </button>
+          )}
+
+          {message.text && (
+            <div className="whitespace-pre-wrap break-words">
+              {trunc.isTruncated && !expanded ? (
+                <>
+                  {renderTextWithTimestamps(trunc.truncated, `fm-${message.id}-t`)}
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(true)}
+                    className="ml-1 text-[13.5px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    ... Read more
+                  </button>
+                </>
+              ) : (
+                <>
+                  {renderTextWithTimestamps(message.text, `fm-${message.id}-f`)}
+                  {trunc.isTruncated && (
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(false)}
+                      className="block mt-1 text-[13px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      Show less
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {hasImage && (
+            <button
+              type="button"
+              onClick={() => onOpenMessage(conversation.id, message.id)}
+              className="block w-full rounded-xl overflow-hidden bg-[var(--bg-elevated)] dark:bg-[var(--bg-surface)] border border-black/[0.06] dark:border-white/[0.08]"
+            >
+              <FeedMediaImage
+                src={message.attachment!.url}
+                alt={message.text || message.attachment!.name || 'Shared photo'}
+              />
+            </button>
+          )}
+
+          {hasFile && (
+            <button
+              type="button"
+              onClick={() => onOpenMessage(conversation.id, message.id)}
+              className="w-full max-w-[420px] p-3 rounded-xl bg-black/[0.035] dark:bg-[var(--bg-surface)] border border-black/[0.06] dark:border-white/[0.08] flex items-center gap-3 text-left"
+            >
+              <div className="h-10 w-10 rounded-lg bg-[var(--accent-soft)] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                <FileText className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
+                  {message.attachment!.name}
+                </div>
+                <div className="text-[11.5px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] tabular-nums">
+                  {formatFileSize(message.attachment!.size)}
+                </div>
+              </div>
+            </button>
+          )}
+
+          {hasAudio && (
+            <button
+              type="button"
+              onClick={() => onOpenMessage(conversation.id, message.id)}
+              className="w-full max-w-[360px] p-3 rounded-xl bg-black/[0.035] dark:bg-[var(--bg-surface)] border border-black/[0.06] dark:border-white/[0.08] flex items-center gap-3 text-left"
+            >
+              <div className="h-9 w-9 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] flex items-center justify-center shrink-0">
+                <Mic className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+                  Voice message
+                </div>
+                <div className="text-[11.5px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] tabular-nums">
+                  {formatDuration(message.attachment?.duration)}
+                </div>
+              </div>
+            </button>
+          )}
+        </div>
+
+        {/* Action Row */}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3.5">
+            <button
+              type="button"
+              onClick={() => onOpenMessage(conversation.id, message.id)}
+              aria-label="Reply to message"
+              title="Reply"
+              className="inline-flex items-center gap-1.5 py-1 pr-1 rounded-full text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white transition-colors"
+            >
+              <MessageSquare className="h-[15.5px] w-[15.5px]" strokeWidth={1.65} />
+            </button>
+
+            {onStarMessage && (
+              <button
+                type="button"
+                onClick={() => {
+                  onStarMessage(message.id).catch(() => {});
+                }}
+                aria-pressed={isStarred}
+                aria-label={isStarred ? 'Unsave message' : 'Save message'}
+                title={isStarred ? 'Saved' : 'Save'}
+                className={`inline-flex items-center gap-1 py-1 px-0.5 rounded-full transition-colors ${
+                  isStarred
+                    ? 'text-[#D97706]'
+                    : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Star className={`h-[15.5px] w-[15.5px] ${isStarred ? 'fill-current' : ''}`} strokeWidth={1.65} />
+              </button>
+            )}
+
+            {message.text && (
+              <button
+                type="button"
+                onClick={() => onCopy(message.id, message.text)}
+                aria-label="Copy message text"
+                title={isCopied ? 'Copied' : 'Copy text'}
+                className="inline-flex items-center py-1 px-0.5 rounded-full text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
+              >
+                {isCopied ? (
+                  <Check className="h-[15px] w-[15px] text-[#10B981]" strokeWidth={2} />
+                ) : (
+                  <Copy className="h-[15px] w-[15px]" strokeWidth={1.65} />
+                )}
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenChat(conversation.id)}
+            className="text-[12px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors shrink-0"
+          >
+            {isUnread ? 'View unread' : 'Open chat'}
+          </button>
+        </div>
+      </div>
+    </article>
   );
 }
 

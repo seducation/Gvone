@@ -113,20 +113,37 @@ function splitReactionsAndMeta(raw: Record<string, any>): {
   reactions: Record<string, string[]>;
   deleteAfterViewing: boolean;
   expiredBy: string[];
+  pinned: boolean;
+  pinnedBy?: string;
+  pinnedAt?: string;
+  forwarded: boolean;
+  forwardedFromName?: string;
 } {
   const reactions: Record<string, string[]> = {};
   let deleteAfterViewing = true;
   let expiredBy: string[] = [];
+  let pinned = false;
+  let pinnedBy: string | undefined;
+  let pinnedAt: string | undefined;
+  let forwarded = false;
+  let forwardedFromName: string | undefined;
   for (const [k, v] of Object.entries(raw || {})) {
     if (k === '__keep') {
       deleteAfterViewing = !v;
     } else if (k === '__expiredBy') {
       expiredBy = Array.isArray(v) ? v.map(String).filter(Boolean) : [];
+    } else if (k === '__pin' && v && typeof v === 'object') {
+      pinned = Boolean(v.pinned);
+      pinnedBy = typeof v.by === 'string' ? v.by : undefined;
+      pinnedAt = typeof v.at === 'string' ? v.at : undefined;
+    } else if (k === '__fwd' && v && typeof v === 'object') {
+      forwarded = Boolean(v.forwarded);
+      forwardedFromName = typeof v.from === 'string' ? v.from : undefined;
     } else if (Array.isArray(v)) {
       reactions[k] = v.map(String).filter(Boolean);
     }
   }
-  return { reactions, deleteAfterViewing, expiredBy };
+  return { reactions, deleteAfterViewing, expiredBy, pinned, pinnedBy, pinnedAt, forwarded, forwardedFromName };
 }
 
 function mapMessage(doc: AnyRecord): ChatMessage {
@@ -135,13 +152,15 @@ function mapMessage(doc: AnyRecord): ChatMessage {
     doc.conversationId ||
     (doc.senderId && doc.receiverId ? makeDirectKey(String(doc.senderId), String(doc.receiverId)) : 'general');
   const rawReactions = safeParseJson<Record<string, any>>(doc.reactionsJson, {});
-  const { reactions, deleteAfterViewing, expiredBy } = splitReactionsAndMeta(rawReactions);
+  const { reactions, deleteAfterViewing, expiredBy, pinned, pinnedBy, pinnedAt, forwarded, forwardedFromName } =
+    splitReactionsAndMeta(rawReactions);
   const hasAttachment = Boolean(
     parsedAttachment &&
       (parsedAttachment.url ||
         parsedAttachment.snap?.isSnap ||
         parsedAttachment.rss?.isRss ||
-        parsedAttachment.bot?.isBot)
+        parsedAttachment.bot?.isBot ||
+        parsedAttachment.poll?.isPoll)
   );
   const type: ChatMessage['type'] =
     doc.type === 'image' || doc.type === 'file' || doc.type === 'audio' ? doc.type : 'text';
@@ -163,6 +182,11 @@ function mapMessage(doc: AnyRecord): ChatMessage {
     deleted: Boolean(doc.deleted),
     deleteAfterViewing: type === 'text' ? deleteAfterViewing : false,
     expiredBy,
+    pinned,
+    pinnedBy,
+    pinnedAt,
+    forwarded: forwarded || undefined,
+    forwardedFromName: forwarded ? forwardedFromName : undefined,
     createdAt: String(doc.createdAt || doc.$createdAt || new Date().toISOString()),
   };
 }
@@ -217,6 +241,9 @@ function previewText(input: { type: string; text: string; attachment?: MessageAt
   }
   if (input.attachment?.bot?.isBot) {
     return input.text.slice(0, 120) || `${input.attachment.bot.botName} replied`;
+  }
+  if (input.attachment?.poll?.isPoll) {
+    return `Poll: ${input.attachment.poll.question}`.slice(0, 120);
   }
   if (input.type === 'image') return input.text ? `Photo · ${input.text}` : 'Photo';
   if (input.type === 'audio') return 'Voice message';
@@ -1487,10 +1514,19 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           replyToId: input.replyToId || '',
           replyPreview: input.replyPreview || '',
           replySenderName: input.replySenderName || '',
-          reactionsJson:
-            isRssBot || isAiBot || (input.type === 'text' && input.deleteAfterViewing === false)
-              ? JSON.stringify({ __keep: true })
-              : '{}',
+          reactionsJson: (() => {
+            const meta: Record<string, any> = {};
+            if (isRssBot || isAiBot || (input.type === 'text' && input.deleteAfterViewing === false)) {
+              meta.__keep = true;
+            }
+            if (input.forwarded) {
+              meta.__fwd = {
+                forwarded: true,
+                from: input.forwardedFromName ? input.forwardedFromName.slice(0, 80) : undefined,
+              };
+            }
+            return JSON.stringify(meta);
+          })(),
           readBy: [currentUser.id],
           starredBy: [],
           edited: false,
@@ -1574,6 +1610,8 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       else nextReactions[emoji] = Array.from(users);
       if (msg.type === 'text' && msg.deleteAfterViewing === false) nextReactions.__keep = true;
       if (msg.expiredBy && msg.expiredBy.length > 0) nextReactions.__expiredBy = msg.expiredBy;
+      if (msg.pinned) nextReactions.__pin = { pinned: true, by: msg.pinnedBy, at: msg.pinnedAt };
+      if (msg.forwarded) nextReactions.__fwd = { forwarded: true, from: msg.forwardedFromName };
       await updateRow(config.messagesCollectionId, messageId, {
         reactionsJson: JSON.stringify(nextReactions),
       });
@@ -1588,6 +1626,66 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       else set.add(currentUser.id);
       await writeRowResilient('update', config.messagesCollectionId, messageId, {
         starredBy: Array.from(set),
+      });
+    },
+
+    async togglePinMessage(messageId) {
+      if (!currentUser) return;
+      const msg = messagesCache.get(messageId);
+      if (!msg || msg.deleted) return;
+      const nextPinned = !msg.pinned;
+      const nextReactions: Record<string, any> = { ...msg.reactions };
+      if (msg.type === 'text' && (msg.deleteAfterViewing === false || nextPinned)) {
+        nextReactions.__keep = true;
+      }
+      if (msg.expiredBy && msg.expiredBy.length > 0) nextReactions.__expiredBy = msg.expiredBy;
+      if (nextPinned) {
+        nextReactions.__pin = { pinned: true, by: currentUser.id, at: new Date().toISOString() };
+      }
+      if (msg.forwarded) nextReactions.__fwd = { forwarded: true, from: msg.forwardedFromName };
+      await updateRow(config.messagesCollectionId, messageId, {
+        reactionsJson: JSON.stringify(nextReactions),
+      });
+    },
+
+    async votePoll(messageId, optionId) {
+      if (!currentUser) return;
+      const msg = messagesCache.get(messageId);
+      if (!msg || msg.deleted || !msg.attachment?.poll?.isPoll || msg.attachment.poll.closed) return;
+      const poll = msg.attachment.poll;
+      const nextOptions = poll.options.map((opt) => {
+        const hasVote = opt.votes.includes(currentUser!.id);
+        if (opt.id === optionId) {
+          return {
+            ...opt,
+            votes: hasVote
+              ? opt.votes.filter((uid) => uid !== currentUser!.id)
+              : [...opt.votes, currentUser!.id],
+          };
+        }
+        return poll.allowMultiple
+          ? opt
+          : { ...opt, votes: opt.votes.filter((uid) => uid !== currentUser!.id) };
+      });
+      const nextAttachment: MessageAttachment = {
+        ...msg.attachment,
+        poll: { ...poll, options: nextOptions },
+      };
+      await updateRow(config.messagesCollectionId, messageId, {
+        attachmentJson: JSON.stringify(nextAttachment),
+      });
+    },
+
+    async closePoll(messageId) {
+      if (!currentUser) return;
+      const msg = messagesCache.get(messageId);
+      if (!msg || msg.deleted || !msg.attachment?.poll?.isPoll || msg.senderId !== currentUser.id) return;
+      const nextAttachment: MessageAttachment = {
+        ...msg.attachment,
+        poll: { ...msg.attachment.poll, closed: true },
+      };
+      await updateRow(config.messagesCollectionId, messageId, {
+        attachmentJson: JSON.stringify(nextAttachment),
       });
     },
 

@@ -8,25 +8,25 @@ import {
   Loader2,
   Mail,
   MessageSquare,
-  Moon,
   Paperclip,
   Phone,
   ShieldCheck,
-  Sun,
   Zap,
 } from 'lucide-react';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
+import type { ThemeId } from '../lib/themes';
 import type { AppwriteConfig, TransportMode } from '../types/chat';
+import { ThemePickerButton } from './ThemePicker';
 
 interface AuthScreenProps {
   mode: TransportMode;
   config: AppwriteConfig;
   appwriteReady: boolean;
-  theme: 'light' | 'dark';
+  themeId: ThemeId;
   prefill?: { email?: string; phone?: string; name?: string } | null;
   savedProfiles?: SavedProfileEntry[];
   onSelectSavedProfile?: (profile: SavedProfileEntry) => void;
-  onToggleTheme: () => void;
+  onSelectTheme: (themeId: ThemeId) => void;
   onOpenSetup: () => void;
   onSwitchMode: (mode: TransportMode) => void;
   onRequestPhoneOtp: (phone: string) => Promise<{ tokenId: string }>;
@@ -53,11 +53,11 @@ export function AuthScreen({
   mode,
   config,
   appwriteReady,
-  theme,
+  themeId,
   prefill,
   savedProfiles = [],
   onSelectSavedProfile,
-  onToggleTheme,
+  onSelectTheme,
   onOpenSetup,
   onSwitchMode,
   onRequestPhoneOtp,
@@ -201,11 +201,11 @@ export function AuthScreen({
   };
 
   return (
-    <div className="min-h-dvh w-full bg-[#F6F8FA] dark:bg-[#0D1117] flex flex-col">
+    <div className="min-h-dvh w-full bg-[var(--bg-canvas)] flex flex-col">
       <div className="relative z-10 flex-1 flex flex-col max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         <header className="flex items-center justify-between gap-4 mb-8 sm:mb-10 pb-4 border-b border-black/[0.06] dark:border-white/[0.06]">
-          <div className="flex items-center gap-2.5 text-[#0D1117] dark:text-[#F0F6FC] whitespace-nowrap shrink-0">
-            <div className="h-9 w-9 rounded-xl bg-[#0284C7]/12 dark:bg-[#00F2FE]/12 border border-[#0284C7]/20 dark:border-[#00F2FE]/25 text-[#0284C7] dark:text-[#00F2FE] flex items-center justify-center">
+          <div className="flex items-center gap-2.5 text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-nowrap shrink-0">
+            <div className="h-9 w-9 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/20 dark:border-[var(--accent-primary)]/25 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center">
               <MessageSquare className="h-4.5 w-4.5" strokeWidth={1.85} />
             </div>
             <span className="font-display text-lg font-bold tracking-tight">Relay</span>
@@ -215,75 +215,72 @@ export function AuthScreen({
             <button
               type="button"
               onClick={onOpenSetup}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg bg-white dark:bg-[#161B22] border border-black/[0.08] dark:border-white/[0.08] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 text-xs font-medium rounded-lg bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.08] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Database className="h-3.5 w-3.5" />
               {appwriteReady ? 'Appwrite settings' : 'Connect Appwrite'}
             </button>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="h-9 w-9 rounded-lg bg-white dark:bg-[#161B22] border border-black/[0.08] dark:border-white/[0.08] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937] text-[#57606A] dark:text-[#8B949E] flex items-center justify-center transition-colors"
-              aria-label="Toggle theme"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            <ThemePickerButton
+              themeId={themeId}
+              onSelectTheme={onSelectTheme}
+              buttonClassName="h-9 w-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors"
+            />
           </div>
         </header>
 
         <div className="flex-1 flex items-center justify-center">
-          <div className="w-full bg-white dark:bg-[#161B22] rounded-2xl shadow-xl border border-[#E1E6EB] dark:border-white/[0.08] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+          <div className="w-full bg-[var(--bg-surface)] rounded-2xl shadow-xl border border-[var(--border-subtle)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
             {/* Left Intro Panel */}
-            <div className="lg:col-span-6 p-8 sm:p-10 bg-[#F6F8FA] dark:bg-[#12171E] border-b lg:border-b-0 lg:border-r border-[#E1E6EB] dark:border-white/[0.08] flex flex-col justify-between gap-8">
+            <div className="lg:col-span-6 p-8 sm:p-10 bg-[var(--bg-surface)] dark:bg-[var(--bg-canvas)] border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] flex flex-col justify-between gap-8">
               <div className="space-y-4">
                 <h1
-                  className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#0D1117] dark:text-[#F0F6FC] leading-[1.15]"
+                  className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] dark:text-[var(--text-primary)] leading-[1.15]"
                   style={{ textWrap: 'balance' }}
                 >
                   Fast, real-time messaging built for Appwrite.
                 </h1>
-                <p className="text-[15px] text-[#57606A] dark:text-[#8B949E] leading-relaxed max-w-md">
+                <p className="text-[15px] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] leading-relaxed max-w-md">
                   Sign in with your mobile number or email to send direct and group messages, reply with quotes, react, record voice notes, and share media live.
                 </p>
               </div>
 
               <div className="space-y-4">
                 <div className="flex items-start gap-3">
-                  <Zap className="h-4.5 w-4.5 text-[#0284C7] dark:text-[#00F2FE] shrink-0 mt-0.5" />
+                  <Zap className="h-4.5 w-4.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                    <div className="text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                       Live sync & read receipts
                     </div>
-                    <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                    <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                       Optimistic message delivery with single, double, and blue read ticks.
                     </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
-                  <Paperclip className="h-4.5 w-4.5 text-[#0284C7] dark:text-[#00F2FE] shrink-0 mt-0.5" />
+                  <Paperclip className="h-4.5 w-4.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                    <div className="text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                       Media, files & voice notes
                     </div>
-                    <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                    <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                       Upload straight to your Appwrite Storage bucket and preview inline.
                     </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">
-                  <ShieldCheck className="h-4.5 w-4.5 text-[#0284C7] dark:text-[#00F2FE] shrink-0 mt-0.5" />
+                  <ShieldCheck className="h-4.5 w-4.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-sm font-semibold text-[#0D1117] dark:text-[#F0F6FC]">
+                    <div className="text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                       Mobile OTP or Email sign-in
                     </div>
-                    <p className="text-xs text-[#6E7781] dark:text-[#8B949E]">
+                    <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                       Verified phone token login via Appwrite SMS or email/password auth.
                     </p>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-[#E1E6EB] dark:border-white/[0.08] text-xs text-[#6E7781] dark:text-[#8B949E] flex items-center justify-between gap-2">
+              <div className="pt-4 border-t border-[var(--border-subtle)] dark:border-white/[0.08] text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] flex items-center justify-between gap-2">
                 <span className="truncate">
                   {mode === 'appwrite'
                     ? `Appwrite · ${config.projectId || 'Not configured'}`
@@ -297,7 +294,7 @@ export function AuthScreen({
               {/* Saved profiles quick-switch strip */}
               {savedProfiles.length > 0 && onSelectSavedProfile && (
                 <div className="mb-5 space-y-2">
-                  <div className="text-[11px] font-medium text-[#6E7781] dark:text-[#8B949E]">
+                  <div className="text-[11px] font-medium text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                     Switch to a saved profile
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -306,7 +303,7 @@ export function AuthScreen({
                         key={`${p.mode}-${p.id}`}
                         type="button"
                         onClick={() => onSelectSavedProfile(p)}
-                        className="px-3 py-1.5 rounded-full bg-[#F0F3F6] dark:bg-[#1F2937] hover:bg-[#E1E6EB] dark:hover:bg-[#253041] text-xs font-medium text-[#0D1117] dark:text-[#F0F6FC] transition-colors max-w-full truncate"
+                        className="px-3 py-1.5 rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] transition-colors max-w-full truncate"
                       >
                         {p.name}
                       </button>
@@ -316,7 +313,7 @@ export function AuthScreen({
               )}
 
               {/* Backend Switcher */}
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] mb-5">
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] mb-5">
                 <button
                   type="button"
                   onClick={() => {
@@ -327,8 +324,8 @@ export function AuthScreen({
                   }}
                   className={`flex-1 py-2 px-3 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                     mode === 'appwrite'
-                      ? 'bg-white dark:bg-[#161B22] text-[#0D1117] dark:text-[#F0F6FC] shadow-sm'
-                      : 'text-[#57606A] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#E9EDEF]'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] dark:text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
                   }`}
                 >
                   Appwrite Cloud
@@ -342,8 +339,8 @@ export function AuthScreen({
                   }}
                   className={`flex-1 py-2 px-3 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                     mode === 'local'
-                      ? 'bg-white dark:bg-[#161B22] text-[#0D1117] dark:text-[#F0F6FC] shadow-sm'
-                      : 'text-[#57606A] dark:text-[#8B949E] hover:text-[#0D1117] dark:hover:text-[#E9EDEF]'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] dark:text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
                   }`}
                 >
                   Local WebSocket Room
@@ -351,7 +348,7 @@ export function AuthScreen({
               </div>
 
               {/* Login Method Tabs: Mobile Number | Email */}
-              <div className="flex items-center gap-6 border-b border-[#E1E6EB] dark:border-white/[0.08] mb-6">
+              <div className="flex items-center gap-6 border-b border-[var(--border-subtle)] dark:border-white/[0.08] mb-6">
                 <button
                   type="button"
                   onClick={() => {
@@ -360,8 +357,8 @@ export function AuthScreen({
                   }}
                   className={`pb-2.5 text-sm font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                     method === 'phone'
-                      ? 'border-[#0284C7] dark:border-[#00F2FE] text-[#0284C7] dark:text-[#00F2FE]'
-                      : 'border-transparent text-[#6E7781] dark:text-[#8B949E]'
+                      ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                      : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
                   }`}
                 >
                   <Phone className="h-3.5 w-3.5" />
@@ -375,8 +372,8 @@ export function AuthScreen({
                   }}
                   className={`pb-2.5 text-sm font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                     method === 'email'
-                      ? 'border-[#0284C7] dark:border-[#00F2FE] text-[#0284C7] dark:text-[#00F2FE]'
-                      : 'border-transparent text-[#6E7781] dark:text-[#8B949E]'
+                      ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                      : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
                   }`}
                 >
                   <Mail className="h-3.5 w-3.5" />
@@ -391,7 +388,7 @@ export function AuthScreen({
                       <div>
                         <label
                           htmlFor="relay-phone"
-                          className="block text-xs font-medium text-[#57606A] dark:text-[#8B949E] mb-1.5"
+                          className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5"
                         >
                           Mobile number
                         </label>
@@ -400,7 +397,7 @@ export function AuthScreen({
                             aria-label="Country code"
                             value={countryCode}
                             onChange={(e) => setCountryCode(e.target.value)}
-                            className="w-[118px] shrink-0 px-2.5 py-2.5 text-sm font-mono rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                            className="w-[118px] shrink-0 px-2.5 py-2.5 text-sm font-mono rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                           >
                             {COUNTRY_CODES.map((c) => (
                               <option key={c.code} value={c.code}>
@@ -417,7 +414,7 @@ export function AuthScreen({
                             onChange={(e) => setPhoneDigits(e.target.value.replace(/[^\d\s-]/g, ''))}
                             placeholder="98765 43210"
                             autoComplete="tel-national"
-                            className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono tabular-nums rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                            className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono tabular-nums rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                           />
                         </div>
                       </div>
@@ -425,7 +422,7 @@ export function AuthScreen({
                       <div>
                         <label
                           htmlFor="relay-phone-name"
-                          className="block text-xs font-medium text-[#57606A] dark:text-[#8B949E] mb-1.5"
+                          className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5"
                         >
                           Display name {mode === 'appwrite' ? '(optional for existing users)' : ''}
                         </label>
@@ -436,7 +433,7 @@ export function AuthScreen({
                           onChange={(e) => setPhoneName(e.target.value)}
                           placeholder="Alex Rivera"
                           autoComplete="name"
-                          className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                         />
                       </div>
                     </>
@@ -445,7 +442,7 @@ export function AuthScreen({
                       <button
                         type="button"
                         onClick={resetPhoneOtp}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline"
                       >
                         <ArrowLeft className="h-3.5 w-3.5" />
                         Change number ({fullPhone()})
@@ -454,7 +451,7 @@ export function AuthScreen({
                       <div>
                         <label
                           htmlFor="relay-otp"
-                          className="block text-xs font-medium text-[#57606A] dark:text-[#8B949E] mb-1.5"
+                          className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5"
                         >
                           6-digit verification code
                         </label>
@@ -469,17 +466,17 @@ export function AuthScreen({
                           onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                           placeholder="••••••"
                           autoComplete="one-time-code"
-                          className="w-full px-4 py-3 text-center text-lg tracking-[0.45em] font-mono tabular-nums rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                          className="w-full px-4 py-3 text-center text-lg tracking-[0.45em] font-mono tabular-nums rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                         />
                       </div>
 
-                      <div className="flex items-center justify-between text-xs text-[#6E7781] dark:text-[#8B949E]">
+                      <div className="flex items-center justify-between text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                         <span>SMS sent to {fullPhone()}</span>
                         <button
                           type="button"
                           onClick={handleResendOtp}
                           disabled={resendCooldown > 0 || loading}
-                          className="font-medium text-[#0284C7] dark:text-[#00F2FE] hover:underline disabled:opacity-50 disabled:no-underline tabular-nums"
+                          className="font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline disabled:opacity-50 disabled:no-underline tabular-nums"
                         >
                           {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
                         </button>
@@ -506,7 +503,7 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 px-4 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                    className="w-full py-2.5 px-4 rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                   >
                     {loading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -535,8 +532,8 @@ export function AuthScreen({
                       }}
                       className={`px-3 py-1 rounded-md font-medium transition-colors ${
                         authTab === 'signup'
-                          ? 'bg-[#E7FCE3] dark:bg-[#00F2FE]/12 text-[#0284C7] dark:text-[#00F2FE]'
-                          : 'text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937]'
+                          ? 'bg-[#E7FCE3] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                          : 'text-[var(--text-muted)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
                       }`}
                     >
                       Create account
@@ -549,8 +546,8 @@ export function AuthScreen({
                       }}
                       className={`px-3 py-1 rounded-md font-medium transition-colors ${
                         authTab === 'signin'
-                          ? 'bg-[#E7FCE3] dark:bg-[#00F2FE]/12 text-[#0284C7] dark:text-[#00F2FE]'
-                          : 'text-[#6E7781] dark:text-[#8B949E] hover:bg-[#F0F3F6] dark:hover:bg-[#1F2937]'
+                          ? 'bg-[#E7FCE3] dark:bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                          : 'text-[var(--text-muted)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
                       }`}
                     >
                       Sign in
@@ -561,7 +558,7 @@ export function AuthScreen({
                     <div>
                       <label
                         htmlFor="relay-name"
-                        className="block text-xs font-medium text-[#57606A] dark:text-[#8B949E] mb-1.5"
+                        className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5"
                       >
                         Display name
                       </label>
@@ -573,7 +570,7 @@ export function AuthScreen({
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Alex Rivera"
                         autoComplete="name"
-                        className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                       />
                     </div>
                   )}
@@ -581,7 +578,7 @@ export function AuthScreen({
                   <div>
                     <label
                       htmlFor="relay-email"
-                      className="block text-xs font-medium text-[#57606A] dark:text-[#8B949E] mb-1.5"
+                      className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5"
                     >
                       Email address
                     </label>
@@ -593,7 +590,7 @@ export function AuthScreen({
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="alex@example.com"
                       autoComplete="email"
-                      className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                     />
                   </div>
 
@@ -601,7 +598,7 @@ export function AuthScreen({
                     <div>
                       <label
                         htmlFor="relay-password"
-                        className="block text-xs font-medium text-[#57606A] dark:text-[#8B949E] mb-1.5"
+                        className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5"
                       >
                         Password
                       </label>
@@ -614,7 +611,7 @@ export function AuthScreen({
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="At least 8 characters"
                         autoComplete={authTab === 'signup' ? 'new-password' : 'current-password'}
-                        className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#F0F3F6] dark:bg-[#1F2937] text-[#0D1117] dark:text-[#F0F6FC] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[#0284C7] dark:focus:border-[#00F2FE] outline-none"
+                        className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] border border-transparent focus:border-[var(--accent-primary)] dark:focus:border-[var(--accent-primary)] outline-none"
                       />
                     </div>
                   )}
@@ -638,7 +635,7 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 px-4 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#00F2FE] dark:hover:opacity-90 text-white dark:text-[#0D1117] text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                    className="w-full py-2.5 px-4 rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                   >
                     {loading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -652,7 +649,7 @@ export function AuthScreen({
                 </form>
               )}
 
-              <p className="mt-5 text-xs text-[#6E7781] dark:text-[#8B949E] leading-relaxed">
+              <p className="mt-5 text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] leading-relaxed">
                 {mode === 'appwrite'
                   ? method === 'phone'
                     ? 'Uses Appwrite Phone OTP (createPhoneToken). Enable an SMS provider in your Appwrite console for SMS delivery, or switch to Email.'

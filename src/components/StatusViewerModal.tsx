@@ -617,14 +617,14 @@ export function StatusViewerModal({
                 type="button"
                 onClick={() => setViewersOpen(false)}
                 aria-label="Close viewers"
-                className="h-7 w-7 rounded-full flex items-center justify-center text-[#8B949E] hover:bg-white/10 hover:text-white transition-colors"
+                className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:bg-white/10 hover:text-white transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="overflow-y-auto relay-scroll p-3 space-y-1.5">
               {viewersList.length === 0 ? (
-                <p className="py-8 text-center text-xs text-[#8B949E]">
+                <p className="py-8 text-center text-xs text-[var(--text-muted)]">
                   No views yet. Share updates with your contacts.
                 </p>
               ) : (
