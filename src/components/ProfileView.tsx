@@ -18,7 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { NotificationPrefs } from '../lib/notifications';
+import { isLikelyStandaloneIOS, type NotificationPrefs } from '../lib/notifications';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
 import { getThemePreset, type ThemeId } from '../lib/themes';
 import type { ChatUser, ProfilePost, TransportMode } from '../types/chat';
@@ -751,15 +751,17 @@ export function ProfileView({
                   className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-sm font-medium text-[var(--text-primary)]">Browser desktop alerts</div>
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Phone & desktop pop-up alerts</div>
                     <div className="text-[11.5px] text-[var(--text-secondary)]">
                       {notificationPermission === 'unsupported'
-                        ? 'Not supported in this browser window'
+                        ? isLikelyStandaloneIOS()
+                          ? 'On iPhone/iPad: Share → Add to Home Screen to enable alerts'
+                          : 'Not supported in this browser window'
                         : notificationPermission === 'denied'
-                          ? 'Blocked in browser site settings'
+                          ? 'Blocked in browser/phone site settings'
                           : notificationPrefs.desktop && notificationPermission === 'granted'
-                            ? 'Active when this tab is in the background'
-                            : 'Show system notifications when tab is hidden'}
+                            ? 'Active via service worker for background chat alerts'
+                            : 'Tap to allow heads-up notifications on this device'}
                     </div>
                   </div>
                   <span

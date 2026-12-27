@@ -67,7 +67,8 @@ import {
   playMessageAlertSound,
   requestNotificationPermission,
   saveNotificationPrefs,
-  showDesktopMessageNotification,
+  showSystemMessageNotification,
+  triggerNotificationVibration,
   unlockNotificationAudio,
   updateDocumentTitleUnread,
   type NotificationPrefs,
@@ -147,6 +148,13 @@ export default function App() {
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => getNotificationPermission());
+  const [notifPromptDismissed, setNotifPromptDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gvone_notif_prompt_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [alertItems, setAlertItems] = useState<MessageAlertItem[]>([]);
   const [keepChatsMap, setKeepChatsMap] = useState<Record<string, boolean>>(() => {
     try {
@@ -278,6 +286,64 @@ export default function App() {
     };
   }, []);
 
+  // Refresh permission state when returning to the app on mobile
+  useEffect(() => {
+    const syncPerm = () => {
+      setNotificationPermission(getNotificationPermission());
+    };
+    document.addEventListener('visibilitychange', syncPerm);
+    window.addEventListener('focus', syncPerm);
+    return () => {
+      document.removeEventListener('visibilitychange', syncPerm);
+      window.removeEventListener('focus', syncPerm);
+    };
+  }, []);
+
+  // Route taps on mobile Service Worker notifications straight to the right chat
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; conversationId?: string; messageId?: string } | undefined;
+      if (data?.type !== 'GVONE_OPEN_CONVERSATION' || !data.conversationId) return;
+      setActiveConversationId(data.conversationId);
+      setInfoOpen(false);
+      setThreadsOpen(false);
+      setActiveTab('chat');
+      if (data.messageId) {
+        setHighlightedMsgId(data.messageId);
+        setTimeout(() => {
+          setHighlightedMsgId((cur) => (cur === data.messageId ? null : cur));
+        }, 1400);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
+
+  // Handle opening the app directly from a mobile notification URL (?chat=...&msg=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const chatParam = params.get('chat');
+      const msgParam = params.get('msg');
+      if (chatParam) {
+        setActiveConversationId(chatParam);
+        setActiveTab('chat');
+        if (msgParam) setHighlightedMsgId(msgParam);
+        params.delete('chat');
+        params.delete('msg');
+        const nextQuery = params.toString();
+        const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const dismissAlert = useCallback((id: string) => {
     setAlertItems((prev) => prev.filter((item) => item.id !== id));
   }, []);
@@ -334,6 +400,7 @@ export default function App() {
     if (prefs.sound) {
       playMessageAlertSound(true);
     }
+    triggerNotificationVibration();
     const sampleTitle = 'Gvone Chat';
     const sampleBody = prefs.previews
       ? 'Hey! This is how new chat message alerts will look and sound.'
@@ -348,13 +415,47 @@ export default function App() {
       createdAt: Date.now(),
     });
     if (prefs.desktop && getNotificationPermission() === 'granted') {
-      showDesktopMessageNotification({
+      showSystemMessageNotification({
         title: sampleTitle,
         body: sampleBody,
         tag: 'gvone-test-alert',
-      });
+      }).catch(() => {});
     }
   }, [pushChatAlert]);
+
+  const handleEnableSystemNotificationsFromPrompt = useCallback(async () => {
+    unlockNotificationAudio();
+    const result = await requestNotificationPermission();
+    setNotificationPermission(result);
+    if (result === 'granted') {
+      setNotificationPrefs((prev) => ({ ...prev, enabled: true, desktop: true }));
+      setNotifPromptDismissed(true);
+      try {
+        localStorage.setItem('gvone_notif_prompt_dismissed', '1');
+      } catch {
+        // Ignore
+      }
+      showToast('Pop-up chat notifications enabled.');
+      showSystemMessageNotification({
+        title: 'Gvone Chat',
+        body: 'You will now get pop-up alerts for new chat messages.',
+        tag: 'gvone-enabled-alert',
+      }).catch(() => {});
+    } else if (result === 'denied') {
+      showToast('Blocked in browser settings. Enable notifications in site permissions.');
+    } else {
+      showToast('Pop-up notifications are not supported in this browser window.');
+    }
+  }, [showToast]);
+
+  const handleDismissNotificationPrompt = useCallback(() => {
+    setNotifPromptDismissed(true);
+    try {
+      localStorage.setItem('gvone_notif_prompt_dismissed', '1');
+    } catch {
+      // Ignore
+    }
+  }, []);
 
   // Periodically clear expired typing indicators
   useEffect(() => {
@@ -508,7 +609,9 @@ export default function App() {
             if (!isConversationMuted(conv, myId)) {
               const isViewingThisChat =
                 activeTabRef.current === 'chat' && activeId === msg.conversationId;
-              const isTabHidden = typeof document !== 'undefined' && document.hidden;
+              const isTabHidden =
+                typeof document !== 'undefined' &&
+                (document.hidden || document.visibilityState !== 'visible');
               const prefs = notificationPrefsRef.current;
 
               if (prefs.enabled && (!isViewingThisChat || isTabHidden)) {
@@ -527,6 +630,7 @@ export default function App() {
                 if (prefs.sound) {
                   playMessageAlertSound();
                 }
+                triggerNotificationVibration();
 
                 if (!isViewingThisChat) {
                   pushChatAlert({
@@ -543,19 +647,21 @@ export default function App() {
                   });
                 }
 
-                if (prefs.desktop && isTabHidden && getNotificationPermission() === 'granted') {
-                  showDesktopMessageNotification({
+                if (prefs.desktop && getNotificationPermission() === 'granted') {
+                  showSystemMessageNotification({
                     title: isGroup ? `${display.title} · ${senderName}` : display.title,
                     body,
                     tag: `gvone_conv_${msg.conversationId}`,
                     icon: (isGroup ? sender?.avatarUrl : display.peer?.avatarUrl) || './pwa-192x192.png',
+                    conversationId: msg.conversationId,
+                    messageId: msg.id,
                     onClick: () => {
                       setActiveConversationId(msg.conversationId);
                       setInfoOpen(false);
                       setThreadsOpen(false);
                       setActiveTab('chat');
                     },
-                  });
+                  }).catch(() => {});
                 }
               }
             }
@@ -2429,6 +2535,15 @@ export default function App() {
                   onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
                   notificationsEnabled={notificationPrefs.enabled}
                   onToggleNotifications={handleToggleNotificationsQuick}
+                  showNotificationPrompt={
+                    notificationPrefs.enabled &&
+                    !notifPromptDismissed &&
+                    notificationPermission === 'default'
+                  }
+                  onEnableSystemNotifications={() => {
+                    handleEnableSystemNotificationsFromPrompt().catch(() => {});
+                  }}
+                  onDismissNotificationPrompt={handleDismissNotificationPrompt}
                   onSignOut={handleSignOut}
                 />
                 {/* Desktop resize handle */}

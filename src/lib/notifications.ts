@@ -10,7 +10,7 @@ export interface NotificationPrefs {
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   enabled: true,
   sound: true,
-  desktop: false,
+  desktop: true,
   previews: true,
 };
 
@@ -46,24 +46,43 @@ export function saveNotificationPrefs(prefs: NotificationPrefs): void {
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   return Notification.permission;
 }
 
 export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   if (Notification.permission === 'granted' || Notification.permission === 'denied') {
     return Notification.permission;
   }
   try {
-    return await Notification.requestPermission();
+    const result = await Notification.requestPermission();
+    return result;
   } catch {
-    return 'denied';
+    // Legacy callback-style fallback (older Safari)
+    return new Promise((resolve) => {
+      try {
+        Notification.requestPermission((perm) => resolve(perm));
+      } catch {
+        resolve('denied');
+      }
+    });
   }
+}
+
+export function isLikelyStandaloneIOS(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent || '';
+  const isIOS = /iPad|iPhone|iPod/i.test(ua);
+  if (!isIOS) return false;
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+  return !isStandalone;
 }
 
 function getAudioContext(): AudioContext | null {
@@ -92,6 +111,16 @@ export function unlockNotificationAudio(): void {
   }
 }
 
+export function triggerNotificationVibration(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([120, 60, 120]);
+    }
+  } catch {
+    // Ignore on browsers that block vibration
+  }
+}
+
 export function playMessageAlertSound(force = false): void {
   const nowMs = Date.now();
   if (!force && nowMs - lastSoundPlayedAt < SOUND_COOLDOWN_MS) return;
@@ -105,8 +134,8 @@ export function playMessageAlertSound(force = false): void {
     const gain = ctx.createGain();
     gain.connect(ctx.destination);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.075, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    gain.gain.exponentialRampToValueAtTime(0.085, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
 
     // Subtle crisp two-tone chime (E5 -> A5)
     const notes = [659.25, 880.0];
@@ -158,23 +187,59 @@ export function formatMessageAlertPreview(msg: ChatMessage, showPreview = true):
   return clean ? clean.slice(0, 140) : 'New message';
 }
 
-export function showDesktopMessageNotification(options: {
+export async function showSystemMessageNotification(options: {
   title: string;
   body: string;
   tag?: string;
   icon?: string;
+  conversationId?: string;
+  messageId?: string;
   onClick?: () => void;
-}): void {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
-  if (Notification.permission !== 'granted') return;
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
 
+  const iconUrl = options.icon || './pwa-192x192.png';
+  const swOptions: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+    body: options.body,
+    tag: options.tag || (options.conversationId ? `gvone_conv_${options.conversationId}` : 'gvone_msg'),
+    icon: iconUrl,
+    badge: './pwa-192x192.png',
+    renotify: true,
+    silent: false,
+    vibrate: [120, 60, 120],
+    data: {
+      conversationId: options.conversationId || '',
+      messageId: options.messageId || '',
+    },
+  };
+
+  // Prefer ServiceWorkerRegistration.showNotification (required on Android Chrome & iOS PWAs)
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg =
+        (await navigator.serviceWorker.getRegistration()) ||
+        (await Promise.race<ServiceWorkerRegistration | undefined>([
+          navigator.serviceWorker.ready,
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+        ]));
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(options.title, swOptions);
+        return true;
+      }
+    } catch {
+      // Fall through to standard Notification constructor
+    }
+  }
+
+  // Fallback for desktop browsers without an active service worker
   try {
     const notification = new Notification(options.title, {
       body: options.body,
-      tag: options.tag,
-      icon: options.icon || './pwa-192x192.png',
+      tag: swOptions.tag,
+      icon: iconUrl,
       badge: './pwa-192x192.png',
-      silent: true, // We handle sound cleanly via Web Audio API
+      silent: false,
     });
     notification.onclick = () => {
       try {
@@ -188,8 +253,9 @@ export function showDesktopMessageNotification(options: {
     setTimeout(() => {
       notification.close();
     }, 5500);
+    return true;
   } catch {
-    // Some embedded contexts block `new Notification(...)`
+    return false;
   }
 }
 

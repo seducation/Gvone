@@ -70,6 +70,9 @@ interface SidebarProps {
   onOpenGlobalSearch?: () => void;
   notificationsEnabled?: boolean;
   onToggleNotifications?: () => void;
+  showNotificationPrompt?: boolean;
+  onEnableSystemNotifications?: () => void;
+  onDismissNotificationPrompt?: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -154,6 +157,9 @@ export function Sidebar({
   onOpenGlobalSearch,
   notificationsEnabled = true,
   onToggleNotifications,
+  showNotificationPrompt = false,
+  onEnableSystemNotifications,
+  onDismissNotificationPrompt,
   onSignOut,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
@@ -446,6 +452,36 @@ export function Sidebar({
           })}
         </div>
       </div>
+
+      {showNotificationPrompt && onEnableSystemNotifications && (
+        <div className="mx-2 mt-2 px-3 py-2 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/25 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Bell className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0" strokeWidth={2} />
+            <span className="text-[11.5px] font-medium text-[var(--text-primary)] truncate">
+              Allow pop-up chat alerts
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onEnableSystemNotifications}
+              className="h-6 px-2.5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-[11px] font-semibold hover:opacity-90 active:scale-95 transition-all"
+            >
+              Allow
+            </button>
+            {onDismissNotificationPrompt && (
+              <button
+                type="button"
+                onClick={onDismissNotificationPrompt}
+                className="h-6 w-6 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/10 dark:hover:bg-white/10"
+                aria-label="Dismiss alert prompt"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Conversation List */}
       <div className="flex-1 overflow-y-auto relay-scroll pt-1.5 pb-24 md:pb-2 px-2 space-y-0.5">

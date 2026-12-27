@@ -151,7 +151,7 @@ export function NotificationAlertStack({
 
   return (
     <div
-      className="pointer-events-none fixed top-3 left-3 right-3 sm:left-auto sm:right-4 sm:top-4 sm:w-[348px] z-[70] flex flex-col gap-2"
+      className="pointer-events-none fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] left-3 right-3 sm:left-auto sm:right-4 sm:top-4 sm:w-[348px] z-[120] flex flex-col gap-2"
       aria-label="Message notifications"
     >
       {alerts.map((alert) => (
