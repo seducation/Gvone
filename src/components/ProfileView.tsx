@@ -26,6 +26,7 @@ import { Avatar } from './Avatar';
 import { PostCard } from './PostCard';
 import { ThemeGrid } from './ThemePicker';
 import { toHandle } from './commentText';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 
 type ProfileTab = 'posts' | 'edit' | 'settings';
 
@@ -100,6 +101,19 @@ export function ProfileView({
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useRegisterBackHandler(
+    'profile-post-composer',
+    composerOpen,
+    () => setComposerOpen(false),
+    BACK_PRIORITY.COMPOSER
+  );
+  useRegisterBackHandler(
+    'profile-sub-tab',
+    activeTab !== 'posts',
+    () => setActiveTab('posts'),
+    BACK_PRIORITY.SUB_TAB
+  );
 
   const myPosts = useMemo(
     () =>

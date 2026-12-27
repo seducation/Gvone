@@ -40,6 +40,7 @@ import type { ThemeId } from '../lib/themes';
 import { Avatar } from './Avatar';
 import { ProfileDrawer } from './ProfileDrawer';
 import { ThemePickerButton } from './ThemePicker';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 
 interface SidebarProps {
   currentUser: ChatUser;
@@ -167,6 +168,13 @@ export function Sidebar({
   const [drawer, setDrawer] = useState<'none' | 'profile' | 'starred'>('none');
   const [expandedUnfollowed, setExpandedUnfollowed] = useState<Set<string>>(() => new Set());
   const followedSet = followedThreadIds || new Set<string>();
+
+  useRegisterBackHandler(
+    'sidebar-drawer',
+    drawer !== 'none',
+    () => setDrawer('none'),
+    BACK_PRIORITY.DRAWER
+  );
 
   const toggleExpandUnfollowed = (parentId: string) => {
     setExpandedUnfollowed((prev) => {

@@ -5,6 +5,11 @@ import { AuthScreen } from './components/AuthScreen';
 import { CallModal } from './components/CallModal';
 import { ChatThread } from './components/ChatThread';
 import { useWebRTCCall, type MissedCallAlertInfo } from './hooks/useWebRTCCall';
+import {
+  BACK_PRIORITY,
+  useAndroidBackNavigation,
+  useRegisterBackHandler,
+} from './hooks/useAndroidBackNavigation';
 import { FloatingBottomNav, type NavTab } from './components/FloatingBottomNav';
 import { ForwardMessageModal, type ForwardTarget } from './components/ForwardMessageModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -121,6 +126,7 @@ export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [chatOriginTab, setChatOriginTab] = useState<NavTab | null>(null);
   const [typingMap, setTypingMap] = useState<Record<string, TypingState[]>>({});
 
   const [setupOpen, setSetupOpen] = useState(false);
@@ -876,6 +882,8 @@ export default function App() {
             setStatusViewerAuthorId(null);
             setStatusComposerOpen(false);
             setActiveConversationId(null);
+            setChatOriginTab(null);
+            setActiveTab('home');
           }
         })
         .catch(() => {
@@ -2554,6 +2562,9 @@ export default function App() {
     (conversationIdOrMessageId: string, maybeMessageId?: string) => {
       const convId = maybeMessageId ? conversationIdOrMessageId : activeConversationId;
       const msgId = maybeMessageId || conversationIdOrMessageId;
+      if (activeTabRef.current !== 'chat') {
+        setChatOriginTab(activeTabRef.current);
+      }
       setActiveTab('chat');
       if (convId && convId !== activeConversationId) {
         setActiveConversationId(convId);
@@ -2575,6 +2586,161 @@ export default function App() {
     if (switchToAppwrite) setMode('appwrite');
     showToast('Appwrite configuration saved.');
   };
+
+  const handleBackFromChat = useCallback(() => {
+    const origin = chatOriginTab;
+    setActiveConversationId(null);
+    setThreadsOpen(false);
+    setInfoOpen(false);
+    setInfoInitialTab(undefined);
+    setChatOriginTab(null);
+    if (origin === 'home' || origin === 'thread' || origin === 'profile') {
+      setActiveTab(origin);
+    }
+  }, [chatOriginTab]);
+
+  // Register Android/browser hardware back button handlers in priority order
+  const hasUser = Boolean(currentUser);
+  const directHomeChat =
+    activeTab === 'chat' && Boolean(activeConversationId) && chatOriginTab === 'home';
+
+  useRegisterBackHandler(
+    'tab',
+    hasUser && activeTab !== 'home' && !directHomeChat,
+    () => {
+      setInfoOpen(false);
+      setThreadsOpen(false);
+      setInfoInitialTab(undefined);
+      setChatOriginTab(null);
+      setActiveTab('home');
+    },
+    BACK_PRIORITY.TAB
+  );
+  useRegisterBackHandler(
+    'conversation',
+    hasUser && activeTab === 'chat' && Boolean(activeConversationId),
+    handleBackFromChat,
+    BACK_PRIORITY.CONVERSATION
+  );
+  useRegisterBackHandler(
+    'thread',
+    hasUser && activeTab === 'chat' && Boolean(activeThreadParent),
+    () => {
+      if (activeThreadParent) {
+        setActiveConversationId(activeThreadParent.id);
+        setInfoOpen(false);
+        setInfoInitialTab(undefined);
+      }
+    },
+    BACK_PRIORITY.THREAD
+  );
+  useRegisterBackHandler(
+    'threads-drawer',
+    hasUser && threadsOpen,
+    () => setThreadsOpen(false),
+    BACK_PRIORITY.THREADS_DRAWER
+  );
+  useRegisterBackHandler(
+    'info-drawer',
+    hasUser && infoOpen,
+    () => {
+      setInfoOpen(false);
+      setInfoInitialTab(undefined);
+    },
+    BACK_PRIORITY.INFO_DRAWER
+  );
+  useRegisterBackHandler(
+    'side-peek',
+    hasUser && Boolean(sidePeekMessageId),
+    () => setSidePeekMessageId(null),
+    BACK_PRIORITY.SIDE_PEEK
+  );
+  useRegisterBackHandler(
+    'setup-modal',
+    setupOpen,
+    () => setSetupOpen(false),
+    BACK_PRIORITY.MODAL
+  );
+  useRegisterBackHandler(
+    'new-chat-modal',
+    newChatOpen,
+    () => setNewChatOpen(false),
+    BACK_PRIORITY.NEW_CHAT
+  );
+  useRegisterBackHandler(
+    'poll-modal',
+    hasUser && pollModalOpen && Boolean(activeConversationId),
+    () => setPollModalOpen(false),
+    BACK_PRIORITY.POLL_MODAL
+  );
+  useRegisterBackHandler(
+    'database-modal',
+    hasUser && databaseModalOpen && Boolean(activeConversationId),
+    () => setDatabaseModalOpen(false),
+    BACK_PRIORITY.DATABASE_MODAL
+  );
+  useRegisterBackHandler(
+    'schedule-modal',
+    hasUser && scheduleModalOpen && Boolean(activeConversationId),
+    () => setScheduleModalOpen(false),
+    BACK_PRIORITY.SCHEDULE_MODAL
+  );
+  useRegisterBackHandler(
+    'global-search-modal',
+    hasUser && globalSearchOpen,
+    () => setGlobalSearchOpen(false),
+    BACK_PRIORITY.GLOBAL_SEARCH
+  );
+  useRegisterBackHandler(
+    'forward-modal',
+    hasUser && Boolean(forwardingMessage),
+    () => setForwardingMessage(null),
+    BACK_PRIORITY.FORWARD_MODAL
+  );
+  useRegisterBackHandler(
+    'post-modal',
+    hasUser && Boolean(activePostModalId),
+    () => setActivePostModalId(null),
+    BACK_PRIORITY.POST_MODAL
+  );
+  useRegisterBackHandler(
+    'status-viewer',
+    hasUser && Boolean(statusViewerAuthorId),
+    () => setStatusViewerAuthorId(null),
+    BACK_PRIORITY.STATUS_VIEWER
+  );
+  useRegisterBackHandler(
+    'status-composer',
+    hasUser && statusComposerOpen,
+    () => setStatusComposerOpen(false),
+    BACK_PRIORITY.STATUS_COMPOSER
+  );
+  useRegisterBackHandler(
+    'snap-modal',
+    hasUser && snapModal.open,
+    () =>
+      setSnapModal((prev) => ({
+        ...prev,
+        open: false,
+        autoStartCamera: false,
+        showRecipientPicker: false,
+      })),
+    BACK_PRIORITY.SNAP_MODAL
+  );
+  useRegisterBackHandler(
+    'call-fullscreen',
+    rtcCall.phase !== 'idle' && !rtcCall.minimized,
+    () => rtcCall.setMinimized(true),
+    BACK_PRIORITY.CALL_FULLSCREEN
+  );
+  useRegisterBackHandler(
+    'lightbox',
+    Boolean(lightbox),
+    () => setLightbox(null),
+    BACK_PRIORITY.LIGHTBOX
+  );
+
+  useAndroidBackNavigation(!booting);
 
   if (booting) {
     return (
@@ -2628,8 +2794,10 @@ export default function App() {
               posts={profilePosts}
               statuses={statuses}
               onOpenChat={(id) => {
+                setChatOriginTab('home');
                 setActiveConversationId(id);
                 setInfoOpen(false);
+                setThreadsOpen(false);
                 setActiveTab('chat');
               }}
               onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
@@ -2661,8 +2829,10 @@ export default function App() {
               onToggleFollowThread={handleToggleFollowThread}
               onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
               onOpenChat={(id) => {
+                setChatOriginTab('thread');
                 setActiveConversationId(id);
                 setInfoOpen(false);
+                setThreadsOpen(false);
                 setActiveTab('chat');
               }}
               onPreviewImage={(src, alt) => setLightbox({ src, alt })}
@@ -2727,6 +2897,7 @@ export default function App() {
                   followedThreadIds={followedThreadSet}
                   onToggleFollowThread={handleToggleFollowThread}
                   onSelectConversation={(id) => {
+                    setChatOriginTab(null);
                     setActiveConversationId(id);
                     setInfoOpen(false);
                   }}
@@ -2783,11 +2954,7 @@ export default function App() {
                   messages={activeMessages}
                   typingUsers={activeConversationId ? typingByConversation.get(activeConversationId) || [] : []}
                   highlightedMessageId={highlightedMsgId}
-                  onBackMobile={() => {
-                    setActiveConversationId(null);
-                    setThreadsOpen(false);
-                    setInfoOpen(false);
-                  }}
+                  onBackMobile={handleBackFromChat}
                   onBackToParent={
                     activeThreadParent
                       ? () => {
@@ -3021,6 +3188,7 @@ export default function App() {
             activeTab={activeTab}
             onChange={(tab) => {
               setActiveTab(tab);
+              setChatOriginTab(null);
               setInfoOpen(false);
               setThreadsOpen(false);
             }}

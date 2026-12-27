@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type TouchEvent,
 } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import {
   ArrowDown,
   ArrowLeft,
@@ -197,6 +198,22 @@ export function ChatThread({
   const recordStartRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  useRegisterBackHandler(
+    'chat-emoji-picker',
+    emojiOpen,
+    () => setEmojiOpen(false),
+    BACK_PRIORITY.PICKER
+  );
+  useRegisterBackHandler(
+    'chat-search-bar',
+    searchOpen,
+    () => {
+      setSearchOpen(false);
+      setSearchQuery('');
+    },
+    BACK_PRIORITY.SEARCH
+  );
 
   // Clear local draft/reply/edit when switching conversations
   useEffect(() => {

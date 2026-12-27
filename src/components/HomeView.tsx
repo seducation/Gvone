@@ -36,6 +36,7 @@ import {
 import type { ThemeId } from '../lib/themes';
 import { FeedMediaImage, PostCard } from './PostCard';
 import { ThemePickerButton } from './ThemePicker';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 
 const MAX_POST_IMAGE_BYTES = 10 * 1024 * 1024;
 
@@ -106,6 +107,13 @@ export function HomeView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [burstId, setBurstId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useRegisterBackHandler(
+    'home-post-composer',
+    composerOpen,
+    () => setComposerOpen(false),
+    BACK_PRIORITY.COMPOSER
+  );
 
   const handleCopyText = (id: string, text: string) => {
     if (!text) return;
@@ -894,6 +902,13 @@ function FeedMessageRow({
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useRegisterBackHandler(
+    `home-msg-menu-${message.id}`,
+    menuOpen,
+    () => setMenuOpen(false),
+    BACK_PRIORITY.MENU
+  );
 
   useEffect(() => {
     if (!menuOpen) return;
