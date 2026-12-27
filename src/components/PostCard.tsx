@@ -105,9 +105,27 @@ export function PostCard({
   const copied = isCopied || localCopied;
   const bursting = showBurst || localBurst;
 
+  const captionParts = useMemo(() => {
+    if (!post.caption) return { heading: null as string | null, body: '' };
+    const lines = post.caption.split('\n');
+    if (lines.length === 0 || !lines[0].startsWith('# ')) {
+      return { heading: null as string | null, body: post.caption };
+    }
+    const heading = lines[0].slice(2).trim();
+    if (!heading) return { heading: null as string | null, body: post.caption };
+    let startIdx = 1;
+    while (startIdx < lines.length && lines[startIdx].trim() === '') {
+      startIdx++;
+    }
+    return {
+      heading,
+      body: lines.slice(startIdx).join('\n'),
+    };
+  }, [post.caption]);
+
   const trunc = useMemo(
-    () => (post.caption ? computeTruncatedText(post.caption) : { truncated: '', isTruncated: false }),
-    [post.caption]
+    () => (captionParts.body ? computeTruncatedText(captionParts.body) : { truncated: '', isTruncated: false }),
+    [captionParts.body]
   );
 
   const handleCopy = () => {
@@ -132,12 +150,14 @@ export function PostCard({
   };
 
   return (
-    <article className="py-4 flex items-start gap-3 font-['Roboto',system-ui,-apple-system,sans-serif] transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg">
+    <article className="py-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 items-center font-['Roboto',system-ui,-apple-system,sans-serif] transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg">
       {/* Left Column: 36px circular avatar */}
       <button
         type="button"
         onClick={() => (isMe ? onGoToProfile?.() : onMessageAuthor?.(post.authorId))}
-        className="shrink-0 pt-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]"
+        className={`shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)] ${
+          captionParts.heading ? 'self-start pt-0.5' : ''
+        }`}
         title={isMe ? 'View your profile' : `Message ${authorName}`}
       >
         <Avatar
@@ -149,10 +169,9 @@ export function PostCard({
         />
       </button>
 
-      {/* Main Content Area (Right of Avatar) */}
-      <div className="flex-1 min-w-0">
-        {/* Author Header */}
-        <div className="flex items-center justify-between gap-2 min-w-0 mb-1">
+      {/* Author Header (+ optional Subject heading directly under @name) */}
+      <div className="min-w-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span
               className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
@@ -253,9 +272,17 @@ export function PostCard({
             )}
           </div>
         </div>
+        {captionParts.heading && (
+          <h1 className="font-display text-[17px] font-semibold tracking-tight leading-[1.3] text-[var(--text-primary)] mt-1 break-words">
+            {captionParts.heading}
+          </h1>
+        )}
+      </div>
 
+      {/* Main Body Area: directly below profile photo flush to the left corner */}
+      <div className="col-span-2 min-w-0 w-full pt-0.5">
         {/* Post Caption Body with inline timestamp pills & Read more truncation */}
-        {post.caption && (
+        {captionParts.body && (
           <div
             className={`text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-pre-wrap break-words ${
               hasMedia ? 'text-[14px] leading-[1.48]' : 'text-[14.5px] leading-[1.52]'
@@ -274,7 +301,7 @@ export function PostCard({
               </>
             ) : (
               <>
-                {renderTextWithTimestamps(post.caption, `fp-${post.id}-f`)}
+                {renderTextWithTimestamps(captionParts.body, `fp-${post.id}-f`)}
                 {trunc.isTruncated && (
                   <button
                     type="button"
@@ -329,85 +356,88 @@ export function PostCard({
           </div>
         )}
 
-        {/* Action Row: Like (with count), Reply/Message, Creator Heart Badge, Copy */}
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3.5">
-            <button
-              type="button"
-              onClick={() => onToggleLike?.(post.id)}
-              aria-pressed={liked}
-              aria-label={liked ? 'Unlike post' : 'Like post'}
-              className={`inline-flex items-center gap-1.5 py-1 pr-1 rounded-full text-[12.5px] tabular-nums transition-colors ${
-                liked
-                  ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
-                  : 'text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
-              }`}
-            >
-              <ThumbsUp
-                className={`h-[16px] w-[16px] ${liked ? 'fill-current' : ''}`}
-                strokeWidth={1.65}
-              />
-              {likeCount > 0 && <span>{likeCount}</span>}
-            </button>
+        {/* Action Row: Like, Message, Heart on left; icon-only Open & Copy strictly on the same line */}
+        <div className="mt-2 flex items-center gap-2 sm:gap-3.5 flex-nowrap">
+          <button
+            type="button"
+            onClick={() => onToggleLike?.(post.id)}
+            aria-pressed={liked}
+            aria-label={liked ? 'Unlike post' : 'Like post'}
+            className={`inline-flex items-center gap-1.5 py-1 pr-1 rounded-full text-[12.5px] tabular-nums transition-colors ${
+              liked
+                ? 'text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                : 'text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white'
+            }`}
+          >
+            <ThumbsUp
+              className={`h-[16px] w-[16px] ${liked ? 'fill-current' : ''}`}
+              strokeWidth={1.65}
+            />
+            {likeCount > 0 && <span>{likeCount}</span>}
+          </button>
 
-            <button
-              type="button"
-              onClick={() => (isMe || !onMessageAuthor ? onOpenPost?.(post) : onMessageAuthor(post.authorId))}
-              aria-label={isMe || !onMessageAuthor ? 'View post' : `Message ${authorName}`}
-              title={isMe || !onMessageAuthor ? 'View post' : `Message ${authorName}`}
-              className="inline-flex items-center gap-1.5 py-1 px-0.5 rounded-full text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white transition-colors"
-            >
-              <MessageSquare className="h-[15.5px] w-[15.5px]" strokeWidth={1.65} />
-            </button>
+          <button
+            type="button"
+            onClick={() => (isMe || !onMessageAuthor ? onOpenPost?.(post) : onMessageAuthor(post.authorId))}
+            aria-label={isMe || !onMessageAuthor ? 'View post' : `Message ${authorName}`}
+            title={isMe || !onMessageAuthor ? 'View post' : `Message ${authorName}`}
+            className="inline-flex items-center gap-1.5 py-1 px-0.5 rounded-full text-[var(--text-primary)]/80 dark:text-[var(--text-primary)]/90 hover:text-[var(--text-primary)] dark:hover:text-white transition-colors"
+          >
+            <MessageSquare className="h-[15.5px] w-[15.5px]" strokeWidth={1.65} />
+          </button>
 
-            <button
-              type="button"
-              onClick={() => onToggleLike?.(post.id)}
-              aria-label={liked ? 'Remove heart' : 'Heart post'}
-              aria-pressed={liked}
-              title={likeCount > 0 ? `${likeCount} like${likeCount === 1 ? '' : 's'}` : 'Heart'}
-              className={`inline-flex items-center gap-1.5 py-0.5 px-0.5 rounded-full transition-opacity ${
-                liked || likeCount > 0 ? 'opacity-100' : 'opacity-55 hover:opacity-100'
-              }`}
-            >
-              <CreatorHeartBadge
-                src={author?.avatarUrl}
-                name={authorName}
-                seed={post.authorId}
-                active={liked || likeCount > 0}
-              />
-              {likeCount > 1 && (
-                <span className="text-[12px] tabular-nums text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
-                  {likeCount}
-                </span>
-              )}
-            </button>
-
-            {post.caption && (
-              <button
-                type="button"
-                onClick={handleCopy}
-                aria-label="Copy post text"
-                title={copied ? 'Copied' : 'Copy text'}
-                className="inline-flex items-center py-1 px-0.5 rounded-full text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors"
-              >
-                {copied ? (
-                  <Check className="h-[15px] w-[15px] text-[#10B981]" strokeWidth={2} />
-                ) : (
-                  <Copy className="h-[15px] w-[15px]" strokeWidth={1.65} />
-                )}
-              </button>
+          <button
+            type="button"
+            onClick={() => onToggleLike?.(post.id)}
+            aria-label={liked ? 'Remove heart' : 'Heart post'}
+            aria-pressed={liked}
+            title={likeCount > 0 ? `${likeCount} like${likeCount === 1 ? '' : 's'}` : 'Heart'}
+            className={`inline-flex items-center gap-1.5 py-0.5 px-0.5 rounded-full transition-opacity ${
+              liked || likeCount > 0 ? 'opacity-100' : 'opacity-55 hover:opacity-100'
+            }`}
+          >
+            <CreatorHeartBadge
+              src={author?.avatarUrl}
+              name={authorName}
+              seed={post.authorId}
+              active={liked || likeCount > 0}
+            />
+            {likeCount > 1 && (
+              <span className="text-[12px] tabular-nums text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
+                {likeCount}
+              </span>
             )}
-          </div>
+          </button>
 
-          {onOpenPost && (
-            <button
-              type="button"
-              onClick={() => onOpenPost(post)}
-              className="text-[12px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] transition-colors shrink-0"
-            >
-              Open
-            </button>
+          {(onOpenPost || post.caption) && (
+            <div className="ml-auto flex items-center gap-2 shrink-0">
+              {onOpenPost && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPost(post)}
+                  aria-label="Open post"
+                  title="Open post"
+                  className="inline-flex items-center justify-center p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
+                >
+                  <Maximize2 className="h-[15px] w-[15px] shrink-0" strokeWidth={1.7} />
+                </button>
+              )}
+              {post.caption && (
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  aria-label={copied ? 'Copied' : 'Copy post text'}
+                  title={copied ? 'Copied' : 'Copy text'}
+                  className="inline-flex items-center justify-center p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors shrink-0"
+                >
+                  {copied ? (
+                    <Check className="h-[15px] w-[15px] text-emerald-400 shrink-0" strokeWidth={2} />
+                  ) : (
+                    <Copy className="h-[15px] w-[15px] shrink-0" strokeWidth={1.7} />
+                  )}
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
