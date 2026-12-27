@@ -495,34 +495,42 @@ export function CallModal({
                     ? formatCallTimer(elapsedSeconds)
                     : callStatusText || (phase === 'outgoing' ? 'Calling...' : 'Connecting...')}
                 </p>
-                {phase === 'outgoing' && typeof callInfo.pushSentCount === 'number' && (
-                  <div
-                    className={`mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
-                      callInfo.pushSentCount > 0
-                        ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                        : (callInfo.onlineTargets?.length || 0) === 0
-                          ? 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-                          : 'bg-white/10 border-white/15 text-white/75'
-                    }`}
-                  >
-                    {callInfo.pushSentCount > 0 ? (
-                      <>
-                        <BellRing className="h-3.5 w-3.5" />
-                        <span>Device alert sent</span>
-                      </>
-                    ) : (callInfo.onlineTargets?.length || 0) === 0 ? (
-                      <>
-                        <WifiOff className="h-3.5 w-3.5" />
-                        <span>No background push enabled for recipient</span>
-                      </>
-                    ) : (
-                      <>
-                        <BellRing className="h-3.5 w-3.5" />
-                        <span>Ringing live in app</span>
-                      </>
-                    )}
-                  </div>
-                )}
+                {phase === 'outgoing' &&
+                  ((callInfo.ringingTargets?.length || 0) > 0 ||
+                    typeof callInfo.pushSentCount === 'number') && (
+                    <div
+                      className={`mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                        (callInfo.ringingTargets?.length || 0) > 0 ||
+                        (callInfo.pushSentCount || 0) > 0
+                          ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                          : (callInfo.onlineTargets?.length || 0) === 0
+                            ? 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+                            : 'bg-white/10 border-white/15 text-white/75'
+                      }`}
+                    >
+                      {(callInfo.ringingTargets?.length || 0) > 0 ? (
+                        <>
+                          <BellRing className="h-3.5 w-3.5" />
+                          <span>Ringing on recipient's device</span>
+                        </>
+                      ) : (callInfo.pushSentCount || 0) > 0 ? (
+                        <>
+                          <BellRing className="h-3.5 w-3.5" />
+                          <span>Device alert sent</span>
+                        </>
+                      ) : (callInfo.onlineTargets?.length || 0) === 0 ? (
+                        <>
+                          <WifiOff className="h-3.5 w-3.5" />
+                          <span>Waiting for recipient to come online</span>
+                        </>
+                      ) : (
+                        <>
+                          <BellRing className="h-3.5 w-3.5" />
+                          <span>Ringing live in app</span>
+                        </>
+                      )}
+                    </div>
+                  )}
                 {phase === 'active' && displayPeers[0]?.audioMuted && (
                   <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-medium">
                     <MicOff className="h-3.5 w-3.5" />

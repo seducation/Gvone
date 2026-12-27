@@ -26,6 +26,8 @@ import type { AuthBootstrapResult, ChatAdapter, SendMessageInput } from './chatA
 type AnyRecord = Models.Row & Record<string, any>;
 const PROFILE_POSTS_CONV_ID = 'profile_posts';
 const STATUSES_CONV_ID = 'user_statuses';
+const CALL_SIGNAL_CONV_ID = 'rtc_call_signal';
+const CALL_SIGNAL_TTL_MS = 55_000;
 const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
 
 function safeParseJson<T>(raw: unknown, fallback: T): T {
@@ -419,7 +421,87 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         // Best-effort polling sync
       }
     }
+    await pollRecentCallSignals();
     cbs.onConnectionChange(true);
+  }
+
+  const seenRelaySignals = new Set<string>();
+
+  async function pollRecentCallSignals() {
+    if (isDisposed || !currentUser || !activeCallbacks) return;
+    const meId = currentUser.id;
+    try {
+      const rows = await listRows(config.messagesCollectionId, [
+        Query.equal('conversationId', CALL_SIGNAL_CONV_ID),
+        Query.orderDesc('$createdAt'),
+        Query.limit(40),
+      ]);
+      if (isDisposed || !activeCallbacks) return;
+      const now = Date.now();
+      const closedCallIds = new Set<string>();
+      const invites: Array<{ row: AnyRecord; env: any }> = [];
+      for (const row of rows) {
+        if (row.deleted) continue;
+        const env = safeParseJson<any>(row.attachmentJson || row.text, null);
+        if (!env || typeof env.type !== 'string') continue;
+        const createdMs = new Date(String(env.createdAt || row.createdAt || row.$createdAt || '')).getTime();
+        if (!Number.isFinite(createdMs) || now - createdMs > CALL_SIGNAL_TTL_MS) continue;
+        const callId = String(env.payload?.callId || '');
+        if (
+          callId &&
+          (env.type === 'call:ended' ||
+            env.type === 'call:hangup' ||
+            (env.type === 'call:reject' && env.fromUserId === meId) ||
+            (env.type === 'call:accept' && env.fromUserId === meId))
+        ) {
+          closedCallIds.add(callId);
+        }
+        const sigId = String(env.signalId || row.$id);
+        if (env.fromUserId === meId) continue;
+        const targetedToMe =
+          (typeof env.toUserId === 'string' && env.toUserId === meId) ||
+          (Array.isArray(env.targetUserIds) && env.targetUserIds.map(String).includes(meId));
+        if (!targetedToMe) continue;
+
+        if (env.type === 'call:invite') {
+          invites.push({ row, env });
+        } else if (!seenRelaySignals.has(sigId)) {
+          seenRelaySignals.add(sigId);
+          activeCallbacks?.onCallSignal?.({
+            signalId: sigId,
+            type: String(env.type),
+            fromUserId: String(env.fromUserId || row.senderId || ''),
+            targetUserIds: Array.isArray(env.targetUserIds) ? env.targetUserIds.map(String) : undefined,
+            toUserId: typeof env.toUserId === 'string' ? env.toUserId : undefined,
+            payload: env.payload && typeof env.payload === 'object' ? env.payload : {},
+            createdAt: String(env.createdAt || row.createdAt || row.$createdAt || ''),
+          });
+        }
+      }
+      for (const item of invites) {
+        const { env, row } = item;
+        const callId = String(env.payload?.callId || '');
+        const sigId = String(env.signalId || row.$id);
+        if (callId && closedCallIds.has(callId)) continue;
+        if (seenRelaySignals.has(sigId)) continue;
+        seenRelaySignals.add(sigId);
+        activeCallbacks?.onCallSignal?.({
+          signalId: sigId,
+          type: 'call:invite',
+          fromUserId: String(env.fromUserId || row.senderId || ''),
+          targetUserIds: Array.isArray(env.targetUserIds) ? env.targetUserIds.map(String) : undefined,
+          payload: { ...(env.payload || {}), replayed: true },
+          createdAt: String(env.createdAt || row.createdAt || row.$createdAt || ''),
+        });
+      }
+      if (seenRelaySignals.size > 400) {
+        const keep = Array.from(seenRelaySignals).slice(-200);
+        seenRelaySignals.clear();
+        for (const id of keep) seenRelaySignals.add(id);
+      }
+    } catch {
+      // Best-effort call signal check
+    }
   }
 
   function startPollingFallback() {
@@ -540,6 +622,29 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         }
         return;
       }
+      if (doc.conversationId === CALL_SIGNAL_CONV_ID) {
+        if (!isDeleteEvent && !doc.deleted && currentUser) {
+          const env = safeParseJson<any>(doc.attachmentJson || doc.text, null);
+          if (env && typeof env.type === 'string' && typeof env.signalId === 'string') {
+            if (env.fromUserId === currentUser.id) return;
+            const targetedToMe =
+              (typeof env.toUserId === 'string' && env.toUserId === currentUser.id) ||
+              (Array.isArray(env.targetUserIds) && env.targetUserIds.includes(currentUser.id));
+            if (targetedToMe) {
+              cbs.onCallSignal?.({
+                signalId: String(env.signalId),
+                type: String(env.type),
+                fromUserId: String(env.fromUserId || doc.senderId || ''),
+                targetUserIds: Array.isArray(env.targetUserIds) ? env.targetUserIds.map(String) : undefined,
+                toUserId: typeof env.toUserId === 'string' ? env.toUserId : undefined,
+                payload: env.payload && typeof env.payload === 'object' ? env.payload : {},
+                createdAt: String(env.createdAt || doc.createdAt || doc.$createdAt || ''),
+              });
+            }
+          }
+        }
+        return;
+      }
 
       const m = mapMessage(doc);
       if (isDeleteEvent) {
@@ -642,6 +747,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
 
     ws.onopen = () => {
       if (isDisposed || ws !== rtSocket) return;
+      pollRecentCallSignals().catch(() => {});
       if (rtHeartbeatTimer) clearInterval(rtHeartbeatTimer);
       rtHeartbeatTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -1038,7 +1144,13 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         const allMsgRows = await listRows(config.messagesCollectionId, [Query.limit(200)]);
         const byConv = new Map<string, ChatMessage[]>();
         for (const row of allMsgRows) {
-          if (row.conversationId === PROFILE_POSTS_CONV_ID || row.conversationId === STATUSES_CONV_ID) continue;
+          if (
+            row.conversationId === PROFILE_POSTS_CONV_ID ||
+            row.conversationId === STATUSES_CONV_ID ||
+            row.conversationId === CALL_SIGNAL_CONV_ID
+          ) {
+            continue;
+          }
           const mapped = mapMessage(row);
           const pair = parseDirectParticipantsFromConvId(mapped.conversationId);
           const involvesMe =
@@ -2083,11 +2195,53 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       }
     },
 
+    async sendCallSignal(signal) {
+      if (!currentUser) return;
+      const nowIso = new Date().toISOString();
+      const rowId = `cs_${signal.signalId.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32) || ID.unique()}`;
+      const envelope = {
+        signalId: signal.signalId,
+        type: signal.type,
+        fromUserId: currentUser.id,
+        targetUserIds: signal.targetUserIds,
+        toUserId: signal.toUserId,
+        payload: signal.payload,
+        createdAt: nowIso,
+      };
+      const serialized = JSON.stringify(envelope);
+      try {
+        await writeRowResilient('create', config.messagesCollectionId, rowId, {
+          conversationId: CALL_SIGNAL_CONV_ID,
+          senderId: currentUser.id,
+          senderName: currentUser.name,
+          text: signal.type,
+          type: 'text',
+          attachmentJson: serialized,
+          replyToId: '',
+          replyPreview: '',
+          replySenderName: '',
+          reactionsJson: '{}',
+          readBy: [currentUser.id],
+          starredBy: [],
+          edited: false,
+          deleted: false,
+          createdAt: nowIso,
+        });
+        // Best-effort cleanup so ephemeral WebRTC signals do not accumulate in Appwrite
+        setTimeout(() => {
+          deleteRow(config.messagesCollectionId, rowId).catch(() => {});
+        }, signal.type === 'call:invite' ? CALL_SIGNAL_TTL_MS + 10_000 : 25_000);
+      } catch (err) {
+        console.warn('Could not relay call signal via Appwrite:', signal.type, err);
+      }
+    },
+
     subscribe(callbacks: RealtimeCallbacks) {
       isDisposed = false;
       activeCallbacks = callbacks;
       if (currentUser) {
         ensureRealtimeStarted();
+        pollRecentCallSignals().catch(() => {});
       }
       return () => {
         activeCallbacks = null;

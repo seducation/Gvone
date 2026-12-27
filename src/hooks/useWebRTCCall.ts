@@ -16,6 +16,7 @@ import type {
   CallSignalSummary,
   CallType,
   ChatUser,
+  RelayCallSignalEnvelope,
 } from '../types/chat';
 
 const ICE_SERVERS: RTCIceServer[] = [
@@ -50,6 +51,7 @@ export interface ActiveCallInfo {
   callerName?: string;
   targetUserIds: string[];
   onlineTargets?: string[];
+  ringingTargets?: string[];
   pushTargets?: string[];
   pushSentCount?: number;
   connectedAt?: number;
@@ -80,6 +82,7 @@ interface UseWebRTCCallOptions {
   onNotify: (msg: string) => void;
   onCallFinished?: (summary: CallSignalSummary) => void;
   onMissedCall?: (missed: MissedCallAlertInfo) => void;
+  sendRelaySignal?: (signal: RelayCallSignalEnvelope) => Promise<void>;
   alertsEnabled?: boolean;
   soundEnabled?: boolean;
   desktopEnabled?: boolean;
@@ -91,6 +94,7 @@ export function useWebRTCCall({
   onNotify,
   onCallFinished,
   onMissedCall,
+  sendRelaySignal,
   alertsEnabled = true,
   soundEnabled = true,
   desktopEnabled = true,
@@ -123,6 +127,7 @@ export function useWebRTCCall({
   const onNotifyRef = useRef(onNotify);
   const onCallFinishedRef = useRef(onCallFinished);
   const onMissedCallRef = useRef(onMissedCall);
+  const sendRelaySignalRef = useRef(sendRelaySignal);
   const alertsEnabledRef = useRef(alertsEnabled);
   const soundEnabledRef = useRef(soundEnabled);
   const desktopEnabledRef = useRef(desktopEnabled);
@@ -132,6 +137,10 @@ export function useWebRTCCall({
   const stopTitleAlertRef = useRef<(() => void) | null>(null);
   const emittedSummaryIdsRef = useRef<Set<string>>(new Set());
   const pendingCallActionRef = useRef<{ callId: string; action: 'answer' | 'decline' } | null>(null);
+  const seenSignalIdsRef = useRef<Set<string>>(new Set());
+  const iceBatchBufferRef = useRef<Map<string, { callId: string; toUserId: string; candidates: RTCIceCandidateInit[] }>>(new Map());
+  const iceBatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleSignalRef = useRef<((msg: CallSignalMessage) => Promise<void>) | null>(null);
 
   phaseRef.current = phase;
   callInfoRef.current = callInfo;
@@ -143,9 +152,117 @@ export function useWebRTCCall({
   onNotifyRef.current = onNotify;
   onCallFinishedRef.current = onCallFinished;
   onMissedCallRef.current = onMissedCall;
+  sendRelaySignalRef.current = sendRelaySignal;
   alertsEnabledRef.current = alertsEnabled;
   soundEnabledRef.current = soundEnabled;
   desktopEnabledRef.current = desktopEnabled;
+
+  const makeSignalId = () => {
+    try {
+      return crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+    } catch {
+      return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    }
+  };
+
+  const flushIceBatchRelay = useCallback(() => {
+    if (iceBatchTimerRef.current) {
+      clearTimeout(iceBatchTimerRef.current);
+      iceBatchTimerRef.current = null;
+    }
+    const relay = sendRelaySignalRef.current;
+    const me = currentUserRef.current;
+    if (!relay || !me) {
+      iceBatchBufferRef.current.clear();
+      return;
+    }
+    const entries = Array.from(iceBatchBufferRef.current.values());
+    iceBatchBufferRef.current.clear();
+    for (const entry of entries) {
+      if (entry.candidates.length === 0) continue;
+      relay({
+        signalId: makeSignalId(),
+        type: 'call:ice-batch',
+        fromUserId: me.id,
+        toUserId: entry.toUserId,
+        payload: {
+          callId: entry.callId,
+          fromUserId: me.id,
+          candidates: entry.candidates,
+        },
+      }).catch(() => {});
+    }
+  }, []);
+
+  const emitSignal = useCallback(
+    (
+      type: string,
+      payload: Record<string, any>,
+      opts?: { targetUserIds?: string[]; toUserId?: string; skipRelay?: boolean }
+    ) => {
+      // 1) Local WebSocket signaling (instant on same server)
+      signalingRef.current?.send(type, payload);
+
+      // 2) Cross-device / Cloud relay (Appwrite Realtime when available)
+      if (opts?.skipRelay) return;
+      const relay = sendRelaySignalRef.current;
+      const me = currentUserRef.current;
+      if (!relay || !me) return;
+
+      const info = callInfoRef.current;
+      const toUserId = opts?.toUserId || (typeof payload.toUserId === 'string' ? payload.toUserId : undefined);
+      const targetUserIds =
+        opts?.targetUserIds ||
+        (Array.isArray(payload.targetUserIds) ? payload.targetUserIds.map(String) : undefined) ||
+        (!toUserId && info
+          ? Array.from(
+              new Set([
+                ...(info.targetUserIds || []),
+                ...(info.callerId && info.callerId !== me.id ? [info.callerId] : []),
+              ])
+            ).filter((id) => id && id !== me.id)
+          : undefined);
+
+      if (type === 'call:ice-candidate' && toUserId && payload.candidate) {
+        const key = `${String(payload.callId || '')}_${toUserId}`;
+        const bucket = iceBatchBufferRef.current.get(key) || {
+          callId: String(payload.callId || ''),
+          toUserId,
+          candidates: [],
+        };
+        if (bucket.candidates.length < 25) {
+          bucket.candidates.push(payload.candidate as RTCIceCandidateInit);
+        }
+        iceBatchBufferRef.current.set(key, bucket);
+        if (!iceBatchTimerRef.current) {
+          iceBatchTimerRef.current = setTimeout(flushIceBatchRelay, 140);
+        }
+        return;
+      }
+
+      if (!toUserId && (!targetUserIds || targetUserIds.length === 0)) return;
+      const relayPayload: Record<string, any> = {
+        ...payload,
+        ...(type === 'call:invite'
+          ? { callerId: me.id, participantIds: Array.from(new Set([me.id, ...(targetUserIds || [])])) }
+          : {}),
+        ...(type === 'call:accept' || type === 'call:reject' || type === 'call:ringing' || type === 'call:media-state'
+          ? { userId: me.id }
+          : {}),
+        ...(type === 'call:offer' || type === 'call:answer' ? { fromUserId: me.id } : {}),
+        ...(type === 'call:hangup' ? { endedBy: me.id } : {}),
+      };
+      relay({
+        signalId: makeSignalId(),
+        type,
+        fromUserId: me.id,
+        targetUserIds: toUserId ? undefined : targetUserIds,
+        toUserId,
+        payload: relayPayload,
+      }).catch(() => {});
+    },
+    [flushIceBatchRelay]
+  );
 
   const stopRingTone = useCallback(() => {
     if (stopToneRef.current) {
@@ -263,14 +380,14 @@ export function useWebRTCCall({
 
   const broadcastMediaState = useCallback(
     (callId: string, nextAudioMuted: boolean, nextVideoEnabled: boolean, nextScreenSharing: boolean) => {
-      signalingRef.current?.send('call:media-state', {
+      emitSignal('call:media-state', {
         callId,
         audioMuted: nextAudioMuted,
         videoEnabled: nextVideoEnabled,
         screenSharing: nextScreenSharing,
       });
     },
-    []
+    [emitSignal]
   );
 
   const flushPendingIce = useCallback(async (peerId: string, pc: RTCPeerConnection) => {
@@ -308,11 +425,15 @@ export function useWebRTCCall({
 
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
-          signalingRef.current?.send('call:ice-candidate', {
-            callId,
-            toUserId: peerId,
-            candidate: ev.candidate.toJSON(),
-          });
+          emitSignal(
+            'call:ice-candidate',
+            {
+              callId,
+              toUserId: peerId,
+              candidate: ev.candidate.toJSON(),
+            },
+            { toUserId: peerId }
+          );
         }
       };
 
@@ -340,7 +461,7 @@ export function useWebRTCCall({
 
       return pc;
     },
-    [stopRingTone, upsertRemotePeer]
+    [emitSignal, stopRingTone, upsertRemotePeer]
   );
 
   const sendOfferToPeer = useCallback(
@@ -348,13 +469,17 @@ export function useWebRTCCall({
       const pc = getOrCreatePeerConnection(callId, peerId, peerName, peerAvatarUrl);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      signalingRef.current?.send('call:offer', {
-        callId,
-        toUserId: peerId,
-        sdp: pc.localDescription || offer,
-      });
+      emitSignal(
+        'call:offer',
+        {
+          callId,
+          toUserId: peerId,
+          sdp: pc.localDescription || offer,
+        },
+        { toUserId: peerId }
+      );
     },
-    [getOrCreatePeerConnection]
+    [emitSignal, getOrCreatePeerConnection]
   );
 
   const acquireLocalMedia = useCallback(async (callType: CallType): Promise<{ stream: MediaStream; gotVideo: boolean }> => {
@@ -409,7 +534,7 @@ export function useWebRTCCall({
     const client = new CallSignalingClient();
     signalingRef.current = client;
 
-    const unsubscribe = client.onMessage(async (msg: CallSignalMessage) => {
+    const handleSignal = async (msg: CallSignalMessage) => {
       const me = currentUserRef.current;
       const curInfo = callInfoRef.current;
       const curPhase = phaseRef.current;
@@ -418,6 +543,7 @@ export function useWebRTCCall({
         if (curInfo && msg.payload.callId === curInfo.callId) {
           const onlineCount = msg.payload.onlineTargets.length;
           const pushPending = Boolean(msg.payload.pushPending);
+          const alreadyRinging = (curInfo.ringingTargets?.length || 0) > 0;
           setCallInfo((prev) =>
             prev
               ? {
@@ -427,12 +553,16 @@ export function useWebRTCCall({
                 }
               : prev
           );
-          if (onlineCount > 0) {
-            setCallStatusText(pushPending ? 'Ringing... (alert sent)' : 'Ringing...');
-          } else if (pushPending) {
-            setCallStatusText('Sending call alert to device...');
-          } else {
-            setCallStatusText(curInfo.isGroup ? 'No members online' : 'User is offline');
+          if (!alreadyRinging && curPhase === 'outgoing') {
+            if (onlineCount > 0) {
+              setCallStatusText(pushPending ? 'Ringing... (alert sent)' : 'Ringing...');
+            } else if (pushPending) {
+              setCallStatusText('Connecting & sending call alert...');
+            } else if (!sendRelaySignalRef.current) {
+              setCallStatusText(curInfo.isGroup ? 'No members online' : 'User is offline');
+            } else {
+              setCallStatusText('Calling...');
+            }
           }
         }
         return;
@@ -442,6 +572,7 @@ export function useWebRTCCall({
         if (curInfo && msg.payload.callId === curInfo.callId) {
           const onlineCount = msg.payload.onlineTargets.length;
           const pushSentCount = msg.payload.pushSentCount;
+          const alreadyRinging = (curInfo.ringingTargets?.length || 0) > 0;
           setCallInfo((prev) =>
             prev
               ? {
@@ -452,13 +583,12 @@ export function useWebRTCCall({
                 }
               : prev
           );
-          if (curPhase === 'outgoing') {
+          if (curPhase === 'outgoing' && !alreadyRinging) {
             if (onlineCount === 0 && pushSentCount > 0) {
-              setCallStatusText('Offline · Call alert sent');
-              onNotifyRef.current('Recipient is offline — sent a push call alert.');
+              setCallStatusText('Ringing · Call alert sent');
             } else if (onlineCount > 0 && pushSentCount > 0) {
               setCallStatusText('Ringing... · Alert sent');
-            } else if (onlineCount === 0 && pushSentCount === 0) {
+            } else if (onlineCount === 0 && pushSentCount === 0 && !sendRelaySignalRef.current) {
               setCallStatusText(
                 curInfo.isGroup
                   ? 'No members online or reachable'
@@ -470,18 +600,36 @@ export function useWebRTCCall({
         return;
       }
 
+      if (msg.type === 'call:ringing') {
+        if (!curInfo || msg.payload.callId !== curInfo.callId || !me) return;
+        if (msg.payload.userId === me.id) return;
+        setCallInfo((prev) => {
+          if (!prev) return prev;
+          const nextRinging = Array.from(new Set([...(prev.ringingTargets || []), msg.payload.userId]));
+          return { ...prev, ringingTargets: nextRinging };
+        });
+        if (curPhase === 'outgoing') {
+          setCallStatusText('Ringing...');
+        }
+        return;
+      }
+
       if (msg.type === 'call:incoming') {
         if (!me || msg.payload.callerId === me.id) return;
-        // Deduplicate replayed invites for the same call
+        // Deduplicate replayed or dual-transport invites for the same call
         if (curInfo?.callId === msg.payload.callId && curPhase !== 'idle') {
           return;
         }
         if (curPhase !== 'idle') {
-          client.send('call:reject', {
-            callId: msg.payload.callId,
-            userName: me.name,
-            reason: 'busy',
-          });
+          emitSignal(
+            'call:reject',
+            {
+              callId: msg.payload.callId,
+              userName: me.name,
+              reason: 'busy',
+            },
+            { targetUserIds: [msg.payload.callerId] }
+          );
           return;
         }
         const remoteLabel = msg.payload.isGroup
@@ -498,8 +646,17 @@ export function useWebRTCCall({
           remoteAvatarUrl: msg.payload.callerAvatarUrl,
           callerId: msg.payload.callerId,
           callerName: msg.payload.callerName,
-          targetUserIds: msg.payload.participantIds.filter((id) => id !== me.id),
+          targetUserIds: (msg.payload.participantIds || []).filter((id) => id !== me.id),
         };
+        // Immediately acknowledge to caller that our device is ringing
+        emitSignal(
+          'call:ringing',
+          {
+            callId: msg.payload.callId,
+            userName: me.name,
+          },
+          { targetUserIds: [msg.payload.callerId] }
+        );
         phaseRef.current = 'incoming';
         callInfoRef.current = info;
         setCallInfo(info);
@@ -578,7 +735,11 @@ export function useWebRTCCall({
           name: msg.payload.userName,
           avatarUrl: msg.payload.userAvatarUrl,
         });
-        if (msg.payload.existingPeerIds.includes(me.id)) {
+        const shouldSendOffer = Array.isArray(msg.payload.existingPeerIds)
+          ? msg.payload.existingPeerIds.includes(me.id)
+          : curInfo.isCaller;
+        const existingPc = pcsRef.current.get(msg.payload.userId);
+        if (shouldSendOffer && (!existingPc || existingPc.signalingState === 'stable' && !existingPc.localDescription)) {
           try {
             await sendOfferToPeer(
               curInfo.callId,
@@ -607,6 +768,9 @@ export function useWebRTCCall({
         } else {
           onNotifyRef.current(`${label} declined the call.`);
         }
+        if (!curInfo.isGroup && curPhase === 'outgoing') {
+          resetToIdle(curInfo, 'declined', 0);
+        }
         return;
       }
 
@@ -618,11 +782,15 @@ export function useWebRTCCall({
           await flushPendingIce(msg.payload.fromUserId, pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          client.send('call:answer', {
-            callId: curInfo.callId,
-            toUserId: msg.payload.fromUserId,
-            sdp: pc.localDescription || answer,
-          });
+          emitSignal(
+            'call:answer',
+            {
+              callId: curInfo.callId,
+              toUserId: msg.payload.fromUserId,
+              sdp: pc.localDescription || answer,
+            },
+            { toUserId: msg.payload.fromUserId }
+          );
           broadcastMediaState(
             curInfo.callId,
             audioMutedRef.current,
@@ -727,11 +895,17 @@ export function useWebRTCCall({
         }
         resetToIdle(curInfo, status, dur);
       }
+    };
+
+    handleSignalRef.current = handleSignal;
+    const unsubscribe = client.onMessage((msg) => {
+      handleSignal(msg).catch(() => {});
     });
 
     client.connect(currentUser.id);
 
     return () => {
+      handleSignalRef.current = null;
       unsubscribe();
       client.disconnect();
       signalingRef.current = null;
@@ -739,6 +913,7 @@ export function useWebRTCCall({
   }, [
     currentUser?.id,
     broadcastMediaState,
+    emitSignal,
     flushPendingIce,
     getOrCreatePeerConnection,
     resetToIdle,
@@ -746,6 +921,150 @@ export function useWebRTCCall({
     stopRingTone,
     upsertRemotePeer,
   ]);
+
+  const handleRelaySignal = useCallback((signal: RelayCallSignalEnvelope) => {
+    if (!signal || !signal.type || !signal.signalId) return;
+    if (seenSignalIdsRef.current.has(signal.signalId)) return;
+    seenSignalIdsRef.current.add(signal.signalId);
+    if (seenSignalIdsRef.current.size > 500) {
+      const keep = Array.from(seenSignalIdsRef.current).slice(-250);
+      seenSignalIdsRef.current.clear();
+      for (const id of keep) seenSignalIdsRef.current.add(id);
+    }
+
+    const me = currentUserRef.current;
+    if (!me || signal.fromUserId === me.id) return;
+    const handler = handleSignalRef.current;
+    if (!handler) return;
+
+    const p = signal.payload || {};
+    if (signal.type === 'call:invite') {
+      handler({
+        type: 'call:incoming',
+        payload: {
+          callId: String(p.callId || ''),
+          conversationId: String(p.conversationId || ''),
+          callType: p.callType === 'video' ? 'video' : 'audio',
+          callerId: String(p.callerId || signal.fromUserId),
+          callerName: String(p.callerName || 'Caller'),
+          callerAvatarUrl: typeof p.callerAvatarUrl === 'string' ? p.callerAvatarUrl : '',
+          conversationTitle: String(p.conversationTitle || p.callerName || 'Call'),
+          isGroup: Boolean(p.isGroup),
+          participantIds: Array.isArray(p.participantIds)
+            ? p.participantIds.map(String)
+            : Array.from(new Set([signal.fromUserId, ...(signal.targetUserIds || [me.id])])),
+          createdAt: signal.createdAt,
+          replayed: Boolean(p.replayed),
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:ringing') {
+      handler({
+        type: 'call:ringing',
+        payload: {
+          callId: String(p.callId || ''),
+          userId: String(p.userId || signal.fromUserId),
+          userName: String(p.userName || 'Participant'),
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:accept') {
+      handler({
+        type: 'call:accepted',
+        payload: {
+          callId: String(p.callId || ''),
+          userId: String(p.userId || signal.fromUserId),
+          userName: String(p.userName || 'Participant'),
+          userAvatarUrl: typeof p.userAvatarUrl === 'string' ? p.userAvatarUrl : '',
+          activeUserIds: Array.isArray(p.activeUserIds) ? p.activeUserIds.map(String) : [signal.fromUserId, me.id],
+          existingPeerIds: Array.isArray(p.existingPeerIds) ? p.existingPeerIds.map(String) : [me.id],
+          connectedAt: typeof p.connectedAt === 'string' ? p.connectedAt : new Date().toISOString(),
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:reject') {
+      handler({
+        type: 'call:rejected',
+        payload: {
+          callId: String(p.callId || ''),
+          userId: String(p.userId || signal.fromUserId),
+          userName: String(p.userName || 'Participant'),
+          reason: p.reason === 'busy' ? 'busy' : 'declined',
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:hangup' || signal.type === 'call:ended') {
+      handler({
+        type: 'call:ended',
+        payload: {
+          callId: String(p.callId || ''),
+          endedBy: String(p.endedBy || signal.fromUserId),
+          reason: p.reason,
+          durationSeconds: typeof p.durationSeconds === 'number' ? p.durationSeconds : 0,
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:offer' || signal.type === 'call:answer') {
+      handler({
+        type: signal.type,
+        payload: {
+          callId: String(p.callId || ''),
+          fromUserId: String(p.fromUserId || signal.fromUserId),
+          sdp: p.sdp as RTCSessionDescriptionInit,
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:ice-candidate' && p.candidate) {
+      handler({
+        type: 'call:ice-candidate',
+        payload: {
+          callId: String(p.callId || ''),
+          fromUserId: String(p.fromUserId || signal.fromUserId),
+          candidate: p.candidate as RTCIceCandidateInit,
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    if (signal.type === 'call:ice-batch' && Array.isArray(p.candidates)) {
+      for (const cand of p.candidates) {
+        handler({
+          type: 'call:ice-candidate',
+          payload: {
+            callId: String(p.callId || ''),
+            fromUserId: String(p.fromUserId || signal.fromUserId),
+            candidate: cand as RTCIceCandidateInit,
+          },
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    if (signal.type === 'call:media-state') {
+      handler({
+        type: 'call:media-state',
+        payload: {
+          callId: String(p.callId || ''),
+          userId: String(p.userId || signal.fromUserId),
+          audioMuted: Boolean(p.audioMuted),
+          videoEnabled: Boolean(p.videoEnabled),
+          screenSharing: Boolean(p.screenSharing),
+        },
+      }).catch(() => {});
+    }
+  }, []);
 
   const startCall = useCallback(
     async (input: StartCallInput) => {
@@ -808,7 +1127,7 @@ export function useWebRTCCall({
       }
       ringTimerRef.current = setTimeout(() => {
         if (phaseRef.current === 'outgoing' && callInfoRef.current?.callId === callId) {
-          signalingRef.current?.send('call:hangup', { callId, reason: 'missed' });
+          emitSignal('call:hangup', { callId, reason: 'missed' }, { targetUserIds });
           onNotifyRef.current('No answer');
           resetToIdle(callInfoRef.current, 'missed', 0);
         }
@@ -824,26 +1143,26 @@ export function useWebRTCCall({
         conversationTitle: input.conversationTitle,
         isGroup: input.isGroup,
       };
-      signalingRef.current?.send('call:invite', invitePayload);
+      emitSignal('call:invite', invitePayload, { targetUserIds });
 
-      // Backup HTTP push alert if signaling WS wasn't open yet when the call started
-      if (!signalingRef.current?.isConnected()) {
-        notifyCallTargetsViaServerPush({
-          callerId: me.id,
-          ...invitePayload,
-        }).then(({ sent, pushTargets }) => {
+      // Always attempt HTTP push call alert in parallel so locked/background/cross-container devices ring
+      notifyCallTargetsViaServerPush({
+        callerId: me.id,
+        ...invitePayload,
+      })
+        .then(({ sent, pushTargets }) => {
           if (callInfoRef.current?.callId === callId && sent > 0) {
             setCallInfo((prev) =>
-              prev ? { ...prev, pushSentCount: sent, pushTargets } : prev
+              prev ? { ...prev, pushSentCount: Math.max(prev.pushSentCount || 0, sent), pushTargets } : prev
             );
             setCallStatusText((prev) =>
               prev === 'Calling...' ? 'Ringing · Call alert sent' : prev
             );
           }
-        }).catch(() => {});
-      }
+        })
+        .catch(() => {});
     },
-    [acquireLocalMedia, resetToIdle, stopRingTone, upsertRemotePeer]
+    [acquireLocalMedia, emitSignal, resetToIdle, stopRingTone, upsertRemotePeer]
   );
 
   const acceptCall = useCallback(async () => {
@@ -861,7 +1180,7 @@ export function useWebRTCCall({
           ? 'Microphone permission denied. Cannot answer call.'
           : 'Could not access microphone/camera.';
       onNotifyRef.current(msg);
-      signalingRef.current?.send('call:reject', {
+      emitSignal('call:reject', {
         callId: info.callId,
         userName: me.name,
         reason: 'declined',
@@ -881,25 +1200,25 @@ export function useWebRTCCall({
     setPhase('connecting');
     setCallStatusText('Connecting...');
 
-    signalingRef.current?.send('call:accept', {
+    emitSignal('call:accept', {
       callId: info.callId,
       userName: me.name,
       userAvatarUrl: me.avatarUrl || '',
     });
-  }, [acquireLocalMedia, resetToIdle, stopRingTone]);
+  }, [acquireLocalMedia, emitSignal, resetToIdle, stopRingTone]);
 
   const declineCall = useCallback(() => {
     const me = currentUserRef.current;
     const info = callInfoRef.current;
     if (!me || !info) return;
     closeSystemCallNotification(info.callId).catch(() => {});
-    signalingRef.current?.send('call:reject', {
+    emitSignal('call:reject', {
       callId: info.callId,
       userName: me.name,
       reason: 'declined',
     });
     resetToIdle(null);
-  }, [resetToIdle]);
+  }, [emitSignal, resetToIdle]);
 
   const acceptCallRef = useRef<(() => Promise<void>) | null>(null);
   const declineCallRef = useRef<(() => void) | null>(null);
@@ -941,12 +1260,12 @@ export function useWebRTCCall({
     const durationSeconds = info.connectedAt
       ? Math.max(0, Math.round((Date.now() - info.connectedAt) / 1000))
       : 0;
-    signalingRef.current?.send('call:hangup', {
+    emitSignal('call:hangup', {
       callId: info.callId,
       reason: serverReason,
     });
     resetToIdle(info, reason, durationSeconds);
-  }, [resetToIdle]);
+  }, [emitSignal, resetToIdle]);
 
   const toggleMute = useCallback(() => {
     const stream = localStreamRef.current;
@@ -984,11 +1303,15 @@ export function useWebRTCCall({
           pc.addTrack(newTrack, stream);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          signalingRef.current?.send('call:offer', {
-            callId: info.callId,
-            toUserId: peerId,
-            sdp: pc.localDescription || offer,
-          });
+          emitSignal(
+            'call:offer',
+            {
+              callId: info.callId,
+              toUserId: peerId,
+              sdp: pc.localDescription || offer,
+            },
+            { toUserId: peerId }
+          );
         }
         broadcastMediaState(info.callId, audioMutedRef.current, true, screenSharingRef.current);
       } catch {
@@ -1105,11 +1428,15 @@ export function useWebRTCCall({
         for (const [peerId, pc] of pcsRef.current.entries()) {
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          signalingRef.current?.send('call:offer', {
-            callId: info.callId,
-            toUserId: peerId,
-            sdp: pc.localDescription || offer,
-          });
+          emitSignal(
+            'call:offer',
+            {
+              callId: info.callId,
+              toUserId: peerId,
+              sdp: pc.localDescription || offer,
+            },
+            { toUserId: peerId }
+          );
         }
       }
 
@@ -1153,5 +1480,6 @@ export function useWebRTCCall({
     flipCamera,
     toggleScreenShare,
     handleExternalCallAction,
+    handleRelaySignal,
   };
 }

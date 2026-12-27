@@ -260,6 +260,16 @@ export interface UserStatus {
 
 export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'archived';
 
+export interface RelayCallSignalEnvelope {
+  signalId: string;
+  type: string;
+  fromUserId: string;
+  targetUserIds?: string[];
+  toUserId?: string;
+  payload: Record<string, any>;
+  createdAt?: string;
+}
+
 export interface RealtimeCallbacks {
   onProfileUpsert: (profile: ChatUser) => void;
   onConversationUpsert: (conversation: ChatConversation) => void;
@@ -274,5 +284,6 @@ export interface RealtimeCallbacks {
   onStatusDelete?: (statusId: string) => void;
   onScheduledUpsert?: (scheduled: ScheduledMessage) => void;
   onScheduledDelete?: (scheduledId: string) => void;
+  onCallSignal?: (signal: RelayCallSignalEnvelope) => void;
   onConnectionChange: (connected: boolean) => void;
 }

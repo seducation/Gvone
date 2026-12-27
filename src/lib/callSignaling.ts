@@ -36,6 +36,14 @@ export type CallSignalMessage =
       };
     }
   | {
+      type: 'call:ringing';
+      payload: {
+        callId: string;
+        userId: string;
+        userName: string;
+      };
+    }
+  | {
       type: 'call:accepted';
       payload: {
         callId: string;

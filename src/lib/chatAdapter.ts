@@ -8,6 +8,7 @@ import type {
   PollMeta,
   ProfilePost,
   RealtimeCallbacks,
+  RelayCallSignalEnvelope,
   ScheduledMessage,
   StatusBgKey,
   UserStatus,
@@ -103,6 +104,7 @@ export interface ChatAdapter {
   markStatusViewed?: (statusId: string) => Promise<UserStatus | null>;
   toggleLikeStatus?: (statusId: string) => Promise<UserStatus | null>;
   deleteStatus?: (statusId: string) => Promise<void>;
+  sendCallSignal?: (signal: RelayCallSignalEnvelope) => Promise<void>;
   subscribe: (callbacks: RealtimeCallbacks) => () => void;
   disconnect: () => void;
 }

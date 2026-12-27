@@ -95,6 +95,7 @@ import type {
   DatabaseMeta,
   PollMeta,
   ProfilePost,
+  RelayCallSignalEnvelope,
   ScheduledMessage,
   StatusBgKey,
   TransportMode,
@@ -327,6 +328,7 @@ export default function App() {
   const startCallByConvIdRef = useRef<
     ((conversationId: string, callType: CallType) => void) | null
   >(null);
+  const relayCallSignalRef = useRef<((signal: RelayCallSignalEnvelope) => void) | null>(null);
 
   // Route taps on mobile Service Worker notifications straight to the right chat or call action
   useEffect(() => {
@@ -851,6 +853,9 @@ export default function App() {
         onScheduledDelete: (scheduledId) => {
           setScheduledMessages((prev) => prev.filter((s) => s.id !== scheduledId));
         },
+        onCallSignal: (signal) => {
+          relayCallSignalRef.current?.(signal);
+        },
       });
 
       setBooting(true);
@@ -1036,18 +1041,26 @@ export default function App() {
     [pushChatAlert]
   );
 
+  const sendRelayCallSignal = useCallback(async (signal: RelayCallSignalEnvelope) => {
+    const adapter = adapterRef.current;
+    if (!adapter?.sendCallSignal) return;
+    await adapter.sendCallSignal(signal);
+  }, []);
+
   const rtcCall = useWebRTCCall({
     currentUser,
     profilesMap,
     onNotify: showToast,
     onCallFinished: handleCallFinished,
     onMissedCall: handleMissedCall,
+    sendRelaySignal: sendRelayCallSignal,
     alertsEnabled: notificationPrefs.enabled,
     soundEnabled: notificationPrefs.sound,
     desktopEnabled: notificationPrefs.desktop,
   });
 
   externalCallActionRef.current = rtcCall.handleExternalCallAction;
+  relayCallSignalRef.current = rtcCall.handleRelaySignal;
 
   const handleStartCall = useCallback(
     (conv: ChatConversation | null, callType: CallType) => {

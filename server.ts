@@ -1940,6 +1940,21 @@ async function startServer() {
           return;
         }
 
+        if (msg.type === 'call:ringing') {
+          const callId = sanitizeText(payload.callId, 100);
+          const session = activeCalls.get(callId);
+          if (!session || !session.participantIds.includes(actorId)) return;
+          broadcastCallSignal([session.callerId], {
+            type: 'call:ringing',
+            payload: {
+              callId: session.callId,
+              userId: actorId,
+              userName: sanitizeText(payload.userName, 80) || 'Participant',
+            },
+          });
+          return;
+        }
+
         if (msg.type === 'call:accept') {
           const callId = sanitizeText(payload.callId, 100);
           const session = activeCalls.get(callId);
