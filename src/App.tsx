@@ -14,6 +14,7 @@ import { LightboxModal } from './components/LightboxModal';
 import { DatabaseComposerModal } from './components/DatabaseComposerModal';
 import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
 import { NotionSidePeekDrawer } from './components/NotionSidePeekDrawer';
+import { NotificationAlertStack, type MessageAlertItem } from './components/NotificationAlert';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PollComposerModal } from './components/PollComposerModal';
 import { PostModal } from './components/PostModal';
@@ -58,6 +59,19 @@ import {
 } from './lib/botClient';
 import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
+import {
+  formatMessageAlertPreview,
+  getNotificationPermission,
+  isConversationMuted,
+  loadNotificationPrefs,
+  playMessageAlertSound,
+  requestNotificationPermission,
+  saveNotificationPrefs,
+  showDesktopMessageNotification,
+  unlockNotificationAudio,
+  updateDocumentTitleUnread,
+  type NotificationPrefs,
+} from './lib/notifications';
 import { fetchRssFeed, type FetchedRssItem } from './lib/rssClient';
 import {
   loadSavedProfiles,
@@ -127,6 +141,13 @@ export default function App() {
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() =>
+    loadNotificationPrefs()
+  );
+  const [notificationPermission, setNotificationPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => getNotificationPermission());
+  const [alertItems, setAlertItems] = useState<MessageAlertItem[]>([]);
   const [keepChatsMap, setKeepChatsMap] = useState<Record<string, boolean>>(() => {
     try {
       const raw = localStorage.getItem('relay_keep_chats_v1');
@@ -178,11 +199,21 @@ export default function App() {
   const prevViewedConvRef = useRef<string | null>(null);
   const lastRssSyncRef = useRef<Map<string, number>>(new Map());
   const syncingRssRef = useRef<Set<string>>(new Set());
+  const activeTabRef = useRef<NavTab>('home');
+  const conversationsRef = useRef<ChatConversation[]>([]);
+  const profilesRef = useRef<ChatUser[]>([]);
+  const notificationPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
+  const hasBootedRef = useRef(false);
+  const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
   activeConvRef.current = activeConversationId;
+  activeTabRef.current = activeTab;
   currentUserRef.current = currentUser;
   messagesRef.current = messages;
+  conversationsRef.current = conversations;
+  profilesRef.current = profiles;
   followedThreadIdsRef.current = followedThreadIds;
+  notificationPrefsRef.current = notificationPrefs;
 
   const startSidebarResize = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -228,6 +259,103 @@ export default function App() {
     setSavedProfiles(loadSavedProfiles(mode));
   }, [mode]);
 
+  useEffect(() => {
+    saveNotificationPrefs(notificationPrefs);
+  }, [notificationPrefs]);
+
+  // Unlock Web Audio cleanly on first user interaction so incoming chat chimes work
+  useEffect(() => {
+    const handleUnlock = () => {
+      unlockNotificationAudio();
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
+
+  const dismissAlert = useCallback((id: string) => {
+    setAlertItems((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushChatAlert = useCallback((alert: MessageAlertItem) => {
+    setAlertItems((prev) => {
+      const next = [alert, ...prev.filter((item) => item.id !== alert.id)];
+      return next.slice(0, 3);
+    });
+  }, []);
+
+  const handleUpdateNotificationPrefs = useCallback((patch: Partial<NotificationPrefs>) => {
+    setNotificationPrefs((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleToggleNotificationsQuick = useCallback(() => {
+    setNotificationPrefs((prev) => {
+      const nextEnabled = !prev.enabled;
+      showToast(nextEnabled ? 'Chat message alerts enabled.' : 'Chat message alerts silenced.');
+      return { ...prev, enabled: nextEnabled };
+    });
+  }, [showToast]);
+
+  const handleToggleDesktopNotifications = useCallback(async () => {
+    const perm = getNotificationPermission();
+    setNotificationPermission(perm);
+    if (perm === 'unsupported') {
+      showToast('Browser desktop notifications are not supported in this window.');
+      return;
+    }
+    if (notificationPrefsRef.current.desktop && perm === 'granted') {
+      setNotificationPrefs((prev) => ({ ...prev, desktop: false }));
+      showToast('Browser desktop alerts turned off.');
+      return;
+    }
+    if (perm === 'denied') {
+      showToast('Notifications are blocked in your browser site settings.');
+      return;
+    }
+    const result = await requestNotificationPermission();
+    setNotificationPermission(result);
+    if (result === 'granted') {
+      setNotificationPrefs((prev) => ({ ...prev, desktop: true }));
+      showToast('Browser desktop alerts enabled.');
+    } else {
+      setNotificationPrefs((prev) => ({ ...prev, desktop: false }));
+      showToast('Permission not granted for desktop alerts.');
+    }
+  }, [showToast]);
+
+  const handleTestNotification = useCallback(() => {
+    unlockNotificationAudio();
+    const prefs = notificationPrefsRef.current;
+    if (prefs.sound) {
+      playMessageAlertSound(true);
+    }
+    const sampleTitle = 'Gvone Chat';
+    const sampleBody = prefs.previews
+      ? 'Hey! This is how new chat message alerts will look and sound.'
+      : 'New message';
+    pushChatAlert({
+      id: `test_${Date.now()}`,
+      conversationId: activeConvRef.current || '',
+      title: sampleTitle,
+      senderSeed: 'gvone-test',
+      body: sampleBody,
+      isTest: true,
+      createdAt: Date.now(),
+    });
+    if (prefs.desktop && getNotificationPermission() === 'granted') {
+      showDesktopMessageNotification({
+        title: sampleTitle,
+        body: sampleBody,
+        tag: 'gvone-test-alert',
+      });
+    }
+  }, [pushChatAlert]);
+
   // Periodically clear expired typing indicators
   useEffect(() => {
     const timer = setInterval(() => {
@@ -271,6 +399,8 @@ export default function App() {
       setProfiles(data.profiles);
       setConversations(data.conversations);
       setMessages(data.messages);
+      seenMessageIdsRef.current = new Set(data.messages.map((m) => m.id));
+      hasBootedRef.current = true;
       setScheduledMessages(
         Array.isArray(data.scheduledMessages)
           ? [...data.scheduledMessages].sort((a, b) => a.sendAt.localeCompare(b.sendAt))
@@ -350,6 +480,8 @@ export default function App() {
           setConversations((prev) => prev.map((c) => (c.id === convId ? updatedConv : c)));
         },
         onMessageCreate: (msg) => {
+          const isNewIncomingId = !seenMessageIdsRef.current.has(msg.id);
+          seenMessageIdsRef.current.add(msg.id);
           setMessages((prev) => {
             // Idempotent create guard against optimistic duplicates or reconnect races
             if (prev.some((m) => m.id === msg.id)) {
@@ -361,6 +493,72 @@ export default function App() {
           const myId = currentUserRef.current?.id;
           if (activeId === msg.conversationId && myId && msg.senderId !== myId) {
             adapter.markConversationRead(msg.conversationId).catch(() => {});
+          }
+
+          // Trigger real-time chat message alert for new incoming messages
+          if (
+            isNewIncomingId &&
+            hasBootedRef.current &&
+            myId &&
+            msg.senderId !== myId &&
+            !msg.deleted &&
+            !syncingRssRef.current.has(msg.conversationId)
+          ) {
+            const conv = conversationsRef.current.find((c) => c.id === msg.conversationId);
+            if (!isConversationMuted(conv, myId)) {
+              const isViewingThisChat =
+                activeTabRef.current === 'chat' && activeId === msg.conversationId;
+              const isTabHidden = typeof document !== 'undefined' && document.hidden;
+              const prefs = notificationPrefsRef.current;
+
+              if (prefs.enabled && (!isViewingThisChat || isTabHidden)) {
+                const map = new Map<string, ChatUser>();
+                for (const p of profilesRef.current) map.set(p.id, p);
+                if (currentUserRef.current) map.set(currentUserRef.current.id, currentUserRef.current);
+
+                const display = conv
+                  ? getConversationDisplay(conv, myId, map)
+                  : { title: msg.senderName || 'New message', peer: map.get(msg.senderId) };
+                const sender = map.get(msg.senderId);
+                const body = formatMessageAlertPreview(msg, prefs.previews);
+                const isGroup = Boolean(conv && conv.type === 'group');
+                const senderName = sender?.name || msg.senderName || 'Someone';
+
+                if (prefs.sound) {
+                  playMessageAlertSound();
+                }
+
+                if (!isViewingThisChat) {
+                  pushChatAlert({
+                    id: `msg_${msg.id}`,
+                    conversationId: msg.conversationId,
+                    messageId: msg.id,
+                    title: display.title,
+                    senderName: isGroup ? senderName : undefined,
+                    senderSeed: isGroup ? msg.senderId : conv?.id || msg.senderId,
+                    avatarUrl: isGroup ? sender?.avatarUrl : display.peer?.avatarUrl || conv?.avatarUrl,
+                    body,
+                    isGroup,
+                    createdAt: Date.now(),
+                  });
+                }
+
+                if (prefs.desktop && isTabHidden && getNotificationPermission() === 'granted') {
+                  showDesktopMessageNotification({
+                    title: isGroup ? `${display.title} · ${senderName}` : display.title,
+                    body,
+                    tag: `gvone_conv_${msg.conversationId}`,
+                    icon: (isGroup ? sender?.avatarUrl : display.peer?.avatarUrl) || './pwa-192x192.png',
+                    onClick: () => {
+                      setActiveConversationId(msg.conversationId);
+                      setInfoOpen(false);
+                      setThreadsOpen(false);
+                      setActiveTab('chat');
+                    },
+                  });
+                }
+              }
+            }
           }
         },
         onMessageUpdate: (msg) => {
@@ -779,6 +977,27 @@ export default function App() {
     ).length;
   }, [messages, currentUser]);
 
+  const unmutedUnreadCount = useMemo(() => {
+    if (!currentUser) return 0;
+    const mutedIds = new Set(
+      conversations
+        .filter((c) => c.mutedBy.includes(currentUser.id))
+        .map((c) => c.id)
+    );
+    return messages.filter(
+      (m) =>
+        m.senderId !== currentUser.id &&
+        !m.deleted &&
+        !m.attachment?.snap?.isSnap &&
+        !m.readBy.includes(currentUser.id) &&
+        !mutedIds.has(m.conversationId)
+    ).length;
+  }, [messages, conversations, currentUser]);
+
+  useEffect(() => {
+    updateDocumentTitleUnread(notificationPrefs.enabled ? unmutedUnreadCount : 0);
+  }, [notificationPrefs.enabled, unmutedUnreadCount]);
+
   const contactsCount = useMemo(
     () => (currentUser ? profiles.filter((p) => p.id !== currentUser.id).length : 0),
     [profiles, currentUser]
@@ -886,6 +1105,9 @@ export default function App() {
     setForwardingMessage(null);
     setStatusViewerAuthorId(null);
     setStatusComposerOpen(false);
+    setAlertItems([]);
+    hasBootedRef.current = false;
+    seenMessageIdsRef.current.clear();
   };
 
   const handleUpdateProfile = async (name: string, about: string) => {
@@ -2155,6 +2377,11 @@ export default function App() {
               onAddAccount={handleAddAccount}
               onRemoveSavedProfile={handleRemoveSavedProfile}
               onOpenSetup={() => setSetupOpen(true)}
+              notificationPrefs={notificationPrefs}
+              notificationPermission={notificationPermission}
+              onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+              onToggleDesktopNotifications={handleToggleDesktopNotifications}
+              onTestNotification={handleTestNotification}
               onSignOut={handleSignOut}
             />
           )}
@@ -2200,6 +2427,8 @@ export default function App() {
                   onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
                   onSnapProfile={handleOpenSnapForConversation}
                   onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
+                  notificationsEnabled={notificationPrefs.enabled}
+                  onToggleNotifications={handleToggleNotificationsQuick}
                   onSignOut={handleSignOut}
                 />
                 {/* Desktop resize handle */}
@@ -2695,6 +2924,25 @@ export default function App() {
           {toast}
         </div>
       )}
+
+      <NotificationAlertStack
+        alerts={alertItems}
+        onDismiss={dismissAlert}
+        onOpenAlert={(alert) => {
+          dismissAlert(alert.id);
+          if (alert.isTest) return;
+          if (alert.conversationId) {
+            if (alert.messageId) {
+              handleJumpToMessage(alert.conversationId, alert.messageId);
+            } else {
+              setActiveConversationId(alert.conversationId);
+              setInfoOpen(false);
+              setThreadsOpen(false);
+              setActiveTab('chat');
+            }
+          }
+        }}
+      />
 
       <CallModal
         phase={rtcCall.phase}

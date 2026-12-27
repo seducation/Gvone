@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Bell,
+  BellOff,
   Bot,
   Check,
   CheckCheck,
@@ -67,6 +68,8 @@ interface SidebarProps {
   onJumpToMessage: (conversationId: string, messageId: string) => void;
   onSnapProfile?: (conversation: ChatConversation) => void;
   onOpenGlobalSearch?: () => void;
+  notificationsEnabled?: boolean;
+  onToggleNotifications?: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -149,6 +152,8 @@ export function Sidebar({
   onJumpToMessage,
   onSnapProfile,
   onOpenGlobalSearch,
+  notificationsEnabled = true,
+  onToggleNotifications,
   onSignOut,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
@@ -342,6 +347,26 @@ export function Sidebar({
           >
             <Star className="h-[17px] w-[17px]" strokeWidth={1.75} />
           </button>
+          {onToggleNotifications && (
+            <button
+              type="button"
+              onClick={onToggleNotifications}
+              className={`h-8 w-8 rounded-lg flex items-center justify-center active:scale-95 transition-all ${
+                notificationsEnabled
+                  ? 'text-[var(--accent-primary)] hover:bg-[var(--accent-soft)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
+              }`}
+              title={notificationsEnabled ? 'Chat alerts on (click to silence)' : 'Chat alerts off (click to enable)'}
+              aria-label={notificationsEnabled ? 'Silence chat message alerts' : 'Enable chat message alerts'}
+              aria-pressed={notificationsEnabled}
+            >
+              {notificationsEnabled ? (
+                <Bell className="h-[17px] w-[17px]" strokeWidth={1.75} />
+              ) : (
+                <BellOff className="h-[17px] w-[17px]" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
           <ThemePickerButton
             themeId={themeId}
             onSelectTheme={onSelectTheme}

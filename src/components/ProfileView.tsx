@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowLeftRight,
+  Bell,
   Check,
   Database,
   Grid3X3,
@@ -14,8 +15,10 @@ import {
   Settings,
   UserPen,
   UserPlus,
+  Volume2,
   X,
 } from 'lucide-react';
+import type { NotificationPrefs } from '../lib/notifications';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
 import { getThemePreset, type ThemeId } from '../lib/themes';
 import type { ChatUser, ProfilePost, TransportMode } from '../types/chat';
@@ -47,6 +50,11 @@ interface ProfileViewProps {
   onAddAccount: () => Promise<void>;
   onRemoveSavedProfile: (profileId: string) => void;
   onOpenSetup: () => void;
+  notificationPrefs: NotificationPrefs;
+  notificationPermission: NotificationPermission | 'unsupported';
+  onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
+  onToggleDesktopNotifications: () => Promise<void>;
+  onTestNotification: () => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -69,6 +77,11 @@ export function ProfileView({
   onAddAccount,
   onRemoveSavedProfile,
   onOpenSetup,
+  notificationPrefs,
+  notificationPermission,
+  onUpdateNotificationPrefs,
+  onToggleDesktopNotifications,
+  onTestNotification,
   onSignOut,
 }: ProfileViewProps) {
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
@@ -629,6 +642,141 @@ export function ProfileView({
                 >
                   <UserPlus className="h-4 w-4" />
                   <span>Add or sign in to another profile</span>
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <Bell className="h-4 w-4 text-[var(--accent-primary)]" />
+                  <span>Chat notifications</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onTestNotification}
+                  className="h-7 px-3 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Volume2 className="h-3 w-3 text-[var(--accent-primary)]" />
+                  <span>Test alert</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.enabled}
+                  onClick={() => onUpdateNotificationPrefs({ enabled: !notificationPrefs.enabled })}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Message alerts</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Show pop-up banner when a chat message arrives
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.enabled ? 'bg-[var(--accent-primary)]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.enabled ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.sound}
+                  onClick={() => onUpdateNotificationPrefs({ sound: !notificationPrefs.sound })}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Alert sound</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Play a subtle chime for incoming chat messages
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.sound ? 'bg-[var(--accent-primary)]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.sound ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.previews}
+                  onClick={() => onUpdateNotificationPrefs({ previews: !notificationPrefs.previews })}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Show message preview</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Display sender text inside incoming chat alerts
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.previews ? 'bg-[var(--accent-primary)]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.previews ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.desktop && notificationPermission === 'granted'}
+                  onClick={() => {
+                    onToggleDesktopNotifications().catch(() => {});
+                  }}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Browser desktop alerts</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      {notificationPermission === 'unsupported'
+                        ? 'Not supported in this browser window'
+                        : notificationPermission === 'denied'
+                          ? 'Blocked in browser site settings'
+                          : notificationPrefs.desktop && notificationPermission === 'granted'
+                            ? 'Active when this tab is in the background'
+                            : 'Show system notifications when tab is hidden'}
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.desktop && notificationPermission === 'granted'
+                        ? 'bg-[var(--accent-primary)]'
+                        : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.desktop && notificationPermission === 'granted'
+                          ? 'translate-x-4'
+                          : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
                 </button>
               </div>
             </section>

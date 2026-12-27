@@ -1,0 +1,204 @@
+import type { ChatConversation, ChatMessage } from '../types/chat';
+
+export interface NotificationPrefs {
+  enabled: boolean;
+  sound: boolean;
+  desktop: boolean;
+  previews: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  enabled: true,
+  sound: true,
+  desktop: false,
+  previews: true,
+};
+
+const STORAGE_KEY = 'gvone_notification_prefs_v1';
+const SOUND_COOLDOWN_MS = 900;
+const BASE_TITLE = 'Gvone — Real-time Chat';
+
+let sharedAudioCtx: AudioContext | null = null;
+let lastSoundPlayedAt = 0;
+
+export function loadNotificationPrefs(): NotificationPrefs {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
+    const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
+    return {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_NOTIFICATION_PREFS.enabled,
+      sound: typeof parsed.sound === 'boolean' ? parsed.sound : DEFAULT_NOTIFICATION_PREFS.sound,
+      desktop: typeof parsed.desktop === 'boolean' ? parsed.desktop : DEFAULT_NOTIFICATION_PREFS.desktop,
+      previews: typeof parsed.previews === 'boolean' ? parsed.previews : DEFAULT_NOTIFICATION_PREFS.previews,
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_PREFS };
+  }
+}
+
+export function saveNotificationPrefs(prefs: NotificationPrefs): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
+export function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  return Notification.permission;
+}
+
+export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  if (Notification.permission === 'granted' || Notification.permission === 'denied') {
+    return Notification.permission;
+  }
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return 'denied';
+  }
+}
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+export function unlockNotificationAudio(): void {
+  try {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function playMessageAlertSound(force = false): void {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastSoundPlayedAt < SOUND_COOLDOWN_MS) return;
+  lastSoundPlayedAt = nowMs;
+
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.075, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+
+    // Subtle crisp two-tone chime (E5 -> A5)
+    const notes = [659.25, 880.0];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.075);
+      osc.connect(gain);
+      osc.start(now + i * 0.075);
+      osc.stop(now + i * 0.075 + 0.22);
+    });
+  } catch {
+    // Autoplay blocked or Web Audio unavailable
+  }
+}
+
+export function formatMessageAlertPreview(msg: ChatMessage, showPreview = true): string {
+  if (!showPreview) return 'New message';
+  if (msg.attachment?.snap?.isSnap) {
+    return msg.attachment.snap.mediaKind === 'video' ? 'Sent a Snap video' : 'Sent a Snap photo';
+  }
+  if (msg.attachment?.call?.isCall) {
+    const label = msg.attachment.call.callType === 'video' ? 'video call' : 'voice call';
+    if (msg.attachment.call.status === 'missed') return `Missed ${label}`;
+    if (msg.attachment.call.status === 'declined') return `Declined ${label}`;
+    if (msg.attachment.call.status === 'canceled') return `Canceled ${label}`;
+    return msg.attachment.call.callType === 'video' ? 'Video call' : 'Voice call';
+  }
+  if (msg.attachment?.poll?.isPoll) {
+    return `Poll: ${msg.attachment.poll.question}`.slice(0, 120);
+  }
+  if (msg.attachment?.database?.isDatabase) {
+    return `Database: ${msg.attachment.database.title}`.slice(0, 120);
+  }
+  if (msg.attachment?.rss?.isRss) {
+    return (msg.attachment.rss.title || msg.text || 'New RSS article').slice(0, 120);
+  }
+  if (msg.type === 'image') {
+    const trimmed = msg.text.trim();
+    return trimmed ? `Photo: ${trimmed.slice(0, 100)}` : 'Sent a photo';
+  }
+  if (msg.type === 'audio') {
+    return 'Sent a voice message';
+  }
+  if (msg.type === 'file') {
+    return msg.attachment?.name ? `File: ${msg.attachment.name}` : 'Sent a file';
+  }
+  const clean = msg.text.replace(/\s+/g, ' ').trim();
+  return clean ? clean.slice(0, 140) : 'New message';
+}
+
+export function showDesktopMessageNotification(options: {
+  title: string;
+  body: string;
+  tag?: string;
+  icon?: string;
+  onClick?: () => void;
+}): void {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
+  if (Notification.permission !== 'granted') return;
+
+  try {
+    const notification = new Notification(options.title, {
+      body: options.body,
+      tag: options.tag,
+      icon: options.icon || './pwa-192x192.png',
+      badge: './pwa-192x192.png',
+      silent: true, // We handle sound cleanly via Web Audio API
+    });
+    notification.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore
+      }
+      options.onClick?.();
+      notification.close();
+    };
+    setTimeout(() => {
+      notification.close();
+    }, 5500);
+  } catch {
+    // Some embedded contexts block `new Notification(...)`
+  }
+}
+
+export function updateDocumentTitleUnread(unreadCount: number): void {
+  if (typeof document === 'undefined') return;
+  document.title = unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
+}
+
+export function isConversationMuted(conv: ChatConversation | undefined, userId: string): boolean {
+  if (!conv) return false;
+  return Array.isArray(conv.mutedBy) && conv.mutedBy.includes(userId);
+}
