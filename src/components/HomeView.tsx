@@ -932,39 +932,65 @@ function FeedMessageRow({
   const hasImage = message.type === 'image' && Boolean(message.attachment?.url);
   const hasFile = message.type === 'file' && Boolean(message.attachment);
   const hasAudio = message.type === 'audio' && Boolean(message.attachment);
+  const headingSplit = useMemo(() => {
+    if (!message.text) {
+      return { subjectText: '', bodyText: '' };
+    }
+    const normalized = message.text.replace(/\r\n/g, '\n').replace(/^\s*\n/, '');
+    const lines = normalized.split('\n');
+    const headingMatch = lines[0].trimStart().match(/^(#{1,6})\s+(.+)$/);
+    if (!headingMatch) {
+      return { subjectText: '', bodyText: message.text };
+    }
+    let bodyStart = 1;
+    while (bodyStart < lines.length && lines[bodyStart].trim() === '') {
+      bodyStart += 1;
+    }
+    return {
+      subjectText: headingMatch[2].trim(),
+      bodyText: lines.slice(bodyStart).join('\n'),
+    };
+  }, [message.text]);
+  const hasSubjectHeading = Boolean(headingSplit.subjectText);
   const trunc = useMemo(
-    () => (message.text ? computeTruncatedText(message.text) : { truncated: '', isTruncated: false }),
-    [message.text]
+    () =>
+      headingSplit.bodyText
+        ? computeTruncatedText(headingSplit.bodyText)
+        : { truncated: '', isTruncated: false },
+    [headingSplit.bodyText]
   );
 
   return (
-    <article className="py-4 flex items-start gap-3 transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg">
-      {/* Left Column: 36px circular avatar */}
-      <button
-        type="button"
-        onClick={() => onOpenMessage(conversation.id, message.id)}
-        className="shrink-0 pt-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]"
-        aria-label={`Open message from ${senderName}`}
-      >
-        <Avatar
-          name={senderName}
-          seed={message.senderId}
-          src={sender?.avatarUrl || ''}
-          size="sm"
-          isOnline={Boolean(sender?.isOnline && !isMe)}
-        />
-      </button>
+    <article className="py-3.5 flex flex-col gap-2 transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.015] -mx-2 px-2 rounded-lg">
+      {/* Top Row: Avatar + @name header and optional # Heading subject line */}
+      <div className={`flex gap-3 ${hasSubjectHeading || isUnread ? 'items-start' : 'items-center'}`}>
+        <button
+          type="button"
+          onClick={() => onOpenMessage(conversation.id, message.id)}
+          className={`${
+            hasSubjectHeading || isUnread ? 'pt-0.5' : ''
+          } shrink-0 block p-0 leading-none rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] dark:focus-visible:ring-[var(--accent-primary)]`}
+          aria-label={`Open message from ${senderName}`}
+        >
+          <Avatar
+            name={senderName}
+            seed={message.senderId}
+            src={sender?.avatarUrl || ''}
+            size="sm"
+            isOnline={Boolean(sender?.isOnline && !isMe)}
+          />
+        </button>
 
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0">
-        {isUnread && (
-          <div className="mb-1 text-[11.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)]">
-            New message • {contextLabel}
-          </div>
-        )}
+        {/* Right of Avatar: unread label, Author Header, optional # Heading */}
+        <div className="flex-1 min-w-0">
+          {isUnread && (
+            <div className="mb-1 text-[11.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)]">
+              New message • {contextLabel}
+            </div>
+          )}
 
-        {/* Author Header */}
-        <div className="flex items-center justify-between gap-2 min-w-0 mb-1">
+          {/* Author Header */}
+          <div className={`flex items-center justify-between gap-2 min-w-0 ${hasSubjectHeading ? 'mb-1' : ''}`}>
           <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span
               className="inline-flex items-center px-2 py-[1px] rounded-full bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] text-[12.5px] leading-[1.4] font-medium max-w-full truncate"
@@ -1055,7 +1081,16 @@ function FeedMessageRow({
           </div>
         </div>
 
-        {/* Message Body */}
+        {hasSubjectHeading && (
+          <div className="text-[14px] leading-[1.48] font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-pre-wrap break-words text-left">
+            {renderTextWithTimestamps(headingSplit.subjectText, `fm-${message.id}-subj`)}
+          </div>
+        )}
+        </div>
+      </div>
+
+      {/* Message Body & Actions flush-left directly below profile photo left corner */}
+      <div className="w-full min-w-0 pt-0.5 text-left">
         <div className="space-y-2 text-[14px] leading-[1.48] text-[var(--text-primary)] dark:text-[var(--text-primary)]">
           {message.replyPreview && (
             <button
@@ -1072,8 +1107,8 @@ function FeedMessageRow({
             </button>
           )}
 
-          {message.text && (
-            <div className="whitespace-pre-wrap break-words">
+          {headingSplit.bodyText.trim().length > 0 && (
+            <div className="w-full text-left whitespace-pre-wrap break-words">
               {trunc.isTruncated && !expanded ? (
                 <>
                   {renderTextWithTimestamps(trunc.truncated, `fm-${message.id}-t`)}
@@ -1087,7 +1122,7 @@ function FeedMessageRow({
                 </>
               ) : (
                 <>
-                  {renderTextWithTimestamps(message.text, `fm-${message.id}-f`)}
+                  {renderTextWithTimestamps(headingSplit.bodyText, `fm-${message.id}-f`)}
                   {trunc.isTruncated && (
                     <button
                       type="button"
