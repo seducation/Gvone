@@ -11,19 +11,26 @@ import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNa
 import {
   ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clock,
   Flame,
+  GripVertical,
   Hash,
   KeyRound,
+  ListOrdered,
   Loader2,
+  Lock,
+  LockOpen,
   MessageSquare,
   Pin,
   PinOff,
   Plus,
   RefreshCw,
+  RotateCcw,
   Rss,
   Search,
   Sparkles,
@@ -43,6 +50,14 @@ import {
   isBotConversation,
   isRssConversation,
 } from '../lib/appwriteConfig';
+import {
+  clearConversationOrder,
+  loadConversationOrder,
+  loadConversationSortMode,
+  saveConversationOrder,
+  saveConversationSortMode,
+  type ChatSortMode,
+} from '../lib/productivity';
 import type { ChatConversation, ChatMessage, ChatUser, DatabaseMeta, McpToolSummary, TypingState } from '../types/chat';
 import { Avatar } from './Avatar';
 import { MessageBubble } from './MessageBubble';
@@ -186,6 +201,11 @@ export function ChatThread({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [composerMode, setComposerMode] = useState<ComposerMode>('default');
   const [entryKind, setEntryKind] = useState<ComposerEntryKind>('subject');
+  const [sortMode, setSortMode] = useState<ChatSortMode>('timestamp');
+  const [customOrder, setCustomOrder] = useState<string[]>([]);
+  const [reorderUnlocked, setReorderUnlocked] = useState(false);
+  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
+  const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -229,23 +249,34 @@ export function ChatThread({
       setPinnedIndex(0);
       setEmojiOpen(false);
       setComposerMode('default');
+      setReorderUnlocked(false);
+      setDraggingItemId(null);
+      setDragOverItemId(null);
+      if (conversation?.id) {
+        setSortMode(loadConversationSortMode(currentUser.id, conversation.id));
+        setCustomOrder(loadConversationOrder(currentUser.id, conversation.id));
+      } else {
+        setSortMode('timestamp');
+        setCustomOrder([]);
+      }
       requestAnimationFrame(() => {
         if (scrollRef.current) {
           scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
       });
     }
-  }, [conversation?.id]);
+  }, [conversation?.id, currentUser.id]);
 
-  // Auto-scroll when new messages arrive and user is near bottom
+  // Auto-scroll when new messages arrive and user is near bottom (timestamp view only)
   useEffect(() => {
+    if (sortMode === 'arranged' || reorderUnlocked) return;
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (distanceFromBottom < 180) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages.length]);
+  }, [messages.length, sortMode, reorderUnlocked]);
 
   // Auto-grow textarea
   useEffect(() => {
@@ -279,6 +310,10 @@ export function ChatThread({
   const activePinned =
     pinnedMessages.length > 0 ? pinnedMessages[pinnedIndex % pinnedMessages.length] : null;
 
+  const isArrangedMode = sortMode === 'arranged';
+  const isDragActive = isArrangedMode && reorderUnlocked;
+  const hasCustomOrder = customOrder.length > 0;
+
   const timelineItems = useMemo(() => {
     type Item =
       | { kind: 'message'; id: string; createdAt: string; msg: ChatMessage }
@@ -299,8 +334,69 @@ export function ChatThread({
         });
       }
     }
-    return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }, [messages, parentConversation, childThreads]);
+    const orderIndex =
+      isArrangedMode && customOrder.length > 0
+        ? new Map(customOrder.map((id, idx) => [id, idx]))
+        : null;
+    return items.sort((a, b) => {
+      if (orderIndex) {
+        const ai = orderIndex.has(a.id) ? orderIndex.get(a.id)! : Number.MAX_SAFE_INTEGER;
+        const bi = orderIndex.has(b.id) ? orderIndex.get(b.id)! : Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+      }
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }, [messages, parentConversation, childThreads, isArrangedMode, customOrder]);
+
+  const handleSetSortMode = (nextMode: ChatSortMode) => {
+    setSortMode(nextMode);
+    if (conversation?.id) {
+      saveConversationSortMode(currentUser.id, conversation.id, nextMode);
+    }
+    setDraggingItemId(null);
+    setDragOverItemId(null);
+    if (nextMode === 'timestamp') {
+      setReorderUnlocked(false);
+    }
+  };
+
+  const persistConversationOrder = (nextIds: string[]) => {
+    setCustomOrder(nextIds);
+    if (conversation?.id) {
+      saveConversationOrder(currentUser.id, conversation.id, nextIds);
+    }
+  };
+
+  const handleResetOrder = () => {
+    setCustomOrder([]);
+    if (conversation?.id) {
+      clearConversationOrder(currentUser.id, conversation.id);
+    }
+    setDraggingItemId(null);
+    setDragOverItemId(null);
+  };
+
+  const moveTimelineItemById = (fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    const ids = timelineItems.map((it) => it.id);
+    const fromIdx = ids.indexOf(fromId);
+    const toIdx = ids.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...ids];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    persistConversationOrder(next);
+  };
+
+  const nudgeTimelineItem = (itemId: string, delta: -1 | 1) => {
+    const ids = timelineItems.map((it) => it.id);
+    const idx = ids.indexOf(itemId);
+    const targetIdx = idx + delta;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
+    const next = [...ids];
+    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+    persistConversationOrder(next);
+  };
 
   const latestActiveThread = useMemo(() => {
     if (parentConversation || childThreads.length === 0) return null;
@@ -892,6 +988,100 @@ export function ChatThread({
         </div>
       </header>
 
+      {/* Conversation List Order Filter: Timestamp vs Custom Arrangement */}
+      {timelineItems.length > 1 && (
+        <div className="relative z-10 px-3 sm:px-4 py-1.5 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.06] dark:border-white/[0.07] flex items-center justify-between gap-2 shrink-0">
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-surface)] border border-black/[0.05] dark:border-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => handleSetSortMode('timestamp')}
+              aria-pressed={!isArrangedMode}
+              className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                !isArrangedMode
+                  ? 'bg-[var(--bg-surface)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title="Order conversation by timestamp"
+            >
+              <Clock className="h-3 w-3" strokeWidth={1.9} />
+              <span>Timestamp</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSetSortMode('arranged')}
+              aria-pressed={isArrangedMode}
+              className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                isArrangedMode
+                  ? 'bg-[var(--bg-surface)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title="Order conversation by your custom arrangement"
+            >
+              <ListOrdered className="h-3 w-3" strokeWidth={1.9} />
+              <span>Arranged</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isDragActive && (
+              <span className="hidden sm:inline text-[10.5px] text-[var(--text-muted)]">
+                Drag or use arrows to reorder
+              </span>
+            )}
+            {isArrangedMode && hasCustomOrder && (
+              <button
+                type="button"
+                onClick={handleResetOrder}
+                className="h-6 px-2 rounded-md text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] inline-flex items-center gap-1 transition-colors"
+                title="Reset conversation order to timestamp"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!isArrangedMode) {
+                  handleSetSortMode('arranged');
+                  setReorderUnlocked(true);
+                } else {
+                  setReorderUnlocked((v) => !v);
+                }
+                setDraggingItemId(null);
+                setDragOverItemId(null);
+              }}
+              aria-pressed={isDragActive}
+              title={
+                isDragActive
+                  ? 'Lock conversation arrangement'
+                  : 'Unlock to rearrange items in this conversation'
+              }
+              aria-label={
+                isDragActive ? 'Lock conversation arrangement' : 'Unlock to rearrange conversation'
+              }
+              className={`h-6 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-medium transition-colors ${
+                isDragActive
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
+                  : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-surface)] border-black/[0.05] dark:border-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {isDragActive ? (
+                <>
+                  <LockOpen className="h-3 w-3" strokeWidth={1.9} />
+                  <span>Done</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3" strokeWidth={1.9} />
+                  <span>Arrange</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Pinned Messages Banner */}
       {activePinned && (
         <div className="relative z-10 px-3 sm:px-4 py-1.5 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2.5 shrink-0">
@@ -1108,7 +1298,43 @@ export function ChatThread({
               const prev = idx > 0 ? timelineItems[idx - 1] : null;
               const itemDateKey = new Date(item.createdAt).toDateString();
               const prevDateKey = prev ? new Date(prev.createdAt).toDateString() : '';
-              const showDate = itemDateKey !== prevDateKey;
+              const showDate = !isArrangedMode && itemDateKey !== prevDateKey;
+              const isDragging = draggingItemId === item.id;
+              const isDragTarget =
+                dragOverItemId === item.id && Boolean(draggingItemId) && draggingItemId !== item.id;
+              const dragProps = {
+                draggable: isDragActive,
+                onDragStart: (e: React.DragEvent<HTMLDivElement>) => {
+                  if (!isDragActive) return;
+                  setDraggingItemId(item.id);
+                  e.dataTransfer.setData('text/plain', item.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                },
+                onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
+                  if (!isDragActive || !draggingItemId || draggingItemId === item.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  setDragOverItemId(item.id);
+                },
+                onDragLeave: () => {
+                  if (dragOverItemId === item.id) setDragOverItemId(null);
+                },
+                onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+                  if (!isDragActive) return;
+                  e.preventDefault();
+                  const fromId = e.dataTransfer.getData('text/plain') || draggingItemId;
+                  if (fromId) moveTimelineItemById(fromId, item.id);
+                  setDraggingItemId(null);
+                  setDragOverItemId(null);
+                },
+                onDragEnd: () => {
+                  setDraggingItemId(null);
+                  setDragOverItemId(null);
+                },
+              };
+              const dragClass = `${isDragging ? 'opacity-45' : ''} ${
+                isDragTarget ? 'ring-2 ring-inset ring-[var(--accent-primary)]/60 bg-[var(--accent-soft)]/25' : ''
+              }`;
 
               if (item.kind === 'thread') {
                 const thread = item.thread;
@@ -1120,7 +1346,7 @@ export function ChatThread({
                 const isFollowed = Boolean(followedThreadIds?.has(thread.id));
 
                 return (
-                  <div key={item.id}>
+                  <div key={item.id} {...dragProps} className={`transition-opacity ${dragClass}`}>
                     {showDate && (
                       <div className="flex justify-center py-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
                         <span className="text-[11.5px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
@@ -1128,7 +1354,16 @@ export function ChatThread({
                         </span>
                       </div>
                     )}
-                    <div className="px-4 sm:px-6 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] flex justify-center">
+                    <div className="px-4 sm:px-6 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center gap-2">
+                      {isDragActive && (
+                        <span
+                          className="text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+                          aria-hidden="true"
+                          title="Drag to reorder"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </span>
+                      )}
                       <div className="w-full max-w-[440px] rounded-xl bg-[var(--bg-surface)] dark:bg-[#1A1A1A] border border-black/[0.07] dark:border-white/[0.08] hover:border-[var(--accent-primary)]/45 dark:hover:border-[#3EA6FF]/45 px-3.5 py-2.5 transition-colors">
                         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                           <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
@@ -1203,6 +1438,28 @@ export function ChatThread({
                           </div>
                         </div>
                       </div>
+                      {isDragActive && (
+                        <div className="flex flex-col gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => nudgeTimelineItem(item.id, -1)}
+                            className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                            aria-label="Move thread up"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === timelineItems.length - 1}
+                            onClick={() => nudgeTimelineItem(item.id, 1)}
+                            className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                            aria-label="Move thread down"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -1226,13 +1483,14 @@ export function ChatThread({
                   : profilesMap.get(firstHeartUserId)
                 : undefined;
               const sameSenderAsPrev =
+                !isArrangedMode &&
                 !showDate &&
                 prevMsg !== null &&
                 prevMsg.senderId === msg.senderId &&
                 new Date(msg.createdAt).getTime() - new Date(prevMsg.createdAt).getTime() < 5 * 60 * 1000;
 
               return (
-                <div key={item.id}>
+                <div key={item.id} {...dragProps} className={`transition-opacity ${dragClass}`}>
                   {showDate && (
                     <div className="flex justify-center py-2.5 border-b border-black/[0.06] dark:border-white/[0.08]">
                       <span className="text-[11.5px] font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
@@ -1240,7 +1498,18 @@ export function ChatThread({
                       </span>
                     </div>
                   )}
-                  <MessageBubble
+                  <div className={isDragActive ? 'flex items-center gap-1 px-1.5 sm:px-2' : ''}>
+                    {isDragActive && (
+                      <span
+                        className="text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0 px-0.5"
+                        aria-hidden="true"
+                        title="Drag to reorder"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </span>
+                    )}
+                    <div className={isDragActive ? 'flex-1 min-w-0' : ''}>
+                      <MessageBubble
                     message={msg}
                     isOwn={isOwn}
                     isGroup={conversation.type === 'group'}
@@ -1316,6 +1585,30 @@ export function ChatThread({
                     onForward={onForwardMessage}
                     onCallBack={!isRss && !isBot && onStartCall ? (callType) => onStartCall(callType) : undefined}
                   />
+                    </div>
+                    {isDragActive && (
+                      <div className="flex flex-col gap-0.5 shrink-0 pr-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => nudgeTimelineItem(item.id, -1)}
+                          className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                          aria-label="Move message up"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === timelineItems.length - 1}
+                          onClick={() => nudgeTimelineItem(item.id, 1)}
+                          className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                          aria-label="Move message down"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })

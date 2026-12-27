@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Bell, CalendarDays, Check, Hash, Heart, Image as ImageIcon, Pin, Rss } from 'lucide-react';
 import {
   formatSidebarTimestamp,
@@ -7,7 +7,7 @@ import {
   isRssConversation,
   isThreadConversation,
 } from '../lib/appwriteConfig';
-import { loadThreadsSubTab, saveThreadsSubTab, toIsoDateKey } from '../lib/productivity';
+import { toIsoDateKey } from '../lib/productivity';
 import type {
   CalendarEvent,
   ChatConversation,
@@ -57,21 +57,15 @@ export function ThreadsView({
   onToggleTaskDone,
   onOpenPageMessage,
 }: ThreadsViewProps) {
-  const [subTab, setSubTab] = useState<'threads' | 'calendar'>(() =>
-    subTabOverride || loadThreadsSubTab()
-  );
+  const calendarSectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!subTabOverride) return;
-    setSubTab(subTabOverride);
-    saveThreadsSubTab(subTabOverride);
+    if (subTabOverride === 'calendar') {
+      calendarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     onSubTabOverrideHandled?.();
   }, [subTabOverride, onSubTabOverrideHandled]);
-
-  const handleChangeSubTab = (next: 'threads' | 'calendar') => {
-    setSubTab(next);
-    saveThreadsSubTab(next);
-  };
 
   const todayKey = toIsoDateKey(new Date());
   const todayItemCount =
@@ -110,65 +104,30 @@ export function ThreadsView({
 
   return (
     <div className="h-full w-full overflow-y-auto relay-scroll bg-[var(--bg-canvas)] pb-28">
-      <div
-        className={`${
-          subTab === 'calendar' ? 'max-w-5xl' : 'max-w-3xl'
-        } mx-auto px-5 sm:px-8 pt-8 sm:pt-10 space-y-6 transition-all`}
-      >
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="max-w-5xl mx-auto px-5 sm:px-8 pt-8 sm:pt-10 space-y-8">
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
-              {subTab === 'calendar' ? 'Calendar' : 'Threads & saved'}
+              Threads &amp; Calendar
             </h1>
             <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-              {subTab === 'calendar'
-                ? 'Events, task deadlines, and scheduled messages across all chats.'
-                : 'Active conversation threads, pinned chats, starred messages, and shared photos.'}
+              Schedule, events, active threads, pinned chats, starred messages, and shared photos in one place.
             </p>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Threads view switcher"
-            className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] self-start sm:self-auto shrink-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'threads'}
-              onClick={() => handleChangeSubTab('threads')}
-              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                subTab === 'threads'
-                  ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Hash className="h-3.5 w-3.5" />
-              <span>Threads</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'calendar'}
-              onClick={() => handleChangeSubTab('calendar')}
-              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                subTab === 'calendar'
-                  ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <CalendarDays className="h-3.5 w-3.5" />
-              <span>Calendar</span>
-              {todayItemCount > 0 && (
-                <span className="font-mono text-[10.5px] tabular-nums text-[var(--accent-primary)]">
-                  {todayItemCount}
-                </span>
-              )}
-            </button>
+          <div className="flex items-center gap-3 text-xs text-[var(--text-secondary)] font-mono tabular-nums shrink-0">
+            <span>{activeThreads.length} threads</span>
+            <span className="opacity-40">·</span>
+            <span>{todayItemCount} today</span>
           </div>
         </header>
 
-        {subTab === 'calendar' ? (
+        {/* Calendar Section */}
+        <section ref={calendarSectionRef} id="threads-calendar-section" className="space-y-3 scroll-mt-6">
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[var(--accent-primary)]" strokeWidth={1.7} />
+            Calendar &amp; upcoming
+          </h2>
           <ThreadsCalendar
             currentUserId={currentUserId}
             conversations={conversations}
@@ -182,8 +141,12 @@ export function ThreadsView({
             onOpenPageMessage={(msgId) => onOpenPageMessage?.(msgId)}
             onOpenChat={onOpenChat}
           />
-        ) : (
-        <div className="space-y-9">
+        </section>
+
+        <div className="h-px bg-[var(--border-subtle)] dark:bg-white/[0.08]" />
+
+        {/* Threads & Saved Sections */}
+        <div className="space-y-8">
         {/* Active Conversation Threads */}
         {activeThreads.length > 0 && (
           <section className="space-y-3">
@@ -427,7 +390,6 @@ export function ThreadsView({
           )}
         </section>
         </div>
-        )}
       </div>
     </div>
   );

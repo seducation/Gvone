@@ -565,58 +565,67 @@ export function getConversationNameById(
   return conv?.title || fallback;
 }
 
-export function loadChatOrders(mode: TransportMode, userId: string): Record<string, string[]> {
-  try {
-    const raw = localStorage.getItem(`relay_chat_order_v1_${mode}_${userId}`);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, string[]>;
-    }
-  } catch {
-    // Ignore
-  }
-  return {};
-}
-
-export function saveChatOrders(
-  mode: TransportMode,
-  userId: string,
-  orders: Record<string, string[]>
-): void {
-  try {
-    localStorage.setItem(`relay_chat_order_v1_${mode}_${userId}`, JSON.stringify(orders));
-  } catch {
-    // Ignore
-  }
-}
-
 export type ChatSortMode = 'timestamp' | 'arranged';
 
-export function loadChatSortModes(
-  mode: TransportMode,
-  userId: string
-): Record<string, ChatSortMode> {
+function getConversationOrderKey(userId: string, conversationId: string): string {
+  return `relay_conv_item_order_v1_${userId}_${conversationId}`;
+}
+
+function getConversationSortKey(userId: string, conversationId: string): string {
+  return `relay_conv_sort_mode_v1_${userId}_${conversationId}`;
+}
+
+export function loadConversationOrder(userId: string, conversationId: string): string[] {
   try {
-    const raw = localStorage.getItem(`relay_chat_sort_v1_${mode}_${userId}`);
-    if (!raw) return {};
+    const raw = localStorage.getItem(getConversationOrderKey(userId, conversationId));
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, ChatSortMode>;
+    if (Array.isArray(parsed)) {
+      return parsed.filter((id): id is string => typeof id === 'string');
     }
   } catch {
     // Ignore
   }
-  return {};
+  return [];
 }
 
-export function saveChatSortModes(
-  mode: TransportMode,
+export function saveConversationOrder(
   userId: string,
-  sortModes: Record<string, ChatSortMode>
+  conversationId: string,
+  order: string[]
 ): void {
   try {
-    localStorage.setItem(`relay_chat_sort_v1_${mode}_${userId}`, JSON.stringify(sortModes));
+    localStorage.setItem(getConversationOrderKey(userId, conversationId), JSON.stringify(order));
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearConversationOrder(userId: string, conversationId: string): void {
+  try {
+    localStorage.removeItem(getConversationOrderKey(userId, conversationId));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadConversationSortMode(userId: string, conversationId: string): ChatSortMode {
+  try {
+    const raw = localStorage.getItem(getConversationSortKey(userId, conversationId));
+    if (raw === 'arranged' || raw === 'timestamp') return raw;
+  } catch {
+    // Ignore
+  }
+  return 'timestamp';
+}
+
+export function saveConversationSortMode(
+  userId: string,
+  conversationId: string,
+  sortMode: ChatSortMode
+): void {
+  try {
+    localStorage.setItem(getConversationSortKey(userId, conversationId), sortMode);
   } catch {
     // Ignore
   }
