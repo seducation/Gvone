@@ -15,13 +15,11 @@ import {
   Loader2,
   Menu,
   MessageSquare,
-  Phone,
   Pin,
   PinOff,
   RefreshCw,
   Rss,
   Search,
-  Video,
   Wrench,
   X,
 } from 'lucide-react';
@@ -38,10 +36,10 @@ import {
   isBotConversation,
   isRssConversation,
 } from '../lib/appwriteConfig';
-import type { ChatConversation, ChatMessage, ChatUser, McpToolSummary, TypingState } from '../types/chat';
+import type { ChatConversation, ChatMessage, ChatUser, DatabaseMeta, McpToolSummary, TypingState } from '../types/chat';
 import { Avatar } from './Avatar';
 import { MessageBubble } from './MessageBubble';
-import { MessageComposer, type ComposerMode } from './MessageComposer';
+import { MessageComposer, type ComposerEntryKind, type ComposerMode } from './MessageComposer';
 
 interface ChatThreadProps {
   conversation: ChatConversation | null;
@@ -64,7 +62,12 @@ interface ChatThreadProps {
   onToggleThreads: () => void;
   onOpenThread?: (threadId: string) => void;
   onToggleFollowThread?: (threadId: string) => void;
-  onSendText: (text: string, replyTo?: ChatMessage, deleteAfterViewingOverride?: boolean) => Promise<void>;
+  onSendText: (
+    text: string,
+    replyTo?: ChatMessage,
+    deleteAfterViewingOverride?: boolean,
+    isContentBlock?: boolean
+  ) => Promise<void>;
   onEditMessage: (messageId: string, text: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
   onReact: (messageId: string, emoji: string) => Promise<void>;
@@ -91,11 +94,13 @@ interface ChatThreadProps {
   onVotePoll?: (messageId: string, optionId: string) => Promise<void>;
   onClosePoll?: (messageId: string) => Promise<void>;
   onOpenPollModal?: () => void;
+  onOpenDatabaseModal?: () => void;
+  onUpdateDatabase?: (messageId: string, database: DatabaseMeta) => Promise<void>;
+  onToggleChecklist?: (messageId: string, nextText: string) => Promise<void>;
+  onOpenPage?: (message: ChatMessage) => void;
   onOpenScheduleModal?: (draftText: string) => void;
   scheduledCountInChat?: number;
   onForwardMessage?: (message: ChatMessage) => void;
-  onStartCall?: (callType: 'audio' | 'video') => void;
-  callBusy?: boolean;
 }
 
 export function ChatThread({
@@ -146,13 +151,16 @@ export function ChatThread({
   onVotePoll,
   onClosePoll,
   onOpenPollModal,
+  onOpenDatabaseModal,
+  onUpdateDatabase,
+  onToggleChecklist,
+  onOpenPage,
   onOpenScheduleModal,
   scheduledCountInChat = 0,
   onForwardMessage,
-  onStartCall,
-  callBusy = false,
 }: ChatThreadProps) {
-  const [draft, setDraft] = useState('');
+  const [subjectDraft, setSubjectDraft] = useState('');
+  const [contentDraft, setContentDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
@@ -165,6 +173,7 @@ export function ChatThread({
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [composerMode, setComposerMode] = useState<ComposerMode>('default');
+  const [entryKind, setEntryKind] = useState<ComposerEntryKind>('subject');
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -181,6 +190,9 @@ export function ChatThread({
   useEffect(() => {
     if (conversation?.id !== lastConvIdRef.current) {
       lastConvIdRef.current = conversation?.id || null;
+      setSubjectDraft('');
+      setContentDraft('');
+      setEntryKind('subject');
       setReplyTo(null);
       setEditingMsg(null);
       setSearchOpen(false);
@@ -212,7 +224,7 @@ export function ChatThread({
     if (!ta) return;
     ta.style.height = 'auto';
     ta.style.height = `${Math.min(120, ta.scrollHeight)}px`;
-  }, [draft]);
+  }, [subjectDraft, contentDraft, entryKind, conversation?.id]);
 
   // Clean up media recorder on unmount
   useEffect(() => {
@@ -342,6 +354,26 @@ export function ChatThread({
   const rssFeedUrl = isRss ? getRssFeedUrl(conversation) : '';
   const isBot = isBotConversation(conversation);
   const botConfig = isBot ? getBotConfig(conversation) : null;
+  const isContentMode = entryKind === 'content' && !isBot && !isRss;
+  const activeDraft = isContentMode ? contentDraft : subjectDraft;
+  const attachedSubject = isContentMode && !editingMsg ? subjectDraft.trim() : '';
+  const attachedContent = !isContentMode && !isBot && !isRss && !editingMsg ? contentDraft.trim() : '';
+  const attachedPreview = attachedSubject || attachedContent;
+  const setActiveDraft = (value: string) => {
+    if (isContentMode) {
+      setContentDraft(value);
+    } else {
+      setSubjectDraft(value);
+    }
+  };
+  const combineSubjectAndContent = (subject: string, content: string) => {
+    const trimmedSubject = subject.trim();
+    const trimmedContent = content.trim();
+    if (!trimmedSubject) return trimmedContent;
+    if (!trimmedContent) return trimmedSubject;
+    const heading = /^#{1,6}\s/.test(trimmedSubject) ? trimmedSubject : `# ${trimmedSubject}`;
+    return `${heading}\n\n${trimmedContent}`;
+  };
   let presenceLine = '';
   if (botThinking) {
     presenceLine = `${botConfig?.botName || 'Bot'} is thinking...`;
@@ -377,24 +409,36 @@ export function ChatThread({
   };
 
   const handleSubmit = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed) return;
-    setDraft('');
     onTypingChange(false);
     if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
 
     if (editingMsg) {
+      const trimmed = activeDraft.trim();
+      if (!trimmed) return;
       const targetId = editingMsg.id;
+      setActiveDraft('');
       setEditingMsg(null);
       await onEditMessage(targetId, trimmed);
       return;
     }
 
     const r = replyTo;
-    setReplyTo(null);
     const deleteOverride =
       composerMode === 'keep' ? false : composerMode === 'ephemeral' ? true : undefined;
-    await onSendText(trimmed, r || undefined, deleteOverride);
+
+    const trimmedContent = contentDraft.trim();
+    const trimmedSubject = subjectDraft.trim();
+    if (!trimmedContent && !trimmedSubject) return;
+    setContentDraft('');
+    setSubjectDraft('');
+    setReplyTo(null);
+    if (trimmedContent) {
+      const payload = combineSubjectAndContent(trimmedSubject, trimmedContent);
+      await onSendText(payload, r || undefined, deleteOverride, true);
+    } else {
+      await onSendText(trimmedSubject, r || undefined, deleteOverride, false);
+    }
+
     requestAnimationFrame(() => {
       if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     });
@@ -407,7 +451,7 @@ export function ChatThread({
     } else if (e.key === 'Escape') {
       setReplyTo(null);
       setEditingMsg(null);
-      setDraft('');
+      setActiveDraft('');
     }
   };
 
@@ -686,30 +730,6 @@ export function ChatThread({
               </span>
             </button>
           )}
-          {!isRss && !isBot && onStartCall && (
-            <>
-              <button
-                type="button"
-                onClick={() => onStartCall('audio')}
-                disabled={callBusy}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-all active:scale-95"
-                title={callBusy ? 'Call already in progress' : 'Start voice call'}
-                aria-label="Start voice call"
-              >
-                <Phone className="h-[17px] w-[17px]" strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartCall('video')}
-                disabled={callBusy}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-all active:scale-95"
-                title={callBusy ? 'Call already in progress' : 'Start video call'}
-                aria-label="Start video call"
-              >
-                <Video className="h-[18px] w-[18px]" strokeWidth={1.75} />
-              </button>
-            </>
-          )}
           {!isRss && !isBot && onToggleDeleteAfterViewing && (
             <button
               type="button"
@@ -803,6 +823,8 @@ export function ChatThread({
               <div className="text-xs text-[var(--text-secondary)] dark:text-[var(--text-primary)] truncate">
                 {activePinned.attachment?.poll?.isPoll
                   ? `Poll: ${activePinned.attachment.poll.question}`
+                  : activePinned.attachment?.database?.isDatabase
+                  ? `Database: ${activePinned.attachment.database.title}`
                   : activePinned.text ||
                     activePinned.attachment?.name ||
                     (activePinned.type === 'audio' ? 'Voice message' : 'Attachment')}
@@ -957,14 +979,27 @@ export function ChatThread({
       )}
 
       {/* Messages Canvas */}
-      <div className="relative flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
+        {/* Ephemeral mode pitch-black to radiating midnight-red ambient backdrop */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 ephemeral-midnight-red transition-opacity duration-500 ${
+            !isRss && !isBot && (deleteAfterViewing || composerMode === 'ephemeral')
+              ? 'opacity-100'
+              : 'opacity-0'
+          }`}
+        />
         <div
           ref={scrollRef}
           onScroll={(e) => {
             const el = e.currentTarget;
             setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 260);
           }}
-          className="h-full overflow-y-auto relay-scroll bg-[var(--bg-canvas)] pt-1 pb-24 md:pb-44 flex flex-col"
+          className={`relative z-10 h-full overflow-y-auto relay-scroll pt-1 pb-24 md:pb-44 flex flex-col ${
+            !isRss && !isBot && (deleteAfterViewing || composerMode === 'ephemeral')
+              ? 'ephemeral-canvas bg-transparent'
+              : 'bg-transparent'
+          }`}
         >
           {timelineItems.length === 0 ? (
             <div className="m-auto px-6 py-10 text-center space-y-2">
@@ -1132,7 +1167,13 @@ export function ChatThread({
                     onEdit={(m) => {
                       setReplyTo(null);
                       setEditingMsg(m);
-                      setDraft(m.text);
+                      if (m.attachment?.notionBlock?.isContent && !isBot && !isRss) {
+                        setEntryKind('content');
+                        setContentDraft(m.text);
+                      } else {
+                        setEntryKind('subject');
+                        setSubjectDraft(m.text);
+                      }
                       textareaRef.current?.focus();
                     }}
                     onDelete={(m) => onDeleteMessage(m.id)}
@@ -1162,8 +1203,22 @@ export function ChatThread({
                           }
                         : undefined
                     }
+                    onUpdateDatabase={
+                      onUpdateDatabase
+                        ? (messageId, nextDb) => {
+                            onUpdateDatabase(messageId, nextDb).catch(() => {});
+                          }
+                        : undefined
+                    }
+                    onToggleChecklist={
+                      onToggleChecklist
+                        ? (messageId, nextText) => {
+                            onToggleChecklist(messageId, nextText).catch(() => {});
+                          }
+                        : undefined
+                    }
+                    onOpenPage={onOpenPage}
                     onForward={onForwardMessage}
-                    onCallBack={!isRss && !isBot && onStartCall ? (callType) => onStartCall(callType) : undefined}
                   />
                 </div>
               );
@@ -1197,7 +1252,7 @@ export function ChatThread({
               }
             }}
             className={`h-10 w-10 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] dark:border-white/[0.1] shadow-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] absolute right-5 z-10 transition-colors ${
-              replyTo || editingMsg || (isBot && botConfig?.provider === 'mcp')
+              replyTo || editingMsg || attachedPreview || (isBot && botConfig?.provider === 'mcp')
                 ? 'bottom-36 md:bottom-56'
                 : 'bottom-24 md:bottom-44'
             }`}
@@ -1227,12 +1282,54 @@ export function ChatThread({
                 onClick={() => {
                   setReplyTo(null);
                   if (editingMsg) {
+                    if (editingMsg.attachment?.notionBlock?.isContent && !isBot && !isRss) {
+                      setContentDraft('');
+                    } else {
+                      setSubjectDraft('');
+                    }
                     setEditingMsg(null);
-                    setDraft('');
                   }
                 }}
                 className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
                 aria-label="Cancel"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Attached Subject / Content Banner (shown above the input bar when switching modes) */}
+          {(attachedSubject || attachedContent) && (
+            <div className="pointer-events-auto panel-enter mx-3 sm:mx-4 mb-1.5 px-3 py-1.5 rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-black/[0.08] dark:border-[var(--border-subtle)] flex items-center justify-between gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEntryKind(attachedSubject ? 'subject' : 'content');
+                  textareaRef.current?.focus();
+                }}
+                className="min-w-0 flex-1 text-left group"
+                title={attachedSubject ? 'Click to edit subject' : 'Click to edit content'}
+              >
+                <div className="text-[11px] font-semibold text-[var(--accent-primary)] truncate">
+                  {attachedSubject ? 'Subject' : 'Content'}
+                </div>
+                <div className="text-[13px] font-medium text-[var(--text-primary)] truncate group-hover:underline decoration-[var(--border-subtle)] underline-offset-2">
+                  {attachedSubject || attachedContent.replace(/\s+/g, ' ')}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (attachedSubject) {
+                    setSubjectDraft('');
+                  } else {
+                    setContentDraft('');
+                  }
+                  textareaRef.current?.focus();
+                }}
+                className="h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                aria-label={attachedSubject ? 'Remove attached subject' : 'Remove attached content'}
+                title={attachedSubject ? 'Remove subject' : 'Remove content'}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1282,7 +1379,7 @@ export function ChatThread({
                     for (const key of Object.keys(props).slice(0, 3)) {
                       template[key] = '';
                     }
-                    setDraft(`/call ${tool.name} ${JSON.stringify(template)}`);
+                    setSubjectDraft(`/call ${tool.name} ${JSON.stringify(template)}`);
                     textareaRef.current?.focus();
                   }}
                   title={tool.description || tool.name}
@@ -1304,9 +1401,9 @@ export function ChatThread({
 
           {/* Composer */}
           <MessageComposer
-            draft={draft}
+            draft={activeDraft}
             onDraftChange={(value) => {
-              setDraft(value);
+              setActiveDraft(value);
               if (value.trim()) triggerTyping();
             }}
             onSubmit={() => {
@@ -1317,7 +1414,13 @@ export function ChatThread({
             placeholder={
               editingMsg
                 ? 'Edit your message...'
-                : 'Make changes, add new features, ask for anything'
+                : isContentMode
+                ? attachedSubject
+                  ? 'Write content for this subject… Type / for commands'
+                  : 'Write content blocks… Type / for commands, # heading, - [ ] checklist'
+                : attachedContent
+                ? 'Add a subject for this content…'
+                : 'Write a message…'
             }
             uploading={uploading}
             recording={recording}
@@ -1334,11 +1437,27 @@ export function ChatThread({
             isRss={isRss}
             composerMode={composerMode}
             onComposerModeChange={setComposerMode}
+            entryKind={entryKind}
+            onEntryKindChange={setEntryKind}
+            hasAttachedSubject={Boolean(attachedPreview)}
             deleteAfterViewing={deleteAfterViewing}
             onOpenBotSettings={onOpenBotSettings}
             onRefreshMcpTools={onRefreshMcpTools}
             onOpenPollModal={onOpenPollModal}
-            onOpenScheduleModal={onOpenScheduleModal}
+            onOpenDatabaseModal={onOpenDatabaseModal}
+            onOpenScheduleModal={
+              onOpenScheduleModal
+                ? (draftText) => {
+                    if (isContentMode && attachedSubject) {
+                      onOpenScheduleModal(combineSubjectAndContent(attachedSubject, draftText));
+                    } else if (!isContentMode && attachedContent) {
+                      onOpenScheduleModal(combineSubjectAndContent(draftText, attachedContent));
+                    } else {
+                      onOpenScheduleModal(draftText);
+                    }
+                  }
+                : undefined
+            }
             scheduledCount={scheduledCountInChat}
           />
         </div>

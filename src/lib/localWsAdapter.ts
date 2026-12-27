@@ -370,6 +370,10 @@ export function createLocalWsAdapter(): ChatAdapter {
       sendPacket('message:poll-close', { messageId });
     },
 
+    async updateDatabase(messageId, database) {
+      sendPacket('message:database-update', { messageId, database });
+    },
+
     async listScheduledMessages() {
       const res = await request<{ scheduledMessages: ScheduledMessage[] }>('scheduled:list', {});
       return res.scheduledMessages || [];

@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AppwriteSetupModal } from './components/AppwriteSetupModal';
 import { AuthScreen } from './components/AuthScreen';
-import { CallModal } from './components/CallModal';
 import { ChatThread } from './components/ChatThread';
-import { useWebRTCCall } from './hooks/useWebRTCCall';
 import { FloatingBottomNav, type NavTab } from './components/FloatingBottomNav';
 import { ForwardMessageModal, type ForwardTarget } from './components/ForwardMessageModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { HomeView } from './components/HomeView';
 import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
+import { DatabaseComposerModal } from './components/DatabaseComposerModal';
 import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
+import { NotionSidePeekDrawer } from './components/NotionSidePeekDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PollComposerModal } from './components/PollComposerModal';
 import { PostModal } from './components/PostModal';
@@ -65,12 +65,11 @@ import {
 } from './lib/savedProfiles';
 import type {
   AppwriteConfig,
-  CallSignalSummary,
-  CallType,
   ChatConversation,
   ChatMessage,
   ChatUser,
   McpToolSummary,
+  DatabaseMeta,
   PollMeta,
   ProfilePost,
   ScheduledMessage,
@@ -112,6 +111,8 @@ export default function App() {
   const [statusViewerAuthorId, setStatusViewerAuthorId] = useState<string | null>(null);
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessage[]>([]);
   const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [databaseModalOpen, setDatabaseModalOpen] = useState(false);
+  const [sidePeekMessageId, setSidePeekMessageId] = useState<string | null>(null);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [scheduleInitialText, setScheduleInitialText] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
@@ -491,7 +492,6 @@ export default function App() {
         !m.attachment?.rss?.isRss &&
         !m.attachment?.bot?.isBot &&
         !m.attachment?.poll?.isPoll &&
-        !m.attachment?.call?.isCall &&
         !m.pinned &&
         m.deleteAfterViewing !== false &&
         !m.starredBy.includes(userId) &&
@@ -543,85 +543,6 @@ export default function App() {
     if (currentUser) map.set(currentUser.id, currentUser);
     return map;
   }, [profiles, currentUser]);
-
-  const handleCallFinished = useCallback(async (summary: CallSignalSummary) => {
-    const adapter = adapterRef.current;
-    const me = currentUserRef.current;
-    if (!adapter || !me) return;
-    const label = summary.callType === 'video' ? 'Video call' : 'Voice call';
-    const text =
-      summary.status === 'missed'
-        ? `Missed ${label.toLowerCase()}`
-        : summary.status === 'declined'
-        ? `Declined ${label.toLowerCase()}`
-        : summary.status === 'canceled'
-        ? `Canceled ${label.toLowerCase()}`
-        : label;
-    try {
-      const saved = await adapter.sendMessage({
-        id: `call_${summary.callId.replace(/-/g, '').slice(0, 22)}`,
-        conversationId: summary.conversationId,
-        text,
-        type: 'text',
-        deleteAfterViewing: false,
-        attachment: {
-          id: summary.callId,
-          name: text,
-          mimeType: 'application/json',
-          size: 0,
-          url: '',
-          call: {
-            isCall: true,
-            callType: summary.callType,
-            status: summary.status,
-            durationSeconds: summary.durationSeconds,
-          },
-        },
-      });
-      setMessages((prev) =>
-        prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]
-      );
-    } catch {
-      // Ignore transient call log persistence failures
-    }
-  }, []);
-
-  const rtcCall = useWebRTCCall({
-    currentUser,
-    profilesMap,
-    onNotify: showToast,
-    onCallFinished: handleCallFinished,
-  });
-
-  const handleStartCall = useCallback(
-    (conv: ChatConversation | null, callType: CallType) => {
-      if (!conv || !currentUser) return;
-      if (isRssConversation(conv) || isBotConversation(conv)) return;
-      const display = getConversationDisplay(conv, currentUser.id, profilesMap);
-      const targets = conv.participantIds
-        .filter((pid) => pid !== currentUser.id)
-        .map((pid) => {
-          const p = profilesMap.get(pid);
-          return {
-            id: pid,
-            name: p?.name || 'Contact',
-            avatarUrl: p?.avatarUrl,
-          };
-        });
-      if (targets.length === 0) {
-        showToast('No other participants in this chat to call.');
-        return;
-      }
-      rtcCall.startCall({
-        conversationId: conv.id,
-        conversationTitle: display.title,
-        isGroup: conv.type === 'group',
-        callType,
-        targetUsers: targets,
-      }).catch(() => {});
-    },
-    [currentUser, profilesMap, rtcCall, showToast]
-  );
 
   const typingByConversation = useMemo(() => {
     const map = new Map<string, TypingState[]>();
@@ -1616,7 +1537,8 @@ export default function App() {
   const handleSendText = async (
     text: string,
     replyTo?: ChatMessage,
-    deleteAfterViewingOverride?: boolean
+    deleteAfterViewingOverride?: boolean,
+    isContentBlock?: boolean
   ) => {
     if (!adapterRef.current || !currentUser || !activeConversationId) return;
     const activeConvObj = conversations.find((c) => c.id === activeConversationId) || null;
@@ -1627,6 +1549,16 @@ export default function App() {
       ? deleteAfterViewingOverride
       : !keepChatsMap[activeConversationId];
     const clientId = generateClientId();
+    const contentAttachment = isContentBlock
+      ? {
+          id: generateClientId(),
+          name: 'Content block',
+          mimeType: 'text/markdown',
+          size: text.length,
+          url: '',
+          notionBlock: { isContent: true as const, align: 'left' as const },
+        }
+      : undefined;
     const optimistic: ChatMessage = {
       id: clientId,
       conversationId: activeConversationId,
@@ -1634,6 +1566,7 @@ export default function App() {
       senderName: currentUser.name,
       text,
       type: 'text',
+      attachment: contentAttachment,
       replyToId: replyTo?.id,
       replyPreview: replyTo
         ? replyTo.text || replyTo.attachment?.name || (replyTo.type === 'audio' ? 'Voice message' : 'Photo')
@@ -1656,6 +1589,7 @@ export default function App() {
         conversationId: activeConversationId,
         text,
         type: 'text',
+        attachment: contentAttachment,
         replyToId: optimistic.replyToId,
         replyPreview: optimistic.replyPreview,
         replySenderName: optimistic.replySenderName,
@@ -1770,6 +1704,69 @@ export default function App() {
         showToast('Poll closed.');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Could not close poll.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreateDatabase = useCallback(
+    async (database: DatabaseMeta) => {
+      if (!adapterRef.current || !currentUser || !activeConversationId) return;
+      const clientId = generateClientId();
+      const confirmed = await adapterRef.current.sendMessage({
+        id: clientId,
+        conversationId: activeConversationId,
+        text: database.title,
+        type: 'text',
+        deleteAfterViewing: false,
+        attachment: {
+          id: generateClientId(),
+          name: database.title,
+          mimeType: 'application/json',
+          size: 0,
+          url: '',
+          database,
+        },
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
+      );
+      showToast('Database added.');
+    },
+    [currentUser, activeConversationId, showToast]
+  );
+
+  const handleUpdateDatabase = useCallback(
+    async (messageId: string, database: DatabaseMeta) => {
+      const adapter = adapterRef.current;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.attachment
+            ? { ...m, attachment: { ...m.attachment, database } }
+            : m
+        )
+      );
+      if (!adapter?.updateDatabase) return;
+      try {
+        await adapter.updateDatabase(messageId, database);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update database.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleToggleChecklist = useCallback(
+    async (messageId: string, nextText: string) => {
+      const adapter = adapterRef.current;
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, text: nextText } : m))
+      );
+      if (!adapter) return;
+      try {
+        await adapter.editMessage(messageId, nextText);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update checklist.');
       }
     },
     [showToast]
@@ -2232,6 +2229,10 @@ export default function App() {
                   onVotePoll={handleVotePoll}
                   onClosePoll={handleClosePoll}
                   onOpenPollModal={() => setPollModalOpen(true)}
+                  onOpenDatabaseModal={() => setDatabaseModalOpen(true)}
+                  onUpdateDatabase={handleUpdateDatabase}
+                  onToggleChecklist={handleToggleChecklist}
+                  onOpenPage={(msg) => setSidePeekMessageId(msg.id)}
                   onOpenScheduleModal={(draftText) => {
                     if (!adapterRef.current?.createScheduledMessage) {
                       showToast('Scheduled messages are available in Gvone local server mode.');
@@ -2242,8 +2243,6 @@ export default function App() {
                   }}
                   scheduledCountInChat={activeScheduledMessages.length}
                   onForwardMessage={(msg) => setForwardingMessage(msg)}
-                  onStartCall={(callType) => handleStartCall(activeConversation, callType)}
-                  callBusy={rtcCall.phase !== 'idle'}
                 />
 
                 <ThreadsDrawer
@@ -2446,6 +2445,27 @@ export default function App() {
         onCreatePoll={handleCreatePoll}
       />
 
+      <DatabaseComposerModal
+        open={databaseModalOpen && Boolean(currentUser && activeConversationId)}
+        onClose={() => setDatabaseModalOpen(false)}
+        onCreateDatabase={handleCreateDatabase}
+      />
+
+      <NotionSidePeekDrawer
+        message={
+          sidePeekMessageId
+            ? messages.find((m) => m.id === sidePeekMessageId) || null
+            : null
+        }
+        onClose={() => setSidePeekMessageId(null)}
+        onUpdateDatabase={(messageId, nextDb) => {
+          handleUpdateDatabase(messageId, nextDb).catch(() => {});
+        }}
+        onToggleChecklist={(messageId, nextText) => {
+          handleToggleChecklist(messageId, nextText).catch(() => {});
+        }}
+      />
+
       <ScheduleMessageModal
         open={scheduleModalOpen && Boolean(currentUser && activeConversationId)}
         initialText={scheduleInitialText}
@@ -2563,37 +2583,6 @@ export default function App() {
           {toast}
         </div>
       )}
-
-      <CallModal
-        phase={rtcCall.phase}
-        callInfo={rtcCall.callInfo}
-        currentUser={currentUser}
-        localStream={rtcCall.localStream}
-        remotePeers={rtcCall.remotePeers}
-        audioMuted={rtcCall.audioMuted}
-        videoEnabled={rtcCall.videoEnabled}
-        screenSharing={rtcCall.screenSharing}
-        facingMode={rtcCall.facingMode}
-        minimized={rtcCall.minimized}
-        elapsedSeconds={rtcCall.elapsedSeconds}
-        callStatusText={rtcCall.callStatusText}
-        onSetMinimized={rtcCall.setMinimized}
-        onAccept={() => {
-          rtcCall.acceptCall().catch(() => {});
-        }}
-        onDecline={rtcCall.declineCall}
-        onEnd={rtcCall.endCall}
-        onToggleMute={rtcCall.toggleMute}
-        onToggleCamera={() => {
-          rtcCall.toggleCamera().catch(() => {});
-        }}
-        onFlipCamera={() => {
-          rtcCall.flipCamera().catch(() => {});
-        }}
-        onToggleScreenShare={() => {
-          rtcCall.toggleScreenShare().catch(() => {});
-        }}
-      />
 
       <OfflineIndicator />
     </>
