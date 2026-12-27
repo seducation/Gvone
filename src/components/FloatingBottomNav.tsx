@@ -86,7 +86,7 @@ export function FloatingBottomNav({
     >
       <nav
         aria-label="Primary navigation"
-        className="pointer-events-auto w-full max-w-[408px] rounded-full bg-[var(--bg-surface)]/90 backdrop-blur-xl px-3 py-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.55)] border border-black/[0.07] dark:border-white/[0.08]"
+        className="pointer-events-auto w-full max-w-[408px] rounded-full bg-transparent backdrop-blur-md px-3 py-1.5 border border-black/[0.08] dark:border-white/[0.1]"
       >
         <div className="grid grid-cols-5 items-center">
           {LEFT_ITEMS.map(renderNavItem)}

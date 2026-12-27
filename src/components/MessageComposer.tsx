@@ -21,11 +21,13 @@ import {
   Mic,
   Minus,
   Paperclip,
+  Phone,
   Plus,
   ShieldCheck,
   Smile,
   Table2,
   Trash2,
+  Video,
   Wrench,
 } from 'lucide-react';
 import { formatDuration } from '../lib/appwriteConfig';
@@ -66,6 +68,8 @@ interface MessageComposerProps {
   onOpenDatabaseModal?: () => void;
   onOpenScheduleModal?: (draftText: string) => void;
   scheduledCount?: number;
+  onStartCall?: (callType: 'audio' | 'video') => void;
+  callBusy?: boolean;
 }
 
 const MODE_LABELS: Record<ComposerMode, string> = {
@@ -127,15 +131,19 @@ export function MessageComposer({
   onOpenDatabaseModal,
   onOpenScheduleModal,
   scheduledCount = 0,
+  onStartCall,
+  callBusy = false,
 }: MessageComposerProps) {
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [internalEntryKind, setInternalEntryKind] = useState<ComposerEntryKind>('subject');
 
   const plusContainerRef = useRef<HTMLDivElement>(null);
   const modeContainerRef = useRef<HTMLDivElement>(null);
+  const mediaContainerRef = useRef<HTMLDivElement>(null);
 
   const entryKind: ComposerEntryKind = entryKindProp ?? internalEntryKind;
   const setEntryKind = (next: ComposerEntryKind) => {
@@ -175,7 +183,7 @@ export function MessageComposer({
 
   // Close popovers on outside click or Escape
   useEffect(() => {
-    if (!plusMenuOpen && !modeMenuOpen) return;
+    if (!plusMenuOpen && !modeMenuOpen && !mediaMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (plusMenuOpen && plusContainerRef.current && !plusContainerRef.current.contains(target)) {
@@ -184,11 +192,15 @@ export function MessageComposer({
       if (modeMenuOpen && modeContainerRef.current && !modeContainerRef.current.contains(target)) {
         setModeMenuOpen(false);
       }
+      if (mediaMenuOpen && mediaContainerRef.current && !mediaContainerRef.current.contains(target)) {
+        setMediaMenuOpen(false);
+      }
     };
     const handleEscape = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPlusMenuOpen(false);
         setModeMenuOpen(false);
+        setMediaMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -197,7 +209,7 @@ export function MessageComposer({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [plusMenuOpen, modeMenuOpen]);
+  }, [plusMenuOpen, modeMenuOpen, mediaMenuOpen]);
 
   const applyLinePrefix = (prefix: string) => {
     const el = textareaRef.current;
@@ -313,7 +325,7 @@ export function MessageComposer({
         </div>
       )}
 
-      <div className="pointer-events-auto w-full rounded-[24px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[#3B82F6]/60 dark:focus-within:border-[#4D4D4D] transition-colors px-3.5 pt-2.5 pb-2">
+      <div className="pointer-events-auto w-full rounded-[24px] bg-transparent backdrop-blur-md border border-black/[0.1] dark:border-white/[0.12] focus-within:border-[#3B82F6]/60 dark:focus-within:border-white/25 transition-colors px-2.5 sm:px-3.5 pt-2.5 pb-2">
         {recording ? (
           <div className="flex items-center justify-between gap-3 py-0.5 min-h-[48px]">
             <button
@@ -475,6 +487,7 @@ export function MessageComposer({
                     type="button"
                     onClick={() => {
                       setModeMenuOpen(false);
+                      setMediaMenuOpen(false);
                       onCloseEmoji();
                       setPlusMenuOpen((v) => !v);
                     }}
@@ -621,7 +634,7 @@ export function MessageComposer({
                         textareaRef.current?.focus();
                       }}
                       aria-pressed={entryKind === 'subject'}
-                      className={`h-7 px-3 rounded-[11px] text-[12px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 ${
+                      className={`h-7 px-2 sm:px-3 rounded-[11px] text-[11.5px] sm:text-[12px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 ${
                         entryKind === 'subject'
                           ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm ring-1 ring-black/[0.06] dark:ring-white/[0.08]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -636,7 +649,7 @@ export function MessageComposer({
                         textareaRef.current?.focus();
                       }}
                       aria-pressed={entryKind === 'content'}
-                      className={`h-7 px-3 rounded-[11px] text-[12px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 ${
+                      className={`h-7 px-2 sm:px-3 rounded-[11px] text-[11.5px] sm:text-[12px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 ${
                         entryKind === 'content'
                           ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm ring-1 ring-black/[0.06] dark:ring-white/[0.08]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -648,13 +661,14 @@ export function MessageComposer({
                 )}
               </div>
 
-              {/* Right: Dropdown + Mic + Send */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Right: Mode + Call/Record menu + Send */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <div ref={modeContainerRef} className="relative">
                   <button
                     type="button"
                     onClick={() => {
                       setPlusMenuOpen(false);
+                      setMediaMenuOpen(false);
                       setModeMenuOpen((v) => !v);
                     }}
                     className="h-8 px-2 rounded-full text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60"
@@ -779,17 +793,91 @@ export function MessageComposer({
                   )}
                 </div>
 
-                {/* Circular Microphone Button */}
-                <button
-                  type="button"
-                  onClick={onStartRecording}
-                  disabled={uploading}
-                  className="h-8 w-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60 shrink-0"
-                  title="Record voice message"
-                  aria-label="Record voice message"
-                >
-                  <Mic className="h-4 w-4" strokeWidth={1.85} />
-                </button>
+                {!isBot && !isRss && onStartCall ? (
+                  <div ref={mediaContainerRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlusMenuOpen(false);
+                        setModeMenuOpen(false);
+                        onCloseEmoji();
+                        setMediaMenuOpen((v) => !v);
+                      }}
+                      className="h-8 px-2 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60 shrink-0"
+                      title="Call or record voice"
+                      aria-label="Call or record voice"
+                      aria-expanded={mediaMenuOpen}
+                      aria-haspopup="menu"
+                    >
+                      <Phone className="h-3.5 w-3.5" strokeWidth={1.85} />
+                      <ChevronDown
+                        className={`h-3 w-3 text-[var(--text-muted)] transition-transform duration-150 ${
+                          mediaMenuOpen ? 'rotate-180' : ''
+                        }`}
+                        strokeWidth={1.9}
+                      />
+                    </button>
+
+                    {mediaMenuOpen && (
+                      <div
+                        role="menu"
+                        className="panel-enter absolute bottom-full right-0 mb-2.5 z-30 min-w-[208px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_12px_32px_rgba(0,0,0,0.28)] py-1.5 overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={callBusy}
+                          onClick={() => {
+                            setMediaMenuOpen(false);
+                            onStartCall('audio');
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-2.5 transition-colors whitespace-nowrap"
+                        >
+                          <Phone className="h-4 w-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.8} />
+                          <span>{callBusy ? 'Call in progress' : 'Voice call'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={callBusy}
+                          onClick={() => {
+                            setMediaMenuOpen(false);
+                            onStartCall('video');
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-2.5 transition-colors whitespace-nowrap"
+                        >
+                          <Video className="h-4 w-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.8} />
+                          <span>{callBusy ? 'Call in progress' : 'Video call'}</span>
+                        </button>
+                        <div className="my-1 border-t border-[var(--border-subtle)]" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={uploading}
+                          onClick={() => {
+                            setMediaMenuOpen(false);
+                            onStartRecording();
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-2.5 transition-colors whitespace-nowrap"
+                        >
+                          <Mic className="h-4 w-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.8} />
+                          <span>Record voice message</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onStartRecording}
+                    disabled={uploading}
+                    className="h-8 w-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] flex items-center justify-center transition-colors active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60 shrink-0"
+                    title="Record voice message"
+                    aria-label="Record voice message"
+                  >
+                    <Mic className="h-4 w-4" strokeWidth={1.85} />
+                  </button>
+                )}
 
                 {/* Circular Send Button */}
                 <button

@@ -1,27 +1,31 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type TouchEvent,
+} from 'react';
 import {
   ArrowDown,
   ArrowLeft,
-  Bell,
-  Bot,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Flame,
   Hash,
-  Info,
   KeyRound,
   Loader2,
-  Menu,
   MessageSquare,
-  Phone,
   Pin,
   PinOff,
+  Plus,
   RefreshCw,
   Rss,
   Search,
-  Video,
+  Sparkles,
   Wrench,
   X,
 } from 'lucide-react';
@@ -85,6 +89,7 @@ interface ChatThreadProps {
   onOpenSnapCamera?: () => void;
   deleteAfterViewing?: boolean;
   onToggleDeleteAfterViewing?: () => void;
+  onSetDeleteAfterViewing?: (shouldDelete: boolean) => void;
   isRssSyncing?: boolean;
   onSyncRssFeed?: () => void;
   botThinking?: boolean;
@@ -143,7 +148,7 @@ export function ChatThread({
   onOpenSnapMessage,
   onOpenSnapCamera,
   deleteAfterViewing = true,
-  onToggleDeleteAfterViewing,
+  onSetDeleteAfterViewing,
   isRssSyncing = false,
   onSyncRssFeed,
   botThinking = false,
@@ -191,6 +196,7 @@ export function ChatThread({
   const recordCanceledRef = useRef(false);
   const recordStartRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   // Clear local draft/reply/edit when switching conversations
   useEffect(() => {
@@ -360,6 +366,22 @@ export function ChatThread({
   const rssFeedUrl = isRss ? getRssFeedUrl(conversation) : '';
   const isBot = isBotConversation(conversation);
   const botConfig = isBot ? getBotConfig(conversation) : null;
+  const isEphemeralActive =
+    !isRss &&
+    !isBot &&
+    (composerMode === 'ephemeral'
+      ? true
+      : composerMode === 'keep'
+      ? false
+      : deleteAfterViewing);
+  const handleComposerModeChange = (next: ComposerMode) => {
+    setComposerMode(next);
+    if (next === 'keep') {
+      onSetDeleteAfterViewing?.(false);
+    } else if (next === 'ephemeral') {
+      onSetDeleteAfterViewing?.(true);
+    }
+  };
   const isContentMode = entryKind === 'content' && !isBot && !isRss;
   const activeDraft = isContentMode ? contentDraft : subjectDraft;
   const attachedSubject = isContentMode && !editingMsg ? subjectDraft.trim() : '';
@@ -543,57 +565,110 @@ export function ChatThread({
     }
   };
 
+  const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (threadsOpen || e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'input, textarea, select, button, pre, code, [contenteditable="true"], .overflow-x-auto'
+      )
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || threadsOpen || e.changedTouches.length !== 1) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.time;
+    const isRightward = dx >= 65 || (dx >= 45 && dt < 280);
+    if (isRightward && dx > Math.abs(dy) * 1.5 && dt < 700) {
+      onToggleThreads();
+    }
+  };
+
   return (
-    <main className="flex-1 h-full flex flex-col min-w-0 bg-[var(--bg-canvas)] font-['Roboto',system-ui,-apple-system,sans-serif]">
+    <main
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="relative flex-1 h-full flex flex-col min-w-0 overflow-hidden bg-[var(--bg-canvas)] font-['Roboto',system-ui,-apple-system,sans-serif]"
+    >
+      {/* Full-height ephemeral midnight-red ambient backdrop so the transparent header blends seamlessly */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-0 ephemeral-midnight-red transition-opacity duration-500 ${
+          isEphemeralActive ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
       {/* Thread Header */}
-      <header className="h-[56px] px-3 sm:px-4 flex items-center justify-between gap-3 bg-[var(--bg-canvas)]/95 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <header className="relative z-10 h-[60px] px-3 sm:px-4 flex items-center justify-between gap-2.5 bg-transparent border-b border-transparent shrink-0">
+        {/* Left: Back (mobile/thread) + Slate pill (#323941) + standalone Follow circle */}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {isThread && onBackToParent ? (
             <button
               type="button"
               onClick={onBackToParent}
-              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] shrink-0 transition-colors"
+              className="h-9 w-9 rounded-full bg-black/[0.07] hover:bg-black/[0.11] text-[#0f0f0f] dark:bg-[#262626] dark:hover:bg-[#303030] dark:text-white flex items-center justify-center shrink-0 transition-colors active:scale-95"
               title={`Back to ${parentDisplay?.title || 'chat'}`}
               aria-label="Back to parent conversation"
             >
-              <ArrowLeft className="h-4.5 w-4.5" strokeWidth={1.75} />
+              <ArrowLeft className="h-4 w-4" strokeWidth={1.85} />
             </button>
           ) : (
             <button
               type="button"
               onClick={onBackMobile}
-              className="md:hidden h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] shrink-0"
+              className="md:hidden h-9 w-9 rounded-full bg-black/[0.07] hover:bg-black/[0.11] text-[#0f0f0f] dark:bg-[#262626] dark:hover:bg-[#303030] dark:text-white flex items-center justify-center shrink-0 transition-colors active:scale-95"
               aria-label="Back to chats"
             >
-              <ArrowLeft className="h-4.5 w-4.5" strokeWidth={1.75} />
+              <ArrowLeft className="h-4 w-4" strokeWidth={1.85} />
             </button>
           )}
+
+          {/* Standalone Profile Photo / Conversation Icon Circle */}
           {isThread ? (
             <button
               type="button"
               onClick={onToggleInfo}
-              className="h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity"
+              className="h-9 w-9 rounded-full bg-[#e8f0fe] hover:bg-[#dbe7fd] dark:bg-[#323941] dark:hover:bg-[#3a424c] text-[#2b5fb8] dark:text-[#5C8CE6] flex items-center justify-center shrink-0 transition-colors active:scale-95"
               aria-label="Thread details"
             >
-              <Hash className="h-4 w-4" strokeWidth={1.9} />
+              <Hash className="h-4 w-4" strokeWidth={2} />
             </button>
           ) : isBot ? (
             <button
               type="button"
-              onClick={onToggleInfo}
-              className="h-9 w-9 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-primary)]/20 dark:border-[var(--accent-primary)]/20 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0 hover:opacity-90 transition-colors"
-              aria-label="AI Bot details"
+              onClick={() => (onOpenBotSettings ? onOpenBotSettings() : onToggleInfo())}
+              className="h-9 w-9 rounded-full bg-[#e8f0fe] hover:bg-[#dbe7fd] dark:bg-[#323941] dark:hover:bg-[#3a424c] text-[#2b5fb8] dark:text-[#5C8CE6] flex items-center justify-center shrink-0 transition-colors active:scale-95"
+              aria-label="Configure AI bot"
             >
-              <Bot className="h-4.5 w-4.5" strokeWidth={1.85} />
+              <Sparkles className="h-4 w-4" strokeWidth={1.9} />
             </button>
           ) : isRss ? (
             <button
               type="button"
-              onClick={onToggleInfo}
-              className="h-9 w-9 rounded-xl bg-amber-500/12 border border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors"
-              aria-label="RSS feed details"
+              onClick={() => (onSyncRssFeed ? onSyncRssFeed() : onToggleInfo())}
+              disabled={isRssSyncing}
+              className="h-9 w-9 rounded-full bg-[#e8f0fe] hover:bg-[#dbe7fd] dark:bg-[#323941] dark:hover:bg-[#3a424c] text-[#2b5fb8] dark:text-[#5C8CE6] flex items-center justify-center shrink-0 transition-colors active:scale-95 disabled:opacity-60"
+              title="Fetch latest RSS articles"
+              aria-label="Refresh RSS feed"
             >
-              <Rss className="h-4 w-4" strokeWidth={1.85} />
+              {isRssSyncing ? (
+                <RefreshCw className="h-4 w-4 animate-spin" strokeWidth={2} />
+              ) : (
+                <Rss className="h-4 w-4" strokeWidth={2} />
+              )}
             </button>
           ) : (
             <button
@@ -623,29 +698,21 @@ export function ChatThread({
                   : headerSnapStatus === 'replay'
                   ? 'ring-2 ring-dashed ring-rose-400/90'
                   : headerSnapStatus === 'sent'
-                  ? 'bg-gradient-to-tr from-[var(--accent-primary)] to-[var(--accent-secondary)]'
-                  : 'hover:ring-2 hover:ring-[var(--accent-primary)]/60'
+                  ? 'bg-gradient-to-tr from-[#5C8CE6] to-[#10B981]'
+                  : 'hover:ring-2 hover:ring-[#5C8CE6]/50'
               }`}
             >
-              <div
-                className={
-                  headerSnapStatus === 'unopened' || headerSnapStatus === 'sent'
-                    ? 'rounded-full ring-2 ring-[var(--bg-surface)]'
-                    : ''
-                }
-              >
-                <Avatar
-                  name={display.title}
-                  seed={conversation.type === 'group' ? conversation.id : display.peer?.id || conversation.id}
-                  src={display.avatarUrl}
-                  size="sm"
-                  isGroup={conversation.type === 'group'}
-                  isOnline={Boolean(display.peer?.isOnline && display.peer.id !== currentUser.id)}
-                />
-              </div>
+              <Avatar
+                name={display.title}
+                seed={conversation.type === 'group' ? conversation.id : display.peer?.id || conversation.id}
+                src={display.avatarUrl}
+                size="sm"
+                isGroup={conversation.type === 'group'}
+                isOnline={Boolean(display.peer?.isOnline && display.peer.id !== currentUser.id)}
+              />
               {headerSnapStatus && (
                 <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white dark:border-[var(--bg-surface)] ${
+                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-[1.5px] border-[var(--bg-canvas)] ${
                     headerSnapStatus === 'unopened'
                       ? 'bg-rose-500'
                       : headerSnapStatus === 'replay'
@@ -656,178 +723,161 @@ export function ChatThread({
               )}
             </button>
           )}
-          <button
-            type="button"
-            onClick={onToggleInfo}
-            className="min-w-0 text-left hover:opacity-90 transition-opacity"
-          >
-            <div className="font-display font-semibold text-sm text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate leading-tight">
-              {display.title}
-            </div>
-            <div
-              className={`text-[11.5px] truncate leading-tight mt-0.5 ${
-                typingUsers.length > 0 || presenceLine === 'Online'
-                  ? 'text-[#059669] dark:text-[#10B981] font-medium'
-                  : 'text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
-              }`}
-            >
-              {presenceLine}
-            </div>
-          </button>
-        </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {onToggleFollowThread && (() => {
-            const isFollowed = Boolean(followedThreadIds?.has(conversation.id));
-            const targetLabel = isRss
-              ? 'RSS feed'
-              : isThread
-              ? 'thread'
-              : conversation.type === 'group'
-              ? 'group'
-              : 'chat';
-            return (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleFollowThread(conversation.id);
-                }}
-                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-all active:scale-95 mr-0.5 ${
-                  isFollowed
-                    ? 'bg-[#059669]/12 dark:bg-[#10B981]/15 text-[#059669] dark:text-[#10B981] border border-[#059669]/20 dark:border-[#10B981]/25 hover:bg-[#059669]/20'
-                    : 'bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] font-semibold'
-                }`}
-                title={isFollowed ? `Unfollow ${targetLabel}` : `Follow ${targetLabel}`}
-                aria-label={isFollowed ? `Unfollow ${targetLabel}` : `Follow ${targetLabel}`}
-              >
-                {isFollowed ? <Check className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-                <span>{isFollowed ? 'Following' : 'Follow'}</span>
-              </button>
-            );
-          })()}
-          {isRss && onSyncRssFeed && (
-            <button
-              type="button"
-              onClick={onSyncRssFeed}
-              disabled={isRssSyncing}
-              className="h-7.5 px-2.5 rounded-lg bg-amber-500/12 border border-amber-500/20 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 mr-0.5"
-              title="Fetch latest RSS articles"
-              aria-label="Refresh RSS feed"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isRssSyncing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{isRssSyncing ? 'Syncing...' : 'Fetch'}</span>
-            </button>
-          )}
-          {isBot && onOpenBotSettings && (
-            <button
-              type="button"
-              onClick={onOpenBotSettings}
-              className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors mr-0.5 ${
-                !botHasKey && botConfig?.provider !== 'mcp'
-                  ? 'bg-amber-500/15 border border-amber-500/25 text-amber-700 dark:text-amber-400'
-                  : 'bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90'
-              }`}
-              title="Configure Bot API key & model"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {!botHasKey && botConfig?.provider !== 'mcp' ? 'Add Key' : 'API'}
-              </span>
-            </button>
-          )}
-          {!isRss && !isBot && onStartCall && (
-            <>
-              <button
-                type="button"
-                onClick={() => onStartCall('audio')}
-                disabled={callBusy}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-all active:scale-95"
-                title={callBusy ? 'Call already in progress' : 'Start voice call'}
-                aria-label="Start voice call"
-              >
-                <Phone className="h-[17px] w-[17px]" strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartCall('video')}
-                disabled={callBusy}
-                className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] disabled:opacity-45 transition-all active:scale-95"
-                title={callBusy ? 'Call already in progress' : 'Start video call'}
-                aria-label="Start video call"
-              >
-                <Video className="h-[18px] w-[18px]" strokeWidth={1.75} />
-              </button>
-            </>
-          )}
-          {!isRss && !isBot && onToggleDeleteAfterViewing && (
-            <button
-              type="button"
-              onClick={onToggleDeleteAfterViewing}
-              className={`h-8 w-8 rounded-lg flex items-center justify-center transition-all active:scale-95 ${
-                deleteAfterViewing
-                  ? 'bg-rose-500/12 text-rose-500 dark:text-rose-400 hover:bg-rose-500/20'
-                  : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
-              }`}
-              title={
-                deleteAfterViewing
-                  ? 'Delete after viewing: ON (click to keep messages)'
-                  : 'Keeping messages (click to delete after viewing)'
-              }
-              aria-label={deleteAfterViewing ? 'Disable delete after viewing' : 'Enable delete after viewing'}
-            >
-              <Flame className="h-[17px] w-[17px]" strokeWidth={1.75} />
-            </button>
-          )}
+          {/* Separate Pill-shaped dark slate name button (#323941) with light blue text (#5C8CE6) */}
           <button
             type="button"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-              setSearchQuery('');
-            }}
-            className={`h-8 w-8 rounded-lg flex items-center justify-center transition-all active:scale-95 ${
-              searchOpen
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
-                : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06]'
-            }`}
-            title="Search in conversation"
-            aria-label="Search in conversation"
+            onClick={
+              isBot && !botHasKey && botConfig?.provider !== 'mcp' && onOpenBotSettings
+                ? onOpenBotSettings
+                : onToggleInfo
+            }
+            className="h-9 max-w-full min-w-0 rounded-full bg-[#e8f0fe] hover:bg-[#dbe7fd] dark:bg-[#323941] dark:hover:bg-[#3a424c] px-3.5 inline-flex items-center gap-1.5 transition-colors active:scale-[0.98]"
+            title={`${display.title}${presenceLine ? ` · ${presenceLine}` : ''}`}
           >
-            <Search className="h-[17px] w-[17px]" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleInfo}
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition-all active:scale-95"
-            title={isThread ? 'Thread details' : 'Chat details'}
-            aria-label={isThread ? 'Thread details' : 'Chat details'}
-          >
-            <Info className="h-4.5 w-4.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleThreads}
-            className={`relative h-9 w-9 rounded-full flex items-center justify-center transition-colors ${
-              threadsOpen
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
-                : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/10'
-            }`}
-            title="Threads"
-            aria-label="Open threads"
-          >
-            <Menu className="h-5 w-5" />
-            {threadCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-[9.5px] font-bold flex items-center justify-center tabular-nums">
-                {threadCount > 99 ? '99+' : threadCount}
+            <span className="text-[13px] font-semibold tracking-[-0.01em] text-[#2b5fb8] dark:text-[#5C8CE6] truncate leading-none">
+              {isBot && !botHasKey && botConfig?.provider !== 'mcp'
+                ? 'Add Key'
+                : isRss && isRssSyncing
+                ? 'Syncing...'
+                : display.title}
+            </span>
+            {(botThinking || typingUsers.length > 0) && (
+              <span className="hidden sm:inline text-[11px] font-medium text-[#059669] dark:text-[#10B981] shrink-0 leading-none">
+                {botThinking ? 'thinking…' : 'typing…'}
               </span>
             )}
           </button>
+
+        </div>
+
+        {/* Right: Search + Temporary chat capsule & Follow + Staggered menu capsule */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="h-9 rounded-full bg-black/[0.07] dark:bg-[#262626] p-0.5 inline-flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchOpen((v) => !v);
+                setSearchQuery('');
+              }}
+              className={`h-8 w-8 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                searchOpen
+                  ? 'bg-[#dbe7fd] text-[#2b5fb8] dark:bg-[#323941] dark:text-[#5C8CE6]'
+                  : 'text-[#0f0f0f] hover:bg-black/[0.07] dark:text-white dark:hover:bg-white/[0.08]'
+              }`}
+              title="Search in conversation"
+              aria-label="Search in conversation"
+            >
+              <Search className="h-[16px] w-[16px]" strokeWidth={1.85} />
+            </button>
+
+            {!isRss && !isBot && (
+              <>
+                <span
+                  className="h-4 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0"
+                  aria-hidden="true"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleComposerModeChange(isEphemeralActive ? 'keep' : 'ephemeral');
+                  }}
+                  className={`h-8 w-8 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                    isEphemeralActive
+                      ? 'bg-[#dbe7fd] text-[#2b5fb8] dark:bg-[#323941] dark:text-[#5C8CE6]'
+                      : 'text-[#0f0f0f] hover:bg-black/[0.07] dark:text-white dark:hover:bg-white/[0.08]'
+                  }`}
+                  title={
+                    isEphemeralActive
+                      ? 'Temporary chat is ON — tap to keep messages'
+                      : 'Temporary chat is OFF — tap to delete after viewing'
+                  }
+                  aria-label={isEphemeralActive ? 'Turn off temporary chat' : 'Turn on temporary chat'}
+                  aria-pressed={isEphemeralActive}
+                >
+                  <svg className="h-[17px] w-[17px]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M12 3.25C16.83 3.25 20.75 7.17 20.75 12C20.75 16.83 16.83 20.75 12 20.75C10.42 20.75 8.94 20.33 7.66 19.6L3.6 20.4L4.4 16.34C3.67 15.06 3.25 13.58 3.25 12C3.25 7.17 7.17 3.25 12 3.25Z"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeDasharray="2.75 2.75"
+                    />
+                  </svg>
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="h-9 rounded-full bg-black/[0.07] dark:bg-[#262626] p-0.5 inline-flex items-center gap-0.5">
+            {onToggleFollowThread && (() => {
+              const isFollowed = Boolean(followedThreadIds?.has(conversation.id));
+              const targetLabel = isRss
+                ? 'RSS feed'
+                : isThread
+                ? 'thread'
+                : conversation.type === 'group'
+                ? 'group'
+                : 'chat';
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFollowThread(conversation.id);
+                    }}
+                    className={`h-8 w-8 rounded-full inline-flex items-center justify-center shrink-0 transition-all active:scale-95 ${
+                      isFollowed
+                        ? 'bg-[#059669]/15 dark:bg-[#10B981]/20 text-[#059669] dark:text-[#10B981]'
+                        : 'text-[#0f0f0f] hover:bg-black/[0.07] dark:text-white dark:hover:bg-white/[0.08]'
+                    }`}
+                    title={isFollowed ? `Unfollow ${targetLabel}` : `Follow ${targetLabel}`}
+                    aria-label={isFollowed ? `Unfollow ${targetLabel}` : `Follow ${targetLabel}`}
+                  >
+                    {isFollowed ? (
+                      <Check className="h-[16px] w-[16px]" strokeWidth={2.2} />
+                    ) : (
+                      <Plus className="h-[17px] w-[17px]" strokeWidth={1.95} />
+                    )}
+                  </button>
+                  <span
+                    className="h-4 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0"
+                    aria-hidden="true"
+                  />
+                </>
+              );
+            })()}
+
+            <button
+              type="button"
+              onClick={onToggleThreads}
+              className={`relative h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition-all active:scale-95 ${
+                threadsOpen
+                  ? 'bg-[#dbe7fd] text-[#2b5fb8] dark:bg-[#323941] dark:text-[#5C8CE6]'
+                  : 'text-[#0f0f0f] hover:bg-black/[0.07] dark:text-white dark:hover:bg-white/[0.08]'
+              }`}
+              title="Threads"
+              aria-label="Open threads"
+            >
+              <svg className="h-[17px] w-[17px]" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M3.5 7.25H16.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                <path d="M3.5 12.75H11.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+              {threadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#5C8CE6] text-[#0f0f0f] text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {threadCount > 99 ? '99+' : threadCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Pinned Messages Banner */}
       {activePinned && (
-        <div className="px-3 sm:px-4 py-1.5 bg-[var(--bg-canvas)]/95 border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2.5 shrink-0">
+        <div className="relative z-10 px-3 sm:px-4 py-1.5 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -892,7 +942,7 @@ export function ChatThread({
 
       {/* Active Threads Status Strip inside main conversation */}
       {!isThread && latestActiveThread && (
-        <div className="px-3 sm:px-4 py-2 bg-[var(--bg-canvas)] border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+        <div className="relative z-10 px-3 sm:px-4 py-2 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
           <button
             type="button"
             onClick={onToggleThreads}
@@ -925,15 +975,19 @@ export function ChatThread({
                     e.stopPropagation();
                     onToggleFollowThread(latestActiveThread.id);
                   }}
-                  className={`h-6 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                  className={`h-6 w-6 rounded-md inline-flex items-center justify-center transition-colors ${
                     latestFollowed
                       ? 'bg-[var(--accent-soft)] dark:bg-[#10B981]/15 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90'
-                      : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:opacity-90'
                   }`}
                   title={latestFollowed ? 'Unfollow latest thread' : 'Follow latest thread'}
+                  aria-label={latestFollowed ? 'Unfollow latest thread' : 'Follow latest thread'}
                 >
-                  {latestFollowed ? <Check className="h-3 w-3" /> : <Bell className="h-3 w-3" />}
-                  {latestFollowed ? 'Following' : 'Follow'}
+                  {latestFollowed ? (
+                    <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                  )}
                 </button>
               );
             })()}
@@ -951,7 +1005,7 @@ export function ChatThread({
 
       {/* In-Chat Search Bar */}
       {searchOpen && (
-        <div className="panel-enter px-4 py-2 bg-[var(--bg-canvas)] border-b border-black/[0.07] dark:border-white/[0.08] flex items-center gap-2 shrink-0">
+        <div className="relative z-10 panel-enter px-4 py-2 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] flex items-center gap-2 shrink-0">
           <Search className="h-4 w-4 text-[var(--text-muted)] shrink-0" />
           <input
             type="text"
@@ -1009,16 +1063,7 @@ export function ChatThread({
       )}
 
       {/* Messages Canvas */}
-      <div className="relative flex-1 min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
-        {/* Ephemeral mode pitch-black to radiating midnight-red ambient backdrop */}
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 ephemeral-midnight-red transition-opacity duration-500 ${
-            !isRss && !isBot && (deleteAfterViewing || composerMode === 'ephemeral')
-              ? 'opacity-100'
-              : 'opacity-0'
-          }`}
-        />
+      <div className="relative z-10 flex-1 min-h-0 overflow-hidden bg-transparent">
         <div
           ref={scrollRef}
           onScroll={(e) => {
@@ -1026,9 +1071,7 @@ export function ChatThread({
             setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 260);
           }}
           className={`relative z-10 h-full overflow-y-auto relay-scroll pt-1 pb-24 md:pb-44 flex flex-col ${
-            !isRss && !isBot && (deleteAfterViewing || composerMode === 'ephemeral')
-              ? 'ephemeral-canvas bg-transparent'
-              : 'bg-transparent'
+            isEphemeralActive ? 'ephemeral-canvas bg-transparent' : 'bg-transparent'
           }`}
         >
           {timelineItems.length === 0 ? (
@@ -1036,7 +1079,7 @@ export function ChatThread({
               <div className="inline-block px-4 py-2.5 rounded-xl bg-black/[0.04] dark:bg-[var(--bg-elevated)] text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)]">
                 No messages yet. Say hello to start the conversation.
               </div>
-              {deleteAfterViewing && (
+              {isEphemeralActive && (
                 <div className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                   <Flame className="h-3 w-3 text-rose-500/80" />
                   <span>Text messages disappear after viewing and leaving this chat</span>
@@ -1117,14 +1160,19 @@ export function ChatThread({
                                   e.stopPropagation();
                                   onToggleFollowThread(thread.id);
                                 }}
-                                className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors shrink-0 ${
+                                className={`h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 ${
                                   isFollowed
                                     ? 'bg-[var(--accent-soft)] dark:bg-[#10B981]/15 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90'
-                                    : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)]'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:opacity-90'
                                 }`}
+                                title={isFollowed ? 'Unfollow thread' : 'Follow thread'}
+                                aria-label={isFollowed ? 'Unfollow thread' : 'Follow thread'}
                               >
-                                {isFollowed ? <Check className="h-3 w-3" /> : <Bell className="h-3 w-3" />}
-                                {isFollowed ? 'Following' : 'Follow'}
+                                {isFollowed ? (
+                                  <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                                ) : (
+                                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                                )}
                               </button>
                             )}
                             <button
@@ -1263,7 +1311,7 @@ export function ChatThread({
               </div>
             </div>
           )}
-          {!isRss && !isBot && deleteAfterViewing && timelineItems.length > 0 && (
+          {isEphemeralActive && timelineItems.length > 0 && (
             <div className="flex justify-center mt-3 mb-1 px-4">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--bg-surface)]/80 text-[10.5px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] shadow-[0_1px_0.5px_rgba(11,20,26,0.05)]">
                 <Flame className="h-3 w-3 text-rose-500/80 shrink-0" />
@@ -1467,7 +1515,7 @@ export function ChatThread({
             isMcpBot={Boolean(isBot && botConfig?.provider === 'mcp')}
             isRss={isRss}
             composerMode={composerMode}
-            onComposerModeChange={setComposerMode}
+            onComposerModeChange={handleComposerModeChange}
             entryKind={entryKind}
             onEntryKindChange={setEntryKind}
             hasAttachedSubject={Boolean(attachedPreview)}
@@ -1490,6 +1538,8 @@ export function ChatThread({
                 : undefined
             }
             scheduledCount={scheduledCountInChat}
+            onStartCall={!isRss && !isBot ? onStartCall : undefined}
+            callBusy={callBusy}
           />
         </div>
       </div>

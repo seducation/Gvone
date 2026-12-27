@@ -1480,6 +1480,29 @@ export default function App() {
     });
   }, [activeConversationId, showToast]);
 
+  const handleSetDeleteAfterViewing = useCallback(
+    (shouldDelete: boolean) => {
+      if (!activeConversationId) return;
+      const nextKeep = !shouldDelete;
+      if (Boolean(keepChatsMap[activeConversationId]) === nextKeep) return;
+      setKeepChatsMap((prev) => {
+        const next = { ...prev, [activeConversationId]: nextKeep };
+        try {
+          localStorage.setItem('relay_keep_chats_v1', JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        return next;
+      });
+      showToast(
+        shouldDelete
+          ? 'Delete after viewing turned ON for this chat.'
+          : 'Keeping text messages in this chat.'
+      );
+    },
+    [activeConversationId, keepChatsMap, showToast]
+  );
+
   const handleOpenSnapForConversation = useCallback(
     (conv: ChatConversation) => {
       const userId = currentUserRef.current?.id;
@@ -2282,6 +2305,7 @@ export default function App() {
                         : true
                   }
                   onToggleDeleteAfterViewing={handleToggleDeleteAfterViewing}
+                  onSetDeleteAfterViewing={handleSetDeleteAfterViewing}
                   isRssSyncing={Boolean(activeConversationId && syncingRssIds.includes(activeConversationId))}
                   onSyncRssFeed={
                     activeConversation && isRssConversation(activeConversation)

@@ -53,7 +53,11 @@ export function Avatar({
           className={`${sizeClass} ${colorClass} rounded-full flex items-center justify-center font-display font-semibold tracking-tight`}
           aria-label={name}
         >
-          {isGroup ? <Users className={size === 'xl' ? 'h-8 w-8' : size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'} /> : getInitials(name)}
+          {isGroup ? (
+            <Users className={size === 'xl' ? 'h-8 w-8' : size === 'xs' ? 'h-3.5 w-3.5' : size === 'sm' ? 'h-4 w-4' : 'h-5 w-5'} />
+          ) : (
+            getInitials(name)
+          )}
         </div>
       )}
       {isOnline && !isGroup && (
