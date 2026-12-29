@@ -1,0 +1,198 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+const ANDROID_DIR = path.join(ROOT, 'android');
+const JAVA_SRC_DIR = path.join(ROOT, 'android-native', 'java', 'app', 'gvone', 'chat');
+const JAVA_DEST_DIR = path.join(ANDROID_DIR, 'app', 'src', 'main', 'java', 'app', 'gvone', 'chat');
+const MANIFEST_PATH = path.join(ANDROID_DIR, 'app', 'src', 'main', 'AndroidManifest.xml');
+const STRINGS_PATH = path.join(ANDROID_DIR, 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+const FILE_PATHS_XML = path.join(ANDROID_DIR, 'app', 'src', 'main', 'res', 'xml', 'file_paths.xml');
+const BUILD_GRADLE_PATH = path.join(ANDROID_DIR, 'app', 'build.gradle');
+
+function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, "\\'");
+}
+
+function normalizeRepo(raw) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://github.com/')) {
+    const rest = trimmed.slice('https://github.com/'.length).replace(/\.git$/i, '');
+    const parts = rest.split('/').filter(Boolean);
+    if (parts.length >= 2) return `${parts[0]}/${parts[1]}`;
+  }
+  return trimmed.replace(/^\/+|\/+$/g, '');
+}
+
+function ensureAndroidProjectExists() {
+  if (!fs.existsSync(ANDROID_DIR)) {
+    console.error('Error: android/ directory not found. Run "npx cap add android && npx cap sync android" first.');
+    process.exit(1);
+  }
+}
+
+function copyNativeJavaFiles() {
+  if (!fs.existsSync(JAVA_SRC_DIR)) {
+    console.error(`Error: Native Java sources missing at ${JAVA_SRC_DIR}`);
+    process.exit(1);
+  }
+  fs.mkdirSync(JAVA_DEST_DIR, { recursive: true });
+  for (const file of fs.readdirSync(JAVA_SRC_DIR)) {
+    if (!file.endsWith('.java')) continue;
+    const src = path.join(JAVA_SRC_DIR, file);
+    const dest = path.join(JAVA_DEST_DIR, file);
+    fs.copyFileSync(src, dest);
+    console.log(`Copied ${file} -> ${path.relative(ROOT, dest)}`);
+  }
+}
+
+function upsertStringResource(xml, name, value) {
+  const escaped = escapeXml(value);
+  const entry = `    <string name="${name}" translatable="false">${escaped}</string>`;
+  const re = new RegExp(`<string\\s+name="${name}"[^>]*>[\\s\\S]*?<\\/string>`, 'm');
+  if (re.test(xml)) {
+    return xml.replace(re, entry);
+  }
+  return xml.replace(/<\/resources>/, `${entry}\n</resources>`);
+}
+
+function updateStringsXml() {
+  if (!fs.existsSync(STRINGS_PATH)) {
+    console.warn(`Warning: ${STRINGS_PATH} not found, skipping strings.xml update.`);
+    return;
+  }
+  const repo = normalizeRepo(process.env.GVONE_UPDATE_REPO || process.env.VITE_UPDATE_REPO || process.env.GITHUB_REPOSITORY || '');
+  const explicitManifest = (process.env.GVONE_UPDATE_MANIFEST_URL || process.env.VITE_UPDATE_MANIFEST_URL || '').trim();
+  const manifestUrl = explicitManifest || (repo ? `https://github.com/${repo}/releases/latest/download/version.json` : '');
+
+  let xml = fs.readFileSync(STRINGS_PATH, 'utf8');
+  xml = upsertStringResource(xml, 'gvone_update_repo', repo);
+  xml = upsertStringResource(xml, 'gvone_update_manifest_url', manifestUrl);
+  fs.writeFileSync(STRINGS_PATH, xml, 'utf8');
+  console.log(`Updated strings.xml (repo="${repo}", manifestUrl="${manifestUrl}")`);
+}
+
+function updateAndroidManifest() {
+  if (!fs.existsSync(MANIFEST_PATH)) {
+    console.warn(`Warning: ${MANIFEST_PATH} not found, skipping AndroidManifest.xml update.`);
+    return;
+  }
+  let xml = fs.readFileSync(MANIFEST_PATH, 'utf8');
+
+  const requiredPermissions = [
+    'android.permission.INTERNET',
+    'android.permission.ACCESS_NETWORK_STATE',
+    'android.permission.REQUEST_INSTALL_PACKAGES',
+  ];
+  const toInsert = requiredPermissions
+    .filter((perm) => !xml.includes(`android:name="${perm}"`))
+    .map((perm) => `    <uses-permission android:name="${perm}" />`);
+
+  if (toInsert.length > 0) {
+    xml = xml.replace(/<application\b/, `${toInsert.join('\n')}\n    <application`);
+    console.log(`Added manifest permissions: ${toInsert.length}`);
+  }
+
+  // Ensure Capacitor's FileProvider is declared for APK sharing
+  if (!xml.includes('androidx.core.content.FileProvider')) {
+    const providerXml = `
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="\${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>`;
+    xml = xml.replace(/<\/application>/, `${providerXml}\n    </application>`);
+    console.log('Added FileProvider declaration to AndroidManifest.xml');
+  }
+
+  // Ensure MainActivity points to our custom subclass
+  if (!xml.includes('android:name=".MainActivity"') && !xml.includes('android:name="app.gvone.chat.MainActivity"')) {
+    console.warn('Warning: MainActivity entry not found in AndroidManifest.xml; verify launcher activity.');
+  }
+
+  fs.writeFileSync(MANIFEST_PATH, xml, 'utf8');
+}
+
+function updateFilePathsXml() {
+  fs.mkdirSync(path.dirname(FILE_PATHS_XML), { recursive: true });
+  const requiredEntries = [
+    {
+      check: 'name="gvone_updates"',
+      line: '    <external-files-path name="gvone_updates" path="Download/updates/" />',
+    },
+    {
+      check: 'name="gvone_internal_updates"',
+      line: '    <files-path name="gvone_internal_updates" path="updates/" />',
+    },
+  ];
+
+  if (!fs.existsSync(FILE_PATHS_XML)) {
+    const content = `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="." />
+    <cache-path name="my_cache_images" path="." />
+${requiredEntries.map((e) => e.line).join('\n')}
+</paths>
+`;
+    fs.writeFileSync(FILE_PATHS_XML, content, 'utf8');
+    console.log('Created file_paths.xml with FileProvider update paths.');
+    return;
+  }
+
+  let xml = fs.readFileSync(FILE_PATHS_XML, 'utf8');
+  const additions = requiredEntries.filter((e) => !xml.includes(e.check)).map((e) => e.line);
+  if (additions.length > 0) {
+    xml = xml.replace(/<\/paths>/, `${additions.join('\n')}\n</paths>`);
+    fs.writeFileSync(FILE_PATHS_XML, xml, 'utf8');
+    console.log(`Merged ${additions.length} FileProvider update path(s) into file_paths.xml`);
+  }
+}
+
+function updateBuildGradleVersion() {
+  if (!fs.existsSync(BUILD_GRADLE_PATH)) return;
+  const versionName = (process.env.GVONE_VERSION_NAME || '').trim();
+  const versionCodeRaw = (process.env.GVONE_VERSION_CODE || '').trim();
+  const versionCode = Number.parseInt(versionCodeRaw, 10);
+
+  let gradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
+  let changed = false;
+
+  if (Number.isFinite(versionCode) && versionCode > 0) {
+    const next = gradle.replace(/(\bversionCode\s+)\d+/, `$1${versionCode}`);
+    if (next !== gradle) {
+      gradle = next;
+      changed = true;
+      console.log(`Set Android versionCode = ${versionCode}`);
+    }
+  }
+  if (versionName && /^[A-Za-z0-9._-]+$/.test(versionName)) {
+    const next = gradle.replace(/(\bversionName\s+")[^"]*(")/, `$1${versionName}$2`);
+    if (next !== gradle) {
+      gradle = next;
+      changed = true;
+      console.log(`Set Android versionName = "${versionName}"`);
+    }
+  }
+
+  if (changed) {
+    fs.writeFileSync(BUILD_GRADLE_PATH, gradle, 'utf8');
+  }
+}
+
+ensureAndroidProjectExists();
+copyNativeJavaFiles();
+updateStringsXml();
+updateAndroidManifest();
+updateFilePathsXml();
+updateBuildGradleVersion();
+console.log('Gvone native Android updater setup complete.');

@@ -7,6 +7,24 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g. 1.2.0)'
+        required: false
+        type: string
+      version_code:
+        description: 'Positive integer versionCode (defaults to run_number)'
+        required: false
+        type: string
+      force_update:
+        description: 'Force users to update before continuing'
+        required: false
+        default: false
+        type: boolean
+      release_notes:
+        description: 'Release notes displayed in the in-app updater'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -36,10 +54,39 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
+      - name: Resolve version metadata
+        id: version
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version || '1.0.0'")
+          if [ -n "${{ inputs.version_name }}" ]; then
+            VERSION_NAME="${{ inputs.version_name }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VERSION_NAME="$PKG_VERSION"
+          fi
+          VERSION_NAME="${VERSION_NAME#v}"
+          if [ -n "${{ inputs.version_code }}" ]; then
+            VERSION_CODE="${{ inputs.version_code }}"
+          else
+            VERSION_CODE="${{ github.run_number }}"
+          fi
+          UPDATE_REPO="${{ vars.GVONE_UPDATE_REPO || vars.VITE_UPDATE_REPO || github.repository }}"
+          UPDATE_MANIFEST_URL="${{ vars.GVONE_UPDATE_MANIFEST_URL || vars.VITE_UPDATE_MANIFEST_URL }}"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "repo=$UPDATE_REPO" >> "$GITHUB_OUTPUT"
+          echo "manifest_url=$UPDATE_MANIFEST_URL" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VERSION_NAME (versionCode $VERSION_CODE) repo=$UPDATE_REPO"
+
       - name: Build web bundle
         run: npm run build
         env:
           VITE_BASE_PATH: ./
+          VITE_APP_VERSION: ${{ steps.version.outputs.name }}
+          VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          VITE_UPDATE_REPO: ${{ steps.version.outputs.repo }}
+          VITE_UPDATE_MANIFEST_URL: ${{ steps.version.outputs.manifest_url }}
           VITE_APPWRITE_ENDPOINT: ${{ vars.VITE_APPWRITE_ENDPOINT }}
           VITE_APPWRITE_PROJECT_ID: ${{ vars.VITE_APPWRITE_PROJECT_ID }}
           VITE_APPWRITE_DATABASE_ID: ${{ vars.VITE_APPWRITE_DATABASE_ID }}
@@ -126,6 +173,14 @@ jobs:
             }
             fs.writeFileSync(file, xml, "utf8");
           '
+
+      - name: Install native Gvone in-app updater (UpdateManager + FileProvider + JS bridge)
+        env:
+          GVONE_UPDATE_REPO: ${{ steps.version.outputs.repo }}
+          GVONE_UPDATE_MANIFEST_URL: ${{ steps.version.outputs.manifest_url }}
+          GVONE_VERSION_NAME: ${{ steps.version.outputs.name }}
+          GVONE_VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: node scripts/setup-android-updater.mjs
 
       - name: Apply Gvone launcher icon and monochrome status bar icon
         run: |
@@ -228,6 +283,36 @@ jobs:
             [ -n "$APK_FILE" ] && cp "$APK_FILE" ../build-artifacts/Gvone-unsigned.apk
           fi
 
+      - name: Generate version.json release manifest with real SHA-256
+        env:
+          GVONE_VERSION_NAME: ${{ steps.version.outputs.name }}
+          GVONE_VERSION_CODE: ${{ steps.version.outputs.code }}
+          GVONE_UPDATE_REPO: ${{ steps.version.outputs.repo }}
+          GVONE_FORCE_UPDATE: ${{ inputs.force_update || 'false' }}
+          GVONE_RELEASE_NOTES: ${{ inputs.release_notes || '' }}
+        run: |
+          if [ -f "build-artifacts/Gvone-release.apk" ]; then
+            APK_FILE="build-artifacts/Gvone-release.apk"
+            APK_ASSET_NAME="Gvone-release.apk"
+          else
+            APK_FILE="build-artifacts/Gvone-debug.apk"
+            APK_ASSET_NAME="Gvone-debug.apk"
+          fi
+          TAG_NAME="v${GVONE_VERSION_NAME}"
+          DOWNLOAD_URL="https://github.com/${GVONE_UPDATE_REPO}/releases/download/${TAG_NAME}/${APK_ASSET_NAME}"
+          NOTES="$GVONE_RELEASE_NOTES"
+          if [ -z "$NOTES" ]; then
+            NOTES="Gvone v${GVONE_VERSION_NAME} (build ${GVONE_VERSION_CODE}) — bug fixes and performance improvements."
+          fi
+          node scripts/generate-version-json.mjs \
+            --apk "$APK_FILE" \
+            --version "$GVONE_VERSION_NAME" \
+            --versionCode "$GVONE_VERSION_CODE" \
+            --downloadUrl "$DOWNLOAD_URL" \
+            --forceUpdate "$GVONE_FORCE_UPDATE" \
+            --releaseNotes "$NOTES" \
+            --out "build-artifacts/version.json"
+
       - name: Upload Gvone debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -235,7 +320,7 @@ jobs:
           path: build-artifacts/Gvone-debug.apk
           if-no-files-found: error
 
-      - name: Upload Gvone Play Store AAB & release APK
+      - name: Upload Gvone Play Store AAB, release APK & version.json
         uses: actions/upload-artifact@v4
         with:
           name: Gvone-playstore-release
@@ -243,4 +328,38 @@ jobs:
             build-artifacts/Gvone-*.aab
             build-artifacts/Gvone-release.apk
             build-artifacts/Gvone-unsigned.apk
+            build-artifacts/version.json
           if-no-files-found: warn
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: Gvone-playstore-release
+          path: release-assets
+
+      - name: Download debug APK fallback (if release APK unsigned)
+        uses: actions/download-artifact@v4
+        with:
+          name: Gvone-debug-apk
+          path: release-assets
+
+      - name: Publish GitHub Release with APK and version.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ASSETS="release-assets/version.json"
+          if [ -f "release-assets/Gvone-release.apk" ]; then
+            ASSETS="$ASSETS release-assets/Gvone-release.apk"
+          else
+            ASSETS="$ASSETS release-assets/Gvone-debug.apk"
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Gvone $TAG" --generate-notes
+          gh release upload "$TAG" $ASSETS --clobber

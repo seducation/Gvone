@@ -28,6 +28,8 @@ import { ThemeGrid } from './ThemePicker';
 import { toHandle } from './commentText';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import { isWithinQuietHours } from '../lib/notifications';
+import type { UpdateStatus } from '../lib/updater';
+import { UpdateSettingsCard } from './UpdateSettingsCard';
 
 type ProfileTab = 'posts' | 'edit' | 'settings';
 
@@ -59,6 +61,9 @@ interface ProfileViewProps {
   onToggleDesktopNotifications: () => Promise<void>;
   onTestNotification: () => void;
   onSignOut: () => Promise<void>;
+  updateStatus?: UpdateStatus;
+  onCheckForUpdates?: () => void;
+  onOpenUpdateModal?: () => void;
 }
 
 export function ProfileView({
@@ -87,6 +92,9 @@ export function ProfileView({
   onToggleDesktopNotifications,
   onTestNotification,
   onSignOut,
+  updateStatus,
+  onCheckForUpdates,
+  onOpenUpdateModal,
 }: ProfileViewProps) {
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [postsLayout, setPostsLayout] = useState<'feed' | 'grid'>('feed');
@@ -316,6 +324,12 @@ export function ProfileView({
               >
                 <Icon className="h-3.5 w-3.5" />
                 <span>{label}</span>
+                {id === 'settings' && updateStatus?.updateAvailable && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-[var(--accent-primary)] shrink-0"
+                    aria-label="Update available"
+                  />
+                )}
               </button>
             );
           })}
@@ -1004,6 +1018,14 @@ export function ProfileView({
               </div>
               <ThemeGrid themeId={themeId} onSelectTheme={onSelectTheme} />
             </section>
+
+            {updateStatus && onCheckForUpdates && onOpenUpdateModal && (
+              <UpdateSettingsCard
+                status={updateStatus}
+                onCheckForUpdates={onCheckForUpdates}
+                onOpenUpdateModal={onOpenUpdateModal}
+              />
+            )}
 
             <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] overflow-hidden">
               <button

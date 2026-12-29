@@ -35,6 +35,8 @@ import { ThreadsDrawer } from './components/ThreadsDrawer';
 import { ThreadsView } from './components/ThreadsView';
 import { WikiTreeDrawer } from './components/WikiTreeDrawer';
 import { WorkspaceHubModal } from './components/WorkspaceHubModal';
+import { UpdateModal, UpdateNotificationBanner } from './components/UpdateModal';
+import { useAppUpdater } from './hooks/useAppUpdater';
 import { createAppwriteAdapter } from './lib/appwriteAdapter';
 import {
   buildPageExcerpt,
@@ -168,6 +170,7 @@ export default function App() {
   const [config, setConfig] = useState<AppwriteConfig>(() => loadAppwriteConfig());
   const appwriteReady = isAppwriteConfigured(config);
   const [mode, setMode] = useState<TransportMode>(() => (isAppwriteConfigured(loadAppwriteConfig()) ? 'appwrite' : 'local'));
+  const appUpdater = useAppUpdater();
 
   const [booting, setBooting] = useState(true);
   const [connected, setConnected] = useState(false);
@@ -3950,6 +3953,11 @@ export default function App() {
               onToggleDesktopNotifications={handleToggleDesktopNotifications}
               onTestNotification={handleTestNotification}
               onSignOut={handleSignOut}
+              updateStatus={appUpdater.status}
+              onCheckForUpdates={() => {
+                appUpdater.checkForUpdates(true).catch(() => {});
+              }}
+              onOpenUpdateModal={appUpdater.openModal}
             />
           )}
 
@@ -4660,6 +4668,25 @@ export default function App() {
       />
 
       <OfflineIndicator queuedCount={queuedCount} />
+
+      <UpdateNotificationBanner
+        visible={appUpdater.bannerVisible}
+        status={appUpdater.status}
+        onOpen={appUpdater.openModal}
+        onDismiss={appUpdater.dismissForLater}
+      />
+
+      <UpdateModal
+        open={appUpdater.modalOpen}
+        status={appUpdater.status}
+        onClose={appUpdater.closeModal}
+        onLater={appUpdater.dismissForLater}
+        onCheckAgain={() => {
+          appUpdater.checkForUpdates(true).catch(() => {});
+        }}
+        onDownload={appUpdater.downloadUpdate}
+        onInstall={appUpdater.installUpdate}
+      />
     </>
   );
 }

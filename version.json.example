@@ -1,0 +1,8 @@
+{
+  "version": "1.1.0",
+  "versionCode": 2,
+  "downloadUrl": "https://github.com/YOUR_ORG/YOUR_REPO/releases/download/v1.1.0/Gvone-release.apk",
+  "sha256": "REPLACE_WITH_64_CHARACTER_LOWERCASE_SHA256_FROM_SHA256SUM",
+  "forceUpdate": false,
+  "releaseNotes": "• Added Play Store-style in-app updates with SHA-256 verification\n• Stability and performance improvements"
+}

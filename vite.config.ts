@@ -6,8 +6,15 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
+  const appVersion = String(process.env.VITE_APP_VERSION || process.env.GVONE_VERSION_NAME || pkg.version || '1.0.0').replace(/^v/i, '');
+  const appVersionCode = Number.parseInt(String(process.env.VITE_APP_VERSION_CODE || process.env.GVONE_VERSION_CODE || '1'), 10) || 1;
   return {
     base: process.env.VITE_BASE_PATH || './',
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __APP_VERSION_CODE__: JSON.stringify(appVersionCode),
+    },
     plugins: [
       react(),
       tailwindcss(),
