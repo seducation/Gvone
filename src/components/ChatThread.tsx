@@ -769,8 +769,8 @@ export function ChatThread({
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
     const dt = Date.now() - start.time;
-    const isRightward = dx >= 65 || (dx >= 45 && dt < 280);
-    if (isRightward && dx > Math.abs(dy) * 1.5 && dt < 700) {
+    const isLeftward = dx <= -65 || (dx <= -45 && dt < 280);
+    if (isLeftward && -dx > Math.abs(dy) * 1.5 && dt < 700) {
       onToggleThreads();
     }
   };

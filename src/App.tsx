@@ -88,11 +88,14 @@ import {
   ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
   getNotificationPermission,
+  isCapacitorNative,
   isConversationMuted,
   isWithinQuietHours,
   loadNotificationPrefs,
   notifyRecipientsViaServerPush,
   playMessageAlertSound,
+  refreshNotificationPermission,
+  registerNativeAppResumeListener,
   registerNativeNotificationListeners,
   requestNotificationPermission,
   saveNotificationPrefs,
@@ -392,16 +395,27 @@ export default function App() {
     };
   }, []);
 
-  // Refresh permission state when returning to the app on mobile
+  // Refresh permission state on boot and when returning to the app (including Android App Info settings)
   useEffect(() => {
+    let active = true;
     const syncPerm = () => {
-      setNotificationPermission(getNotificationPermission());
+      refreshNotificationPermission()
+        .then((perm) => {
+          if (active) setNotificationPermission(perm);
+        })
+        .catch(() => {
+          if (active) setNotificationPermission(getNotificationPermission());
+        });
     };
+    syncPerm();
     document.addEventListener('visibilitychange', syncPerm);
     window.addEventListener('focus', syncPerm);
+    const cleanupResume = registerNativeAppResumeListener(syncPerm);
     return () => {
+      active = false;
       document.removeEventListener('visibilitychange', syncPerm);
       window.removeEventListener('focus', syncPerm);
+      cleanupResume();
     };
   }, []);
 
@@ -604,9 +618,12 @@ export default function App() {
     [enqueueOfflineText, keepChatsMap, showToast]
   );
 
-  // Initialize native Android notification channels once on boot
+  // Initialize native Android notification channels and permission cache once on boot
   useEffect(() => {
-    ensureAndroidNotificationChannels().catch(() => {});
+    ensureAndroidNotificationChannels()
+      .then(() => refreshNotificationPermission())
+      .then((perm) => setNotificationPermission(perm))
+      .catch(() => {});
   }, []);
 
   // Automatically flush queued offline messages whenever connectivity returns
@@ -830,34 +847,47 @@ export default function App() {
   }, [showToast]);
 
   const handleToggleDesktopNotifications = useCallback(async () => {
-    const perm = getNotificationPermission();
+    const native = isCapacitorNative();
+    const perm = await refreshNotificationPermission();
     setNotificationPermission(perm);
     if (perm === 'unsupported') {
-      showToast('Browser desktop notifications are not supported in this window.');
+      showToast(
+        native
+          ? 'Android notifications are unavailable on this device.'
+          : 'Browser desktop notifications are not supported in this window.'
+      );
       return;
     }
     if (notificationPrefsRef.current.desktop && perm === 'granted') {
       setNotificationPrefs((prev) => ({ ...prev, desktop: false }));
-      showToast('Browser desktop alerts turned off.');
+      showToast(native ? 'Android pop-up alerts turned off.' : 'Browser desktop alerts turned off.');
       return;
     }
     if (perm === 'denied') {
-      showToast('Notifications are blocked in your browser site settings.');
+      showToast(
+        native
+          ? 'Blocked in Android settings. Open App Info → Notifications to allow.'
+          : 'Notifications are blocked in your browser site settings.'
+      );
       return;
     }
     const result = await requestNotificationPermission();
     setNotificationPermission(result);
     if (result === 'granted') {
       setNotificationPrefs((prev) => ({ ...prev, desktop: true }));
-      if (currentUserRef.current?.id) {
+      if (!native && currentUserRef.current?.id) {
         syncPushSubscription(currentUserRef.current.id)
           .then((ok) => setPushSubscribed(ok))
           .catch(() => {});
       }
-      showToast('Background phone & desktop alerts enabled.');
+      showToast(native ? 'Android notifications enabled.' : 'Background phone & desktop alerts enabled.');
     } else {
       setNotificationPrefs((prev) => ({ ...prev, desktop: false }));
-      showToast('Permission not granted for desktop alerts.');
+      showToast(
+        native
+          ? 'Permission not granted for Android notifications.'
+          : 'Permission not granted for desktop alerts.'
+      );
     }
   }, [showToast]);
 
@@ -882,8 +912,9 @@ export default function App() {
       createdAt: Date.now(),
     });
     const myId = currentUserRef.current?.id;
-    if (prefs.desktop && getNotificationPermission() === 'granted') {
-      if (myId) {
+    const native = isCapacitorNative();
+    if (prefs.desktop && (native || getNotificationPermission() === 'granted')) {
+      if (!native && myId) {
         syncPushSubscription(myId)
           .then(async (ok) => {
             setPushSubscribed(ok);
@@ -921,6 +952,7 @@ export default function App() {
 
   const handleEnableSystemNotificationsFromPrompt = useCallback(async () => {
     unlockNotificationAudio();
+    const native = isCapacitorNative();
     const result = await requestNotificationPermission();
     setNotificationPermission(result);
     if (result === 'granted') {
@@ -932,26 +964,39 @@ export default function App() {
         // Ignore
       }
       const myId = currentUserRef.current?.id;
-      const subscribed = myId ? await syncPushSubscription(myId) : false;
+      const subscribed = !native && myId ? await syncPushSubscription(myId) : false;
       setPushSubscribed(subscribed);
       showToast(
-        subscribed
-          ? 'Background push alerts enabled (works while screen is off).'
-          : 'Pop-up chat notifications enabled.'
+        native
+          ? 'Android notifications enabled.'
+          : subscribed
+            ? 'Background push alerts enabled (works while screen is off).'
+            : 'Pop-up chat notifications enabled.'
       );
       if (subscribed && myId) {
         sendServerTestPush(myId, 'You will now receive alerts even when your phone is locked.').catch(() => {});
       } else {
         showSystemMessageNotification({
           title: 'Gvone Chat',
-          body: 'You will now get pop-up alerts for new chat messages.',
+          body: native
+            ? 'Android message and call alerts are now active.'
+            : 'You will now get pop-up alerts for new chat messages.',
           tag: 'gvone-enabled-alert',
+          forceLoud: true,
         }).catch(() => {});
       }
     } else if (result === 'denied') {
-      showToast('Blocked in browser settings. Enable notifications in site permissions.');
+      showToast(
+        native
+          ? 'Blocked in Android settings. Open App Info → Notifications to enable.'
+          : 'Blocked in browser settings. Enable notifications in site permissions.'
+      );
     } else {
-      showToast('Pop-up notifications are not supported in this browser window.');
+      showToast(
+        native
+          ? 'Android notifications are unavailable on this device.'
+          : 'Pop-up notifications are not supported in this browser window.'
+      );
     }
   }, [showToast]);
 
@@ -1197,7 +1242,7 @@ export default function App() {
                   });
                 }
 
-                if (prefs.desktop && getNotificationPermission() === 'granted') {
+                if (prefs.desktop && (isCapacitorNative() || getNotificationPermission() === 'granted')) {
                   showSystemMessageNotification({
                     title: isGroup ? `${display.title} · ${senderName}` : display.title,
                     body,

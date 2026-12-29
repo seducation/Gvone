@@ -111,8 +111,14 @@ jobs:
             }
             if (toInsert.length > 0) {
               xml = xml.replace(/<application\b/, `${toInsert.join("\n")}\n    <application`);
-              fs.writeFileSync(file, xml, "utf8");
             }
+            if (!/android:launchMode\s*=/.test(xml)) {
+              xml = xml.replace(
+                /(<activity\b[^>]*android:name="[^"]*MainActivity")/,
+                `$1\n            android:launchMode="singleTask"`
+              );
+            }
+            fs.writeFileSync(file, xml, "utf8");
           '
 
       - name: Apply Gvone launcher icon and monochrome status bar icon

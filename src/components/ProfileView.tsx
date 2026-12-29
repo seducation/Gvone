@@ -18,7 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { isLikelyStandaloneIOS, type NotificationPrefs } from '../lib/notifications';
+import { isCapacitorNative, isLikelyStandaloneIOS, type NotificationPrefs } from '../lib/notifications';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
 import { getThemePreset, type ThemeId } from '../lib/themes';
 import type { ChatUser, ProfilePost, TransportMode } from '../types/chat';
@@ -773,14 +773,22 @@ export function ProfileView({
                       {notificationPermission === 'unsupported'
                         ? isLikelyStandaloneIOS()
                           ? 'On iPhone/iPad: Share → Add to Home Screen to enable alerts'
-                          : 'Not supported in this browser window'
+                          : isCapacitorNative()
+                            ? 'Android notifications unavailable on this device'
+                            : 'Not supported in this browser window'
                         : notificationPermission === 'denied'
-                          ? 'Blocked in browser/phone site settings'
+                          ? isCapacitorNative()
+                            ? 'Blocked in Android settings → App Info → Notifications'
+                            : 'Blocked in browser/phone site settings'
                           : notificationPrefs.desktop && notificationPermission === 'granted'
-                            ? pushSubscribed
-                              ? 'Background push active — wakes phone even when screen is off'
-                              : 'Active via service worker (reopen app to register locked-screen push)'
-                            : 'Tap to allow background push notifications when phone is off'}
+                            ? isCapacitorNative()
+                              ? 'Active via Android notification channels (messages, calls & reminders)'
+                              : pushSubscribed
+                                ? 'Background push active — wakes phone even when screen is off'
+                                : 'Active via service worker (reopen app to register locked-screen push)'
+                            : isCapacitorNative()
+                              ? 'Tap to allow Android pop-up message & call alerts'
+                              : 'Tap to allow background push notifications when phone is off'}
                     </div>
                   </div>
                   <span

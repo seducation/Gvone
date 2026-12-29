@@ -3,6 +3,7 @@ import { CallSignalingClient, type CallSignalMessage } from '../lib/callSignalin
 import {
   closeSystemCallNotification,
   getNotificationPermission,
+  isCapacitorNative,
   notifyCallTargetsViaServerPush,
   showMissedCallSystemNotification,
   showSystemCallNotification,
@@ -873,7 +874,11 @@ export function useWebRTCCall({
           const isHidden =
             typeof document !== 'undefined' &&
             (document.hidden || document.visibilityState !== 'visible');
-          if (desktopEnabledRef.current && getNotificationPermission() === 'granted' && (isHidden || !msg.payload.replayed)) {
+          if (
+            desktopEnabledRef.current &&
+            (isCapacitorNative() || getNotificationPermission() === 'granted') &&
+            (isHidden || !msg.payload.replayed)
+          ) {
             showSystemCallNotification({
               callId: msg.payload.callId,
               callType: msg.payload.callType,
@@ -1107,7 +1112,12 @@ export function useWebRTCCall({
           const isHidden =
             typeof document !== 'undefined' &&
             (document.hidden || document.visibilityState !== 'visible');
-          if (isHidden && alertsEnabledRef.current && desktopEnabledRef.current && getNotificationPermission() === 'granted') {
+          if (
+            isHidden &&
+            alertsEnabledRef.current &&
+            desktopEnabledRef.current &&
+            (isCapacitorNative() || getNotificationPermission() === 'granted')
+          ) {
             showMissedCallSystemNotification({
               callId: missedInfo.callId,
               callType: missedInfo.callType,
