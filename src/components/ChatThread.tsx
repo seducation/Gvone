@@ -6,6 +6,7 @@ import {
   type ChangeEvent,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
   type TouchEvent,
 } from 'react';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
@@ -1260,87 +1261,105 @@ export function ChatThread({
 
       {/* Conversation Sort & Arrange Bar */}
       {(timelineItems.length > 0 || hasCustomOrder || isCustomSortActive) && (
-        <div className="relative z-10 px-3 sm:px-4 py-1.5 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.06]">
-            <button
-              type="button"
-              onClick={() => handleChangeSortMode('timestamp')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                !isCustomSortActive
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              title="Sort items chronologically by timestamp"
-            >
-              <Clock className="h-3 w-3 shrink-0" />
-              <span>Timestamp</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleChangeSortMode('arranged')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                isCustomSortActive
-                  ? 'bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              title="Sort items in your custom arranged order for this conversation"
-            >
-              <ListOrdered className="h-3 w-3 shrink-0" />
-              <span>Arranged</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {isDragActive && (
-              <span className="hidden sm:inline text-[11px] text-[var(--text-muted)] mr-1">
-                Drag or use arrows to reorder
-              </span>
-            )}
-            {isCustomSortActive && !reorderUnlocked && !hasCustomOrder && (
-              <span className="hidden sm:inline text-[11px] text-[var(--text-muted)] mr-1">
-                Click Arrange to reorder
-              </span>
-            )}
-            {hasCustomOrder && (
+        <div className="relative z-10 px-3 sm:px-4 py-1.5 bg-[var(--bg-canvas)]/80 backdrop-blur-md border-b border-black/[0.07] dark:border-white/[0.08] space-y-1.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-elevated)] border border-black/[0.04] dark:border-white/[0.06]">
               <button
                 type="button"
-                onClick={handleResetOrder}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-[var(--text-secondary)] hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
-                title="Reset this conversation back to chronological timestamp order"
+                onClick={() => handleChangeSortMode('timestamp')}
+                aria-pressed={!isCustomSortActive}
+                className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                  !isCustomSortActive
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+                title="Sort items chronologically by timestamp"
               >
-                <RotateCcw className="h-3 w-3 shrink-0" />
-                <span>Reset</span>
+                <Clock className="h-3 w-3" strokeWidth={1.9} />
+                <span>Timestamp</span>
               </button>
-            )}
-            {isCustomSortActive && (
+              <button
+                type="button"
+                onClick={() => handleChangeSortMode('arranged')}
+                aria-pressed={isCustomSortActive}
+                className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                  isCustomSortActive
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+                title="Use your custom arrangement for this conversation"
+              >
+                <ListOrdered className="h-3 w-3" strokeWidth={1.9} />
+                <span>Arranged</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              {isCustomSortActive && hasCustomOrder && (
+                <button
+                  type="button"
+                  onClick={handleResetOrder}
+                  className="h-6 px-1.5 rounded-md text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center gap-1 font-medium transition-colors"
+                  title="Reset arrangement to timestamp order"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
-                  setReorderUnlocked((v) => !v);
+                  if (!isCustomSortActive) {
+                    handleChangeSortMode('arranged');
+                    setReorderUnlocked(true);
+                  } else {
+                    setReorderUnlocked((v) => !v);
+                  }
                   setDraggingItemId(null);
                   setDragOverItemId(null);
                 }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
-                  reorderUnlocked
+                aria-pressed={isDragActive}
+                title={
+                  isDragActive
+                    ? 'Lock arrangement'
+                    : 'Unlock to arrange items in this conversation'
+                }
+                aria-label={isDragActive ? 'Lock arrangement' : 'Unlock to arrange items'}
+                className={`h-6 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-medium shrink-0 transition-colors ${
+                  isDragActive
                     ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
-                    : 'bg-[var(--bg-surface)] border-black/[0.08] dark:border-white/[0.1] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-elevated)] border-transparent dark:border-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
-                title={reorderUnlocked ? 'Lock custom order' : 'Unlock drag-and-drop and arrow controls'}
               >
-                {reorderUnlocked ? (
+                {isDragActive ? (
                   <>
-                    <LockOpen className="h-3 w-3 shrink-0" />
+                    <LockOpen className="h-3 w-3" strokeWidth={1.9} />
                     <span>Done</span>
                   </>
                 ) : (
                   <>
-                    <Lock className="h-3 w-3 shrink-0" />
+                    <Lock className="h-3 w-3" strokeWidth={1.9} />
                     <span>Arrange</span>
                   </>
                 )}
               </button>
-            )}
+            </div>
           </div>
+
+          {isDragActive ? (
+            <div className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)]/70 border border-[var(--accent-primary)]/20 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[var(--text-primary)] font-medium truncate">
+                Drag or use arrows to arrange items in this conversation
+              </span>
+              <span className="text-[10px] text-[var(--text-secondary)] shrink-0">Saved</span>
+            </div>
+          ) : isCustomSortActive && !hasCustomOrder ? (
+            <div className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)]/80 border border-black/[0.04] dark:border-white/[0.05] text-[10.5px] text-[var(--text-secondary)]">
+              Using timestamp order until you click{' '}
+              <span className="font-medium text-[var(--text-primary)]">Arrange</span> to set your
+              order.
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -1416,22 +1435,28 @@ export function ChatThread({
                   }
                 : {};
 
-              const renderReorderControls = (label: string) =>
-                isDragActive ? (
-                  <div className="flex items-center justify-between gap-2 px-3 sm:px-5 pt-1.5 pb-1 border-b border-black/[0.04] dark:border-white/[0.05] bg-[var(--accent-soft)]/25">
-                    <div className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-[var(--text-secondary)]">
-                      <GripVertical className="h-3.5 w-3.5 text-[var(--accent-primary)] cursor-grab active:cursor-grabbing shrink-0" />
-                      <span className="font-mono tabular-nums text-[var(--accent-primary)]">
-                        #{idx + 1}
-                      </span>
-                      <span className="truncate">{label}</span>
-                    </div>
-                    <div className="flex items-center gap-0.5 shrink-0">
+              const wrapWithReorderRow = (label: string, content: ReactNode) => {
+                if (!isDragActive) return content;
+                return (
+                  <div className="flex items-center gap-2 px-2 sm:px-3">
+                    <span
+                      className="text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+                      aria-hidden="true"
+                      title="Drag to reorder"
+                    >
+                      <GripVertical className="h-4 w-4" />
+                    </span>
+                    <div className="flex-1 min-w-0 pointer-events-none select-none">{content}</div>
+                    <div className="flex flex-col gap-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => nudgeTimelineItem(item.id, -1)}
+                        draggable={false}
                         disabled={isFirst}
-                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          nudgeTimelineItem(item.id, -1);
+                        }}
+                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
                         title="Move up"
                         aria-label={`Move ${label} up`}
                       >
@@ -1439,9 +1464,13 @@ export function ChatThread({
                       </button>
                       <button
                         type="button"
-                        onClick={() => nudgeTimelineItem(item.id, 1)}
+                        draggable={false}
                         disabled={isLast}
-                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          nudgeTimelineItem(item.id, 1);
+                        }}
+                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
                         title="Move down"
                         aria-label={`Move ${label} down`}
                       >
@@ -1449,7 +1478,8 @@ export function ChatThread({
                       </button>
                     </div>
                   </div>
-                ) : null;
+                );
+              };
 
               if (item.kind === 'thread') {
                 const thread = item.thread;
@@ -1464,11 +1494,11 @@ export function ChatThread({
                   <div
                     key={item.id}
                     {...dragHandlers}
-                    className={`transition-all ${isDragActive ? 'cursor-grab active:cursor-grabbing' : ''} ${
+                    className={`transition-all ${isDragActive ? 'cursor-grab active:cursor-grabbing select-none' : ''} ${
                       isDragging ? 'opacity-45' : ''
                     } ${
                       isDragTarget
-                        ? 'ring-2 ring-[var(--accent-primary)]/60 ring-inset bg-[var(--accent-soft)]/20'
+                        ? 'ring-2 ring-[var(--accent-primary)]/60 ring-inset bg-[var(--accent-soft)]/30'
                         : ''
                     }`}
                   >
@@ -1479,87 +1509,85 @@ export function ChatThread({
                         </span>
                       </div>
                     )}
-                    {renderReorderControls(`Thread · ${thread.title || 'Untitled'}`)}
-                    <div
-                      className={`px-4 sm:px-6 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] flex justify-center ${
-                        isDragActive ? 'pointer-events-none select-none' : ''
-                      }`}
-                    >
-                      <div className="w-full max-w-[440px] rounded-xl bg-[var(--bg-surface)] dark:bg-[#1A1A1A] border border-black/[0.07] dark:border-white/[0.08] hover:border-[var(--accent-primary)]/45 dark:hover:border-[#3EA6FF]/45 px-3.5 py-2.5 transition-colors">
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-                          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] shrink-0" />
-                            <span className="truncate">
-                              <strong className="font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
-                                {creatorLabel}
-                              </strong>{' '}
-                              started a thread
-                            </span>
-                          </span>
-                          <span className="font-mono tabular-nums shrink-0">
-                            {formatTimeShort(thread.createdAt)}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex items-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => (onOpenThread ? onOpenThread(thread.id) : onToggleThreads())}
-                            className="flex-1 min-w-0 flex items-center gap-2.5 text-left group"
-                          >
-                            <div className="h-8 w-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
-                              <Hash className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[13.5px] font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
-                                {thread.title || 'Untitled thread'}
-                              </div>
-                              <div className="text-[11.5px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
-                                {tCount > 0
-                                  ? `${tCount} ${tCount === 1 ? 'message' : 'messages'} · ${thread.lastMessageText}`
-                                  : thread.description || 'Open thread to join the conversation'}
-                              </div>
-                            </div>
-                          </button>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {tUnread > 0 && (
-                              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-[10px] font-semibold flex items-center justify-center tabular-nums">
-                                {tUnread > 99 ? '99+' : tUnread}
+                    {wrapWithReorderRow(
+                      `Thread ${thread.title || 'Untitled'}`,
+                      <div className="px-4 sm:px-6 py-2.5 border-b border-black/[0.06] dark:border-white/[0.08] flex justify-center">
+                        <div className="w-full max-w-[440px] rounded-xl bg-[var(--bg-surface)] dark:bg-[#1A1A1A] border border-black/[0.07] dark:border-white/[0.08] hover:border-[var(--accent-primary)]/45 dark:hover:border-[#3EA6FF]/45 px-3.5 py-2.5 transition-colors">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] shrink-0" />
+                              <span className="truncate">
+                                <strong className="font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
+                                  {creatorLabel}
+                                </strong>{' '}
+                                started a thread
                               </span>
-                            )}
-                            {onToggleFollowThread && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleFollowThread(thread.id);
-                                }}
-                                className={`h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 ${
-                                  isFollowed
-                                    ? 'bg-[var(--accent-soft)] dark:bg-[#10B981]/15 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90'
-                                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:opacity-90'
-                                }`}
-                                title={isFollowed ? 'Unfollow thread' : 'Follow thread'}
-                                aria-label={isFollowed ? 'Unfollow thread' : 'Follow thread'}
-                              >
-                                {isFollowed ? (
-                                  <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                                ) : (
-                                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                                )}
-                              </button>
-                            )}
+                            </span>
+                            <span className="font-mono tabular-nums shrink-0">
+                              {formatTimeShort(thread.createdAt)}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-2.5">
                             <button
                               type="button"
                               onClick={() => (onOpenThread ? onOpenThread(thread.id) : onToggleThreads())}
-                              className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] transition-colors"
-                              aria-label="Open thread"
+                              className="flex-1 min-w-0 flex items-center gap-2.5 text-left group"
                             >
-                              <ChevronRight className="h-4 w-4" />
+                              <div className="h-8 w-8 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                                <Hash className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[13.5px] font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate group-hover:text-[var(--accent-primary)] dark:group-hover:text-[var(--accent-primary)] transition-colors">
+                                  {thread.title || 'Untitled thread'}
+                                </div>
+                                <div className="text-[11.5px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
+                                  {tCount > 0
+                                    ? `${tCount} ${tCount === 1 ? 'message' : 'messages'} · ${thread.lastMessageText}`
+                                    : thread.description || 'Open thread to join the conversation'}
+                                </div>
+                              </div>
                             </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {tUnread > 0 && (
+                                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-[10px] font-semibold flex items-center justify-center tabular-nums">
+                                  {tUnread > 99 ? '99+' : tUnread}
+                                </span>
+                              )}
+                              {onToggleFollowThread && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleFollowThread(thread.id);
+                                  }}
+                                  className={`h-7 w-7 rounded-lg inline-flex items-center justify-center transition-colors shrink-0 ${
+                                    isFollowed
+                                      ? 'bg-[var(--accent-soft)] dark:bg-[#10B981]/15 text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:opacity-90'
+                                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:opacity-90'
+                                  }`}
+                                  title={isFollowed ? 'Unfollow thread' : 'Follow thread'}
+                                  aria-label={isFollowed ? 'Unfollow thread' : 'Follow thread'}
+                                >
+                                  {isFollowed ? (
+                                    <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                                  ) : (
+                                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                                  )}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => (onOpenThread ? onOpenThread(thread.id) : onToggleThreads())}
+                                className="h-7 w-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] transition-colors"
+                                aria-label="Open thread"
+                              >
+                                <ChevronRight className="h-4 w-4" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               }
@@ -1588,28 +1616,28 @@ export function ChatThread({
                 prevMsg.senderId === msg.senderId &&
                 new Date(msg.createdAt).getTime() - new Date(prevMsg.createdAt).getTime() < 5 * 60 * 1000;
               const itemLabel = msg.attachment?.database?.isDatabase
-                ? `Database · ${msg.attachment.database.title || 'Untitled'}`
+                ? `Database ${msg.attachment.database.title || 'Untitled'}`
                 : msg.attachment?.poll?.isPoll
-                ? `Poll · ${msg.attachment.poll.question || 'Untitled'}`
+                ? `Poll ${msg.attachment.poll.question || 'Untitled'}`
                 : msg.attachment?.notionBlock?.isContent
-                ? 'Content block'
+                ? 'content block'
                 : msg.type === 'audio'
-                ? 'Voice message'
+                ? 'voice message'
                 : msg.type === 'image'
-                ? 'Image'
+                ? 'image'
                 : msg.type === 'file'
-                ? msg.attachment?.name || 'File'
-                : 'Message';
+                ? msg.attachment?.name || 'file'
+                : 'message';
 
               return (
                 <div
                   key={item.id}
                   {...dragHandlers}
-                  className={`transition-all ${isDragActive ? 'cursor-grab active:cursor-grabbing' : ''} ${
+                  className={`transition-all ${isDragActive ? 'cursor-grab active:cursor-grabbing select-none' : ''} ${
                     isDragging ? 'opacity-45' : ''
                   } ${
                     isDragTarget
-                      ? 'ring-2 ring-[var(--accent-primary)]/60 ring-inset bg-[var(--accent-soft)]/20'
+                      ? 'ring-2 ring-[var(--accent-primary)]/60 ring-inset bg-[var(--accent-soft)]/30'
                       : ''
                   }`}
                 >
@@ -1620,8 +1648,8 @@ export function ChatThread({
                       </span>
                     </div>
                   )}
-                  {renderReorderControls(itemLabel)}
-                  <div className={isDragActive ? 'pointer-events-none select-none' : ''}>
+                  {wrapWithReorderRow(
+                    itemLabel,
                     <MessageBubble
                       message={msg}
                       isOwn={isOwn}
@@ -1702,7 +1730,7 @@ export function ChatThread({
                       backlinkCount={backlinkCountsByMessageId?.get(msg.id) || 0}
                       onOpenWikiLink={onOpenWikiLink}
                     />
-                  </div>
+                  )}
                 </div>
               );
             })
