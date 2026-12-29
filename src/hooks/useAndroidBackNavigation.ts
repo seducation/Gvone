@@ -196,8 +196,7 @@ export function useAndroidBackNavigation(enabled: boolean) {
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
 
-    const appPlugin = getCapacitorAppPlugin();
-    const isNative = Boolean(appPlugin) || isCapacitorAndroidRuntime();
+    const isNative = isCapacitorAndroidRuntime();
     nativeModeRef.current = isNative;
 
     // Inside the native Capacitor APK, handle Android hardware/gesture back
@@ -206,50 +205,105 @@ export function useAndroidBackNavigation(enabled: boolean) {
       clearPendingPop();
       clearReconcileTimer();
 
-      if (!appPlugin?.addListener) {
-        return;
-      }
-
       let disposed = false;
+      let attached = false;
       let removeNativeBack: (() => void) | null = null;
+      let retryTimer: ReturnType<typeof setInterval> | null = null;
+      let retryCount = 0;
+      let lastBackAt = 0;
+      let lastHandledEntry: BackHandlerEntry | null = null;
 
-      try {
-        const result = appPlugin.addListener('backButton', () => {
-          const top = getSortedEntries()[0];
-          if (top) {
-            top.getOnBack()();
-          } else if (typeof appPlugin.minimizeApp === 'function') {
-            Promise.resolve(appPlugin.minimizeApp()).catch(() => {});
-          } else if (typeof appPlugin.exitApp === 'function') {
-            Promise.resolve(appPlugin.exitApp()).catch(() => {});
+      const stopRetrying = () => {
+        if (retryTimer) {
+          clearInterval(retryTimer);
+          retryTimer = null;
+        }
+      };
+
+      const handleNativeBack = () => {
+        const now = Date.now();
+        // Prevent a single Android gesture/hardware press from closing two layers before React re-renders
+        if (now - lastBackAt < 120) {
+          return;
+        }
+        const top = getSortedEntries()[0];
+        if (top) {
+          if (top === lastHandledEntry && now - lastBackAt < 450) {
+            return;
           }
-        });
+          lastBackAt = now;
+          lastHandledEntry = top;
+          top.getOnBack()();
+          return;
+        }
 
-        Promise.resolve(result)
-          .then((handle) => {
-            if (disposed) {
-              try {
-                handle?.remove?.();
-              } catch {
-                // Ignore
-              }
-            } else if (handle && typeof handle.remove === 'function') {
-              removeNativeBack = () => {
+        lastBackAt = now;
+        lastHandledEntry = null;
+        const currentPlugin = getCapacitorAppPlugin();
+        if (!currentPlugin) return;
+        if (typeof currentPlugin.minimizeApp === 'function') {
+          Promise.resolve(currentPlugin.minimizeApp()).catch(() => {
+            if (typeof currentPlugin.exitApp === 'function') {
+              Promise.resolve(currentPlugin.exitApp()).catch(() => {});
+            }
+          });
+        } else if (typeof currentPlugin.exitApp === 'function') {
+          Promise.resolve(currentPlugin.exitApp()).catch(() => {});
+        }
+      };
+
+      const tryAttach = () => {
+        if (disposed || attached) return;
+        const appPlugin = getCapacitorAppPlugin();
+        if (!appPlugin?.addListener) return;
+
+        attached = true;
+        stopRetrying();
+
+        try {
+          const result = appPlugin.addListener('backButton', handleNativeBack);
+          Promise.resolve(result)
+            .then((handle) => {
+              if (disposed) {
                 try {
-                  handle.remove?.();
+                  handle?.remove?.();
                 } catch {
                   // Ignore
                 }
-              };
-            }
-          })
-          .catch(() => {});
-      } catch {
-        // Ignore if listener registration fails
+              } else if (handle && typeof handle.remove === 'function') {
+                removeNativeBack = () => {
+                  try {
+                    handle.remove?.();
+                  } catch {
+                    // Ignore
+                  }
+                };
+              }
+            })
+            .catch(() => {
+              attached = false;
+            });
+        } catch {
+          attached = false;
+        }
+      };
+
+      tryAttach();
+      document.addEventListener('deviceready', tryAttach);
+      if (!attached) {
+        retryTimer = setInterval(() => {
+          retryCount += 1;
+          tryAttach();
+          if (attached || retryCount >= 40) {
+            stopRetrying();
+          }
+        }, 150);
       }
 
       return () => {
         disposed = true;
+        stopRetrying();
+        document.removeEventListener('deviceready', tryAttach);
         removeNativeBack?.();
       };
     }
@@ -263,7 +317,7 @@ export function useAndroidBackNavigation(enabled: boolean) {
     };
 
     const reconcile = () => {
-      if (nativeModeRef.current || pendingPopRef.current) return;
+      if (nativeModeRef.current || isCapacitorAndroidRuntime() || pendingPopRef.current) return;
 
       const targetDepth = desiredDepthRef.current;
       const syncedDepth = syncedDepthRef.current;
@@ -357,7 +411,7 @@ export function useAndroidBackNavigation(enabled: boolean) {
   }, [enabled]);
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined' || nativeModeRef.current) return;
+    if (!enabled || typeof window === 'undefined' || nativeModeRef.current || isCapacitorAndroidRuntime()) return;
     desiredDepthRef.current = layerCount;
     const timer = setTimeout(() => {
       reconcileRef.current();

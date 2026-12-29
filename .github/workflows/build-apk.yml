@@ -112,6 +112,12 @@ jobs:
             if (toInsert.length > 0) {
               xml = xml.replace(/<application\b/, `${toInsert.join("\n")}\n    <application`);
             }
+            if (!/android:enableOnBackInvokedCallback\s*=/.test(xml)) {
+              xml = xml.replace(
+                /<application\b/,
+                `<application\n        android:enableOnBackInvokedCallback="false"`
+              );
+            }
             if (!/android:launchMode\s*=/.test(xml)) {
               xml = xml.replace(
                 /(<activity\b[^>]*android:name="[^"]*MainActivity")/,

@@ -3553,6 +3553,9 @@ export default function App() {
     setActiveConversationId(null);
     setThreadsOpen(false);
     setInfoOpen(false);
+    setWikiOpen(false);
+    setSidePeekMessageId(null);
+    setSidePeekWikiPageId(null);
     setInfoInitialTab(undefined);
     setChatOriginTab(null);
     if (origin === 'home' || origin === 'thread' || origin === 'profile') {
