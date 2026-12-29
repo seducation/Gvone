@@ -150,4 +150,8 @@ export function applyThemeToDocument(themeId: ThemeId): void {
   } else {
     root.classList.remove('dark');
   }
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', preset.swatches.canvas);
+  }
 }

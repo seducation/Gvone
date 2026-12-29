@@ -51,7 +51,7 @@ export function FloatingBottomNav({
         type="button"
         onClick={() => onChange(id)}
         aria-current={isActive ? 'page' : undefined}
-        className="group flex flex-col items-center justify-center gap-1 py-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 dark:focus-visible:ring-[var(--accent-primary)]/40 transition-transform active:scale-95"
+        className="group min-h-[44px] flex flex-col items-center justify-center gap-1 py-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 dark:focus-visible:ring-[var(--accent-primary)]/40 transition-transform active:scale-95"
       >
         <span
           className={`relative flex items-center justify-center h-8 px-3.5 rounded-full transition-colors duration-150 ${
@@ -82,11 +82,11 @@ export function FloatingBottomNav({
 
   return (
     <div
-      className={`pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4 ${className}`}
+      className={`pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] z-40 flex justify-center px-4 ${className}`}
     >
       <nav
         aria-label="Primary navigation"
-        className="pointer-events-auto w-full max-w-[408px] rounded-full bg-transparent backdrop-blur-md px-3 py-1.5 border border-black/[0.08] dark:border-white/[0.1]"
+        className="pointer-events-auto w-full max-w-[408px] rounded-full bg-[var(--bg-surface)]/85 backdrop-blur-xl shadow-lg px-3 py-1.5 border border-[var(--border-subtle)]"
       >
         <div className="grid grid-cols-5 items-center">
           {LEFT_ITEMS.map(renderNavItem)}
@@ -96,7 +96,7 @@ export function FloatingBottomNav({
             onClick={onOpenCamera}
             aria-label="Open Snap camera"
             title="Open Snap camera"
-            className="group flex flex-col items-center justify-center gap-1 py-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 transition-transform active:scale-95"
+            className="group min-h-[44px] flex flex-col items-center justify-center gap-1 py-1 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 transition-transform active:scale-95"
           >
             <span className="flex items-center justify-center h-9 w-9 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] ring-1 ring-black/10 dark:ring-[var(--accent-primary)]/30 shadow-sm group-hover:opacity-90 transition-opacity">
               <Camera className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
