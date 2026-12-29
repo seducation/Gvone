@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Bell,
   BellOff,
   Bot,
@@ -9,16 +7,10 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronUp,
-  Clock,
   Database,
-  GripVertical,
   Hash,
-  ListOrdered,
-  Lock,
-  LockOpen,
   MessageSquarePlus,
   Pin,
-  RotateCcw,
   Rss,
   Search,
   Star,
@@ -35,13 +27,7 @@ import {
   isRssConversation,
   isThreadConversation,
 } from '../lib/appwriteConfig';
-import {
-  loadChatOrders,
-  loadChatSortModes,
-  saveChatOrders,
-  saveChatSortModes,
-  type ChatSortMode,
-} from '../lib/productivity';
+import type { ChatSortMode } from '../lib/productivity';
 import type {
   ChatConversation,
   ChatFilterTab,
@@ -72,6 +58,8 @@ interface SidebarProps {
   savedProfiles: SavedProfileEntry[];
   switchingProfileId?: string | null;
   followedThreadIds?: Set<string>;
+  threadSortModes?: Record<string, ChatSortMode>;
+  threadOrders?: Record<string, string[]>;
   onToggleFollowThread?: (threadId: string) => void;
   onSelectConversation: (conversationId: string) => void;
   onOpenNewChat: () => void;
@@ -144,14 +132,6 @@ const FILTER_TABS: { id: ChatFilterTab; label: string }[] = [
   { id: 'archived', label: 'Archived' },
 ];
 
-const EMPTY_ORDER: string[] = [];
-
-function toTimestampMs(iso?: string): number {
-  if (!iso) return 0;
-  const ms = Date.parse(iso);
-  return Number.isNaN(ms) ? 0 : ms;
-}
-
 export function Sidebar({
   currentUser,
   mode,
@@ -167,6 +147,8 @@ export function Sidebar({
   savedProfiles,
   switchingProfileId,
   followedThreadIds,
+  threadSortModes,
+  threadOrders,
   onToggleFollowThread,
   onSelectConversation,
   onOpenNewChat,
@@ -190,24 +172,7 @@ export function Sidebar({
   const [filter, setFilter] = useState<ChatFilterTab>('all');
   const [drawer, setDrawer] = useState<'none' | 'profile' | 'starred'>('none');
   const [expandedUnfollowed, setExpandedUnfollowed] = useState<Set<string>>(() => new Set());
-  const [reorderUnlocked, setReorderUnlocked] = useState(false);
-  const [sortModes, setSortModes] = useState<Record<string, ChatSortMode>>(() =>
-    loadChatSortModes(mode, currentUser.id)
-  );
-  const [customOrders, setCustomOrders] = useState<Record<string, string[]>>(() =>
-    loadChatOrders(mode, currentUser.id)
-  );
-  const [draggingConvId, setDraggingConvId] = useState<string | null>(null);
-  const [dragOverConvId, setDragOverConvId] = useState<string | null>(null);
   const followedSet = followedThreadIds || new Set<string>();
-
-  useEffect(() => {
-    setCustomOrders(loadChatOrders(mode, currentUser.id));
-    setSortModes(loadChatSortModes(mode, currentUser.id));
-    setReorderUnlocked(false);
-    setDraggingConvId(null);
-    setDragOverConvId(null);
-  }, [mode, currentUser.id]);
 
   useRegisterBackHandler(
     'sidebar-drawer',
@@ -253,33 +218,6 @@ export function Sidebar({
     return map;
   }, [conversations, unreadByConv]);
 
-  const lastSenderByConv = useMemo(() => {
-    const map = new Map<string, { senderId: string; senderName: string; createdAt: string }>();
-    for (const m of messages) {
-      if (m.deleted || m.attachment?.snap?.isSnap) continue;
-      const cur = map.get(m.conversationId);
-      if (!cur || toTimestampMs(m.createdAt) > toTimestampMs(cur.createdAt)) {
-        map.set(m.conversationId, {
-          senderId: m.senderId,
-          senderName: m.senderName,
-          createdAt: m.createdAt,
-        });
-      }
-    }
-    return map;
-  }, [messages]);
-
-  const getEffectiveTimestamp = (conv: ChatConversation): { iso: string; ms: number } => {
-    const convIso = conv.lastMessageAt || conv.createdAt;
-    const convMs = toTimestampMs(convIso);
-    const msgIso = lastSenderByConv.get(conv.id)?.createdAt;
-    const msgMs = toTimestampMs(msgIso);
-    if (msgIso && msgMs > convMs) {
-      return { iso: msgIso, ms: msgMs };
-    }
-    return { iso: convIso, ms: convMs };
-  };
-
   const threadsByParent = useMemo(() => {
     const map = new Map<string, ChatConversation[]>();
     for (const c of conversations) {
@@ -289,27 +227,44 @@ export function Sidebar({
       list.push(c);
       map.set(parentId, list);
     }
-    for (const list of map.values()) {
+    for (const [parentId, list] of map.entries()) {
+      const sortMode = threadSortModes?.[parentId] || 'timestamp';
+      const orderList = sortMode === 'arranged' ? threadOrders?.[parentId] || [] : [];
+      const orderIndex =
+        orderList.length > 0 ? new Map(orderList.map((id, idx) => [id, idx])) : null;
       list.sort((a, b) => {
+        if (orderIndex && orderIndex.size > 0) {
+          const ai = orderIndex.has(a.id) ? orderIndex.get(a.id)! : Number.MAX_SAFE_INTEGER;
+          const bi = orderIndex.has(b.id) ? orderIndex.get(b.id)! : Number.MAX_SAFE_INTEGER;
+          if (ai !== bi) return ai - bi;
+        }
         const af = followedSet.has(a.id) ? 1 : 0;
         const bf = followedSet.has(b.id) ? 1 : 0;
         if (af !== bf) return bf - af;
         const au = (unreadByConv.get(a.id) || 0) > 0 ? 1 : 0;
         const bu = (unreadByConv.get(b.id) || 0) > 0 ? 1 : 0;
         if (au !== bu) return bu - au;
-        const ams = Math.max(
-          toTimestampMs(a.lastMessageAt || a.createdAt),
-          toTimestampMs(lastSenderByConv.get(a.id)?.createdAt)
-        );
-        const bms = Math.max(
-          toTimestampMs(b.lastMessageAt || b.createdAt),
-          toTimestampMs(lastSenderByConv.get(b.id)?.createdAt)
-        );
-        return bms - ams;
+        return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
       });
     }
     return map;
-  }, [conversations, followedSet, unreadByConv, lastSenderByConv]);
+  }, [conversations, followedSet, unreadByConv, threadSortModes, threadOrders]);
+
+  const lastSenderByConv = useMemo(() => {
+    const map = new Map<string, { senderId: string; senderName: string; createdAt: string }>();
+    for (const m of messages) {
+      if (m.deleted || m.attachment?.snap?.isSnap) continue;
+      const cur = map.get(m.conversationId);
+      if (!cur || m.createdAt.localeCompare(cur.createdAt) > 0) {
+        map.set(m.conversationId, {
+          senderId: m.senderId,
+          senderName: m.senderName,
+          createdAt: m.createdAt,
+        });
+      }
+    }
+    return map;
+  }, [messages]);
 
   const snapStatusByConv = useMemo(() => {
     const map = new Map<string, 'unopened' | 'replay' | 'sent'>();
@@ -336,38 +291,7 @@ export function Sidebar({
 
   const normalizedQuery = search.trim().toLowerCase();
 
-  const activeSortMode: ChatSortMode = sortModes[filter] || 'timestamp';
-  const activeOrderList = customOrders[filter] ?? EMPTY_ORDER;
-  const hasCustomOrderForTab = activeOrderList.length > 0;
-  const isCustomSortActive = activeSortMode === 'arranged';
-  const isDragActive = isCustomSortActive && reorderUnlocked;
-
-  const handleSelectFilter = (nextFilter: ChatFilterTab) => {
-    if (nextFilter === filter) return;
-    setFilter(nextFilter);
-    setReorderUnlocked(false);
-    setDraggingConvId(null);
-    setDragOverConvId(null);
-  };
-
-  const setActiveSortMode = (nextMode: ChatSortMode) => {
-    setSortModes((prev) => {
-      const updated = { ...prev, [filter]: nextMode };
-      saveChatSortModes(mode, currentUser.id, updated);
-      return updated;
-    });
-    setDraggingConvId(null);
-    setDragOverConvId(null);
-    if (nextMode === 'timestamp') {
-      setReorderUnlocked(false);
-    }
-  };
-
-  const tabConversations = useMemo(() => {
-    const orderIndex =
-      isCustomSortActive && activeOrderList.length > 0
-        ? new Map(activeOrderList.map((id, idx) => [id, idx]))
-        : null;
+  const filteredConversations = useMemo(() => {
     return conversations
       .filter((conv) => {
         if (isThreadConversation(conv)) return false;
@@ -384,87 +308,33 @@ export function Sidebar({
           if (!parentUnread && !threadUnread) return false;
         }
         if (filter === 'groups' && conv.type !== 'group') return false;
-        return true;
+        if (!normalizedQuery) return true;
+        const display = getConversationDisplay(conv, currentUser.id, profilesMap);
+        const parentMatch =
+          display.title.toLowerCase().includes(normalizedQuery) ||
+          conv.lastMessageText.toLowerCase().includes(normalizedQuery);
+        const childMatch = childThreads.some(
+          (t) =>
+            t.title.toLowerCase().includes(normalizedQuery) ||
+            t.lastMessageText.toLowerCase().includes(normalizedQuery)
+        );
+        return parentMatch || childMatch;
       })
       .sort((a, b) => {
-        if (orderIndex && orderIndex.size > 0) {
-          const ai = orderIndex.has(a.id) ? orderIndex.get(a.id)! : Number.MAX_SAFE_INTEGER;
-          const bi = orderIndex.has(b.id) ? orderIndex.get(b.id)! : Number.MAX_SAFE_INTEGER;
-          if (ai !== bi) return ai - bi;
-        }
         const aPinned = a.pinnedBy.includes(currentUser.id) ? 1 : 0;
         const bPinned = b.pinnedBy.includes(currentUser.id) ? 1 : 0;
         if (aPinned !== bPinned) return bPinned - aPinned;
-        return (
-          getEffectiveTimestamp(b).ms - getEffectiveTimestamp(a).ms
-        );
+        return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
       });
   }, [
     conversations,
     currentUser.id,
     filter,
+    profilesMap,
+    normalizedQuery,
     threadsByParent,
     unreadByConv,
-    activeOrderList,
-    isCustomSortActive,
-    lastSenderByConv,
   ]);
-
-  const filteredConversations = useMemo(() => {
-    if (!normalizedQuery) return tabConversations;
-    return tabConversations.filter((conv) => {
-      const childThreads = threadsByParent.get(conv.id) || [];
-      const display = getConversationDisplay(conv, currentUser.id, profilesMap);
-      const parentMatch =
-        display.title.toLowerCase().includes(normalizedQuery) ||
-        conv.lastMessageText.toLowerCase().includes(normalizedQuery);
-      const childMatch = childThreads.some(
-        (t) =>
-          t.title.toLowerCase().includes(normalizedQuery) ||
-          t.lastMessageText.toLowerCase().includes(normalizedQuery)
-      );
-      return parentMatch || childMatch;
-    });
-  }, [tabConversations, normalizedQuery, threadsByParent, currentUser.id, profilesMap]);
-
-  const persistTabOrder = (nextIds: string[]) => {
-    setCustomOrders((prev) => {
-      const updated = { ...prev, [filter]: nextIds };
-      saveChatOrders(mode, currentUser.id, updated);
-      return updated;
-    });
-  };
-
-  const resetTabOrder = () => {
-    setCustomOrders((prev) => {
-      const updated = { ...prev };
-      delete updated[filter];
-      saveChatOrders(mode, currentUser.id, updated);
-      return updated;
-    });
-    setDraggingConvId(null);
-    setDragOverConvId(null);
-  };
-
-  const moveConversationById = (fromId: string, toId: string) => {
-    if (fromId === toId) return;
-    // Always reorder across the full tab list so active search filters never drop hidden conversations
-    const ids = tabConversations.map((c) => c.id);
-    const fromIdx = ids.indexOf(fromId);
-    const toIdx = ids.indexOf(toId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const next = [...ids];
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    persistTabOrder(next);
-  };
-
-  const nudgeConversation = (convId: string, delta: -1 | 1) => {
-    const visibleIdx = filteredConversations.findIndex((c) => c.id === convId);
-    const neighbor = filteredConversations[visibleIdx + delta];
-    if (visibleIdx === -1 || !neighbor) return;
-    moveConversationById(convId, neighbor.id);
-  };
 
   const totalUnread = useMemo(() => {
     let sum = 0;
@@ -598,7 +468,7 @@ export function Sidebar({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => handleSelectFilter(tab.id)}
+                onClick={() => setFilter(tab.id)}
                 className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-medium transition-all whitespace-nowrap ${
                   active
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
@@ -611,106 +481,6 @@ export function Sidebar({
             );
           })}
         </div>
-
-        {/* Secondary Sort Filter: Timestamp vs Custom Arrangement (Conversation List) */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border border-black/[0.04] dark:border-white/[0.05]">
-            <button
-              type="button"
-              onClick={() => setActiveSortMode('timestamp')}
-              aria-pressed={!isCustomSortActive}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
-                !isCustomSortActive
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              title="Sort conversations by latest timestamp"
-            >
-              <Clock className="h-3 w-3" strokeWidth={1.9} />
-              <span>Timestamp</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSortMode('arranged')}
-              aria-pressed={isCustomSortActive}
-              className={`h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-all whitespace-nowrap ${
-                isCustomSortActive
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              title={`Use your custom arrangement for ${filter} conversations`}
-            >
-              <ListOrdered className="h-3 w-3" strokeWidth={1.9} />
-              <span>Arranged</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {isCustomSortActive && hasCustomOrderForTab && (
-              <button
-                type="button"
-                onClick={resetTabOrder}
-                className="h-6 px-1.5 rounded-md text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center gap-1 font-medium transition-colors"
-                title="Reset conversation arrangement to timestamp order"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (!isCustomSortActive) {
-                  setActiveSortMode('arranged');
-                  setReorderUnlocked(true);
-                } else {
-                  setReorderUnlocked((v) => !v);
-                }
-                setDraggingConvId(null);
-                setDragOverConvId(null);
-              }}
-              aria-pressed={isDragActive}
-              title={
-                isDragActive
-                  ? 'Lock conversation arrangement'
-                  : `Unlock to arrange ${filter} conversations`
-              }
-              aria-label={isDragActive ? 'Lock conversation arrangement' : 'Unlock to arrange conversations'}
-              className={`h-6 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-medium shrink-0 transition-colors ${
-                isDragActive
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
-                  : 'bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border-transparent dark:border-white/[0.07] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {isDragActive ? (
-                <>
-                  <LockOpen className="h-3 w-3" strokeWidth={1.9} />
-                  <span>Done</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="h-3 w-3" strokeWidth={1.9} />
-                  <span>Arrange</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {isDragActive ? (
-          <div className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)]/70 border border-[var(--accent-primary)]/20 flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-[var(--text-primary)] font-medium truncate">
-              Drag or use arrows to arrange <span className="capitalize">{filter}</span> conversations
-            </span>
-            <span className="text-[10px] text-[var(--text-secondary)] shrink-0">
-              Saved per tab
-            </span>
-          </div>
-        ) : isCustomSortActive && !hasCustomOrderForTab ? (
-          <div className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)]/80 border border-black/[0.04] dark:border-white/[0.05] text-[10.5px] text-[var(--text-secondary)]">
-            Using timestamp order until you click <span className="font-medium text-[var(--text-primary)]">Arrange</span> to set your order.
-          </div>
-        ) : null}
       </div>
 
       {showNotificationPrompt && onEnableSystemNotifications && (
@@ -750,7 +520,7 @@ export function Sidebar({
             <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
               {filter === 'all' && !search
                 ? 'No conversations yet'
-                : 'No conversations match this view'}
+                : 'No chats match this view'}
             </p>
             <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] leading-relaxed">
               {filter === 'all' && !search
@@ -768,7 +538,7 @@ export function Sidebar({
             )}
           </div>
         ) : (
-          filteredConversations.map((conv, convIndex) => {
+          filteredConversations.map((conv) => {
             const display = getConversationDisplay(conv, currentUser.id, profilesMap);
             const active = conv.id === activeConversationId;
             const unread = unreadByConv.get(conv.id) || 0;
@@ -777,8 +547,6 @@ export function Sidebar({
             const typing = typingByConversation.get(conv.id) || [];
             const lastByMe = conv.lastMessageSenderId === currentUser.id && Boolean(conv.lastMessageText);
             const snapStatus = snapStatusByConv.get(conv.id) || null;
-            const isDragging = draggingConvId === conv.id;
-            const isDragTarget = dragOverConvId === conv.id && draggingConvId && draggingConvId !== conv.id;
 
             const allChildThreads = threadsByParent.get(conv.id) || [];
             const isParentExpanded = expandedUnfollowed.has(conv.id);
@@ -806,37 +574,7 @@ export function Sidebar({
             return (
               <div
                 key={conv.id}
-                draggable={isDragActive}
-                onDragStart={(e) => {
-                  if (!isDragActive) return;
-                  setDraggingConvId(conv.id);
-                  e.dataTransfer.setData('text/plain', conv.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                }}
-                onDragOver={(e) => {
-                  if (!isDragActive || !draggingConvId || draggingConvId === conv.id) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  setDragOverConvId(conv.id);
-                }}
-                onDragLeave={() => {
-                  if (dragOverConvId === conv.id) setDragOverConvId(null);
-                }}
-                onDrop={(e) => {
-                  if (!isDragActive) return;
-                  e.preventDefault();
-                  const fromId = e.dataTransfer.getData('text/plain') || draggingConvId;
-                  if (fromId) moveConversationById(fromId, conv.id);
-                  setDraggingConvId(null);
-                  setDragOverConvId(null);
-                }}
-                onDragEnd={() => {
-                  setDraggingConvId(null);
-                  setDragOverConvId(null);
-                }}
-                className={`w-full rounded-xl transition-opacity ${isDragging ? 'opacity-45' : ''} ${
-                  isDragTarget ? 'ring-2 ring-[var(--accent-primary)]/60 bg-[var(--accent-soft)]/30' : ''
-                } ${isDragActive ? 'cursor-grab active:cursor-grabbing select-none' : ''}`}
+                className="w-full rounded-xl"
               >
                 {/* Parent Chat / Group Row (36px circular avatar + downward vertical spine) */}
                 <div
@@ -846,17 +584,7 @@ export function Sidebar({
                       : 'hover:bg-[var(--bg-elevated)] dark:hover:bg-white/[0.04]'
                   }`}
                 >
-                  {isDragActive && (
-                    <span
-                      className="mt-2.5 text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-                      aria-hidden="true"
-                      title="Drag to reorder"
-                    >
-                      <GripVertical className="h-4 w-4" />
-                    </span>
-                  )}
-
-                  {hasConnectorBranch && !isDragActive && (
+                  {hasConnectorBranch && (
                     <span
                       aria-hidden="true"
                       className="pointer-events-none absolute left-[28px] -translate-x-1/2 top-[44px] bottom-0 w-[1.5px] bg-[var(--thread-line)]"
@@ -866,36 +594,26 @@ export function Sidebar({
                   {isBotConversation(conv) ? (
                     <button
                       type="button"
-                      draggable={false}
-                      onClick={() => {
-                        if (isDragActive) return;
-                        onSelectConversation(conv.id);
-                      }}
+                      onClick={() => onSelectConversation(conv.id)}
                       aria-label={`Open AI bot ${display.title}`}
-                      className={`relative z-10 h-9 w-9 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/20 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95 ${isDragActive ? 'pointer-events-none' : ''}`}
+                      className="relative z-10 h-9 w-9 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/20 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
                     >
                       <Bot className="h-[17px] w-[17px]" strokeWidth={1.8} />
                     </button>
                   ) : isRssConversation(conv) ? (
                     <button
                       type="button"
-                      draggable={false}
-                      onClick={() => {
-                        if (isDragActive) return;
-                        onSelectConversation(conv.id);
-                      }}
+                      onClick={() => onSelectConversation(conv.id)}
                       aria-label={`Open RSS feed ${display.title}`}
-                      className={`relative z-10 h-9 w-9 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors active:scale-95 ${isDragActive ? 'pointer-events-none' : ''}`}
+                      className="relative z-10 h-9 w-9 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors active:scale-95"
                     >
                       <Rss className="h-[16px] w-[16px]" strokeWidth={1.8} />
                     </button>
                   ) : (
                     <button
                       type="button"
-                      draggable={false}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (isDragActive) return;
                         if (onSnapProfile) onSnapProfile(conv);
                         else onSelectConversation(conv.id);
                       }}
@@ -918,8 +636,6 @@ export function Sidebar({
                           : `Send Snap to ${display.title}`
                       }
                       className={`relative z-10 rounded-full shrink-0 transition-transform active:scale-95 ${
-                        isDragActive ? 'pointer-events-none' : ''
-                      } ${
                         snapStatus === 'unopened'
                           ? 'p-[2px] bg-gradient-to-tr from-[var(--accent-primary)] via-rose-500 to-amber-400'
                           : snapStatus === 'replay'
@@ -961,12 +677,8 @@ export function Sidebar({
 
                   <button
                     type="button"
-                    draggable={false}
-                    onClick={() => {
-                      if (isDragActive) return;
-                      onSelectConversation(conv.id);
-                    }}
-                    className={`flex-1 min-w-0 text-left pt-0.5 ${isDragActive ? 'pointer-events-none' : ''}`}
+                    onClick={() => onSelectConversation(conv.id)}
+                    className="flex-1 min-w-0 text-left pt-0.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 min-w-0">
@@ -999,7 +711,7 @@ export function Sidebar({
                             : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {formatSidebarTimestamp(getEffectiveTimestamp(conv).iso)}
+                        {formatSidebarTimestamp(conv.lastMessageAt || conv.createdAt)}
                       </span>
                     </div>
 
@@ -1058,36 +770,6 @@ export function Sidebar({
                     </div>
                   </button>
 
-                  {isDragActive && (
-                    <div className="flex flex-col gap-0.5 shrink-0 pt-0.5">
-                      <button
-                        type="button"
-                        draggable={false}
-                        disabled={convIndex === 0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          nudgeConversation(conv.id, -1);
-                        }}
-                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                        aria-label={`Move ${display.title} up`}
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        draggable={false}
-                        disabled={convIndex === filteredConversations.length - 1}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          nudgeConversation(conv.id, 1);
-                        }}
-                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                        aria-label={`Move ${display.title} down`}
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 {/* Nested Secondary Threads (curved L-shaped connector -> 24px circular avatar) */}

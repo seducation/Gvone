@@ -621,3 +621,59 @@ export function saveChatSortModes(
     // Ignore
   }
 }
+
+export function loadThreadOrders(mode: TransportMode, userId: string): Record<string, string[]> {
+  try {
+    const raw = localStorage.getItem(`relay_thread_order_v1_${mode}_${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, string[]>;
+    }
+  } catch {
+    // Ignore
+  }
+  return {};
+}
+
+export function saveThreadOrders(
+  mode: TransportMode,
+  userId: string,
+  orders: Record<string, string[]>
+): void {
+  try {
+    localStorage.setItem(`relay_thread_order_v1_${mode}_${userId}`, JSON.stringify(orders));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadThreadSortModes(
+  mode: TransportMode,
+  userId: string
+): Record<string, ChatSortMode> {
+  try {
+    const raw = localStorage.getItem(`relay_thread_sort_v1_${mode}_${userId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, ChatSortMode>;
+    }
+  } catch {
+    // Ignore
+  }
+  return {};
+}
+
+export function saveThreadSortModes(
+  mode: TransportMode,
+  userId: string,
+  sortModes: Record<string, ChatSortMode>
+): void {
+  try {
+    localStorage.setItem(`relay_thread_sort_v1_${mode}_${userId}`, JSON.stringify(sortModes));
+  } catch {
+    // Ignore
+  }
+}
+

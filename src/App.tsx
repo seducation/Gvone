@@ -103,9 +103,14 @@ import {
 } from './lib/notifications';
 import {
   loadCalendarEvents,
+  loadThreadOrders,
+  loadThreadSortModes,
   mergeDatabaseChanges,
   parseChecklistTasksFromMessage,
   saveCalendarEvents,
+  saveThreadOrders,
+  saveThreadSortModes,
+  type ChatSortMode,
 } from './lib/productivity';
 import { fetchRssFeed, type FetchedRssItem } from './lib/rssClient';
 import {
@@ -160,6 +165,8 @@ export default function App() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [threadsOpen, setThreadsOpen] = useState(false);
   const [followedThreadIds, setFollowedThreadIds] = useState<string[]>([]);
+  const [threadSortModes, setThreadSortModes] = useState<Record<string, ChatSortMode>>({});
+  const [threadOrders, setThreadOrders] = useState<Record<string, string[]>>({});
   const [profilePosts, setProfilePosts] = useState<ProfilePost[]>([]);
   const [activePostModalId, setActivePostModalId] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<UserStatus[]>([]);
@@ -1265,10 +1272,51 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) {
       setCalendarEvents([]);
+      setThreadSortModes({});
+      setThreadOrders({});
       return;
     }
     setCalendarEvents(loadCalendarEvents(mode, currentUser.id));
+    setThreadSortModes(loadThreadSortModes(mode, currentUser.id));
+    setThreadOrders(loadThreadOrders(mode, currentUser.id));
   }, [mode, currentUser?.id]);
+
+  const handleChangeThreadSortMode = useCallback(
+    (parentConversationId: string, nextMode: ChatSortMode) => {
+      if (!currentUser) return;
+      setThreadSortModes((prev) => {
+        const updated = { ...prev, [parentConversationId]: nextMode };
+        saveThreadSortModes(mode, currentUser.id, updated);
+        return updated;
+      });
+    },
+    [mode, currentUser]
+  );
+
+  const handleChangeThreadOrder = useCallback(
+    (parentConversationId: string, nextIds: string[]) => {
+      if (!currentUser) return;
+      setThreadOrders((prev) => {
+        const updated = { ...prev, [parentConversationId]: nextIds };
+        saveThreadOrders(mode, currentUser.id, updated);
+        return updated;
+      });
+    },
+    [mode, currentUser]
+  );
+
+  const handleResetThreadOrder = useCallback(
+    (parentConversationId: string) => {
+      if (!currentUser) return;
+      setThreadOrders((prev) => {
+        const updated = { ...prev };
+        delete updated[parentConversationId];
+        saveThreadOrders(mode, currentUser.id, updated);
+        return updated;
+      });
+    },
+    [mode, currentUser]
+  );
 
   const openTaskCount = useMemo(() => {
     let count = 0;
@@ -1634,6 +1682,8 @@ export default function App() {
     setInfoOpen(false);
     setThreadsOpen(false);
     setFollowedThreadIds([]);
+    setThreadSortModes({});
+    setThreadOrders({});
     setProfilePosts([]);
     setActivePostModalId(null);
     setStatuses([]);
@@ -3303,6 +3353,8 @@ export default function App() {
                   savedProfiles={savedProfiles}
                   switchingProfileId={switchingProfileId}
                   followedThreadIds={followedThreadSet}
+                  threadSortModes={threadSortModes}
+                  threadOrders={threadOrders}
                   onToggleFollowThread={handleToggleFollowThread}
                   onSelectConversation={(id) => {
                     setChatOriginTab(null);
@@ -3505,6 +3557,15 @@ export default function App() {
                   currentUserId={currentUser.id}
                   profilesMap={profilesMap}
                   followedThreadIds={followedThreadSet}
+                  sortMode={
+                    threadRootConversation ? threadSortModes[threadRootConversation.id] || 'timestamp' : 'timestamp'
+                  }
+                  customOrder={
+                    threadRootConversation ? threadOrders[threadRootConversation.id] : undefined
+                  }
+                  onChangeSortMode={handleChangeThreadSortMode}
+                  onChangeOrder={handleChangeThreadOrder}
+                  onResetOrder={handleResetThreadOrder}
                   onClose={() => setThreadsOpen(false)}
                   onSelectConversation={(id) => {
                     setActiveConversationId(id);
