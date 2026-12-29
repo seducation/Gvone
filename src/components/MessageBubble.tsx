@@ -14,6 +14,7 @@ import {
   FileText,
   Flame,
   Forward,
+  Link2,
   Lock,
   Maximize2,
   MessageSquare,
@@ -39,6 +40,7 @@ import {
   formatFileSize,
   formatTimeShort,
 } from '../lib/appwriteConfig';
+import { normalizeWikiTitle, splitByWikiLinks } from '../lib/wikiLinks';
 import type { ChatMessage, DatabaseMeta } from '../types/chat';
 import { Avatar } from './Avatar';
 import { DatabaseCard } from './DatabaseCard';
@@ -51,6 +53,51 @@ import {
   renderTextWithTimestamps,
   toHandle,
 } from './commentText';
+
+function renderMessageText(
+  text: string,
+  keyPrefix: string,
+  resolvedTitles?: Set<string>,
+  resolvedIds?: Set<string>,
+  onOpenWikiLink?: (target: { title: string; id?: string }) => void
+) {
+  if (!text.includes('[[')) {
+    return renderTextWithTimestamps(text, keyPrefix);
+  }
+  return splitByWikiLinks(text).map((seg, idx) => {
+    if (seg.type === 'text') {
+      return (
+        <span key={`${keyPrefix}-seg-${idx}`}>
+          {renderTextWithTimestamps(seg.value, `${keyPrefix}-seg-${idx}`)}
+        </span>
+      );
+    }
+    const { targetTitle, targetId, displayLabel } = seg.token;
+    const isResolved = Boolean(
+      (targetId && resolvedIds?.has(targetId)) ||
+        resolvedTitles?.has(normalizeWikiTitle(targetTitle))
+    );
+    return (
+      <button
+        key={`${keyPrefix}-wl-${idx}`}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenWikiLink?.({ title: targetTitle, id: targetId });
+        }}
+        title={isResolved ? `Open page "${targetTitle}"` : `Create page "${targetTitle}"`}
+        className={`inline-flex items-center gap-0.5 align-baseline font-medium transition-colors cursor-pointer ${
+          isResolved
+            ? 'text-[var(--accent-primary)] underline decoration-[var(--accent-primary)]/40 hover:decoration-[var(--accent-primary)] underline-offset-2'
+            : 'text-[var(--text-secondary)] border-b border-dashed border-[var(--border-subtle)] hover:text-[var(--accent-primary)] hover:border-[var(--accent-primary)]/60'
+        }`}
+      >
+        <FileText className="h-[11.5px] w-[11.5px] shrink-0 opacity-75 inline" strokeWidth={1.85} />
+        <span>{displayLabel}</span>
+      </button>
+    );
+  });
+}
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -82,6 +129,10 @@ interface MessageBubbleProps {
   onCallBack?: (callType: 'audio' | 'video') => void;
   onOpenPage?: (message: ChatMessage) => void;
   onForward?: (message: ChatMessage) => void;
+  wikiResolvedTitles?: Set<string>;
+  wikiResolvedIds?: Set<string>;
+  backlinkCount?: number;
+  onOpenWikiLink?: (target: { title: string; id?: string }) => void;
 }
 
 const ACTION_ROW_EMOJIS = new Set(['👍', '👎', '❤️']);
@@ -184,6 +235,10 @@ export function MessageBubble({
   onCallBack,
   onOpenPage,
   onForward,
+  wikiResolvedTitles,
+  wikiResolvedIds,
+  backlinkCount = 0,
+  onOpenWikiLink,
 }: MessageBubbleProps) {
   const [reactOpen, setReactOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -957,6 +1012,9 @@ export function MessageBubble({
                       <div className="w-full text-left space-y-2">
                         <NotionBlockRenderer
                           text={contentHeadingSplit.bodyText}
+                          resolvedTitles={wikiResolvedTitles}
+                          resolvedIds={wikiResolvedIds}
+                          onNavigateWikiLink={onOpenWikiLink}
                           onToggleChecklist={
                             onToggleChecklist
                               ? (lineIdx, checked) => {
@@ -978,7 +1036,13 @@ export function MessageBubble({
                     <div className="whitespace-pre-wrap break-words text-[var(--text-primary)] dark:text-[var(--text-primary)]">
                       {plainTrunc.isTruncated && !expanded ? (
                         <>
-                          {renderTextWithTimestamps(plainTrunc.truncated, `msg-${message.id}-t`)}
+                          {renderMessageText(
+                            plainTrunc.truncated,
+                            `msg-${message.id}-t`,
+                            wikiResolvedTitles,
+                            wikiResolvedIds,
+                            onOpenWikiLink
+                          )}
                           <button
                             type="button"
                             onClick={() => setExpanded(true)}
@@ -989,7 +1053,13 @@ export function MessageBubble({
                         </>
                       ) : (
                         <>
-                          {renderTextWithTimestamps(message.text, `msg-${message.id}-f`)}
+                          {renderMessageText(
+                            message.text,
+                            `msg-${message.id}-f`,
+                            wikiResolvedTitles,
+                            wikiResolvedIds,
+                            onOpenWikiLink
+                          )}
                           {plainTrunc.isTruncated && (
                             <button
                               type="button"
@@ -1166,10 +1236,22 @@ export function MessageBubble({
                   </div>
                 </div>
 
-                {/* Icon-only Content actions on the exact same line as Like */}
-                {isContentBlock && message.text && (
+                {/* Icon-only Content actions & quiet backlink counter on the exact same line as Like */}
+                {((isContentBlock && message.text) || backlinkCount > 0) && (
                   <div className="flex items-center gap-1 shrink-0">
-                    {onOpenPage && (
+                    {backlinkCount > 0 && onOpenPage && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPage(message)}
+                        aria-label={`${backlinkCount} backlink${backlinkCount === 1 ? '' : 's'}`}
+                        title={`Referenced by ${backlinkCount} page${backlinkCount === 1 ? '' : 's'}`}
+                        className="h-7 px-1.5 rounded-full inline-flex items-center gap-1 text-[11.5px] tabular-nums text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+                      >
+                        <Link2 className="h-[13.5px] w-[13.5px]" strokeWidth={1.75} />
+                        <span>{backlinkCount}</span>
+                      </button>
+                    )}
+                    {isContentBlock && message.text && onOpenPage && (
                       <button
                         type="button"
                         onClick={() => onOpenPage(message)}
@@ -1180,19 +1262,21 @@ export function MessageBubble({
                         <Maximize2 className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleCopyText}
-                      aria-label={copiedText ? 'Copied Markdown' : 'Copy Markdown'}
-                      title={copiedText ? 'Copied!' : 'Copy Markdown'}
-                      className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
-                    >
-                      {copiedText ? (
-                        <Check className="h-[14.5px] w-[14.5px] text-emerald-500 dark:text-emerald-400" strokeWidth={2} />
-                      ) : (
-                        <Copy className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
-                      )}
-                    </button>
+                    {isContentBlock && message.text && (
+                      <button
+                        type="button"
+                        onClick={handleCopyText}
+                        aria-label={copiedText ? 'Copied Markdown' : 'Copy Markdown'}
+                        title={copiedText ? 'Copied!' : 'Copy Markdown'}
+                        className="h-7 w-7 rounded-full inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+                      >
+                        {copiedText ? (
+                          <Check className="h-[14.5px] w-[14.5px] text-emerald-500 dark:text-emerald-400" strokeWidth={2} />
+                        ) : (
+                          <Copy className="h-[14.5px] w-[14.5px]" strokeWidth={1.7} />
+                        )}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

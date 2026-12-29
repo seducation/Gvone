@@ -1,7 +1,14 @@
 import { useState, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, Info } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, FileText, Info } from 'lucide-react';
+import { normalizeWikiTitle, splitByWikiLinks } from '../lib/wikiLinks';
 
-interface NotionBlockRendererProps {
+export interface WikiLinkRenderContext {
+  resolvedTitles?: Set<string>;
+  resolvedIds?: Set<string>;
+  onNavigateWikiLink?: (target: { title: string; id?: string }) => void;
+}
+
+interface NotionBlockRendererProps extends WikiLinkRenderContext {
   text: string;
   onToggleChecklist?: (lineIdx: number, checked: boolean) => void;
 }
@@ -16,58 +23,108 @@ export function toggleChecklistLine(text: string, lineIdx: number, checked: bool
   return lines.join('\n');
 }
 
-function renderInlineFormatting(text: string, keyPrefix: string): ReactNode[] {
+function renderInlineFormatting(
+  text: string,
+  keyPrefix: string,
+  wiki?: WikiLinkRenderContext
+): ReactNode[] {
+  const segments = splitByWikiLinks(text);
   const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|https?:\/\/[^\s<]+)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
   let partIdx = 0;
 
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+  for (const seg of segments) {
+    if (seg.type === 'link') {
+      const { targetTitle, targetId, displayLabel } = seg.token;
+      const isResolved = Boolean(
+        (targetId && wiki?.resolvedIds?.has(targetId)) ||
+          wiki?.resolvedTitles?.has(normalizeWikiTitle(targetTitle))
+      );
+      const key = `${keyPrefix}-wl-${partIdx++}`;
+      if (wiki?.onNavigateWikiLink) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              wiki.onNavigateWikiLink?.({ title: targetTitle, id: targetId });
+            }}
+            title={
+              isResolved
+                ? `Open page "${targetTitle}"`
+                : `Create page "${targetTitle}"`
+            }
+            className={`inline-flex items-center gap-0.5 align-baseline font-medium transition-colors cursor-pointer ${
+              isResolved
+                ? 'text-[var(--accent-primary)] underline decoration-[var(--accent-primary)]/40 hover:decoration-[var(--accent-primary)] underline-offset-2'
+                : 'text-[var(--text-secondary)] border-b border-dashed border-[var(--border-subtle)] hover:text-[var(--accent-primary)] hover:border-[var(--accent-primary)]/60'
+            }`}
+          >
+            <FileText className="h-[11.5px] w-[11.5px] shrink-0 opacity-75 inline" strokeWidth={1.85} />
+            <span>{displayLabel}</span>
+          </button>
+        );
+      } else {
+        nodes.push(
+          <span key={key} className="text-[var(--accent-primary)] font-medium">
+            {displayLabel}
+          </span>
+        );
+      }
+      continue;
     }
-    const token = match[0];
-    const key = `${keyPrefix}-${partIdx++}`;
-    if (token.startsWith('**') && token.endsWith('**')) {
-      nodes.push(
-        <strong key={key} className="font-semibold text-[var(--text-primary)]">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      nodes.push(
-        <em key={key} className="italic">
-          {token.slice(1, -1)}
-        </em>
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      nodes.push(
-        <code
-          key={key}
-          className="px-1.5 py-0.5 rounded-md bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[12.5px] text-[var(--text-primary)]"
-        >
-          {token.slice(1, -1)}
-        </code>
-      );
-    } else {
-      nodes.push(
-        <a
-          key={key}
-          href={token}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-[var(--accent-primary)] hover:underline break-all"
-        >
-          {token}
-        </a>
-      );
-    }
-    lastIndex = pattern.lastIndex;
-  }
 
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    const chunk = seg.value;
+    const pattern = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|https?:\/\/[^\s<]+)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = pattern.exec(chunk)) !== null) {
+      if (match.index > lastIndex) {
+        nodes.push(chunk.slice(lastIndex, match.index));
+      }
+      const token = match[0];
+      const key = `${keyPrefix}-${partIdx++}`;
+      if (token.startsWith('**') && token.endsWith('**')) {
+        nodes.push(
+          <strong key={key} className="font-semibold text-[var(--text-primary)]">
+            {token.slice(2, -2)}
+          </strong>
+        );
+      } else if (token.startsWith('*') && token.endsWith('*')) {
+        nodes.push(
+          <em key={key} className="italic">
+            {token.slice(1, -1)}
+          </em>
+        );
+      } else if (token.startsWith('`') && token.endsWith('`')) {
+        nodes.push(
+          <code
+            key={key}
+            className="px-1.5 py-0.5 rounded-md bg-black/[0.06] dark:bg-white/[0.1] font-mono text-[12.5px] text-[var(--text-primary)]"
+          >
+            {token.slice(1, -1)}
+          </code>
+        );
+      } else {
+        nodes.push(
+          <a
+            key={key}
+            href={token}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[var(--accent-primary)] hover:underline break-all"
+          >
+            {token}
+          </a>
+        );
+      }
+      lastIndex = pattern.lastIndex;
+    }
+
+    if (lastIndex < chunk.length) {
+      nodes.push(chunk.slice(lastIndex));
+    }
   }
   return nodes;
 }
@@ -99,7 +156,17 @@ function CodeBlock({ code }: { code: string }) {
   );
 }
 
-function ToggleBlock({ title, bodyLines, lineKey }: { title: string; bodyLines: string[]; lineKey: string }) {
+function ToggleBlock({
+  title,
+  bodyLines,
+  lineKey,
+  wiki,
+}: {
+  title: string;
+  bodyLines: string[];
+  lineKey: string;
+  wiki?: WikiLinkRenderContext;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-lg border border-black/[0.06] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.02] my-1">
@@ -113,12 +180,12 @@ function ToggleBlock({ title, bodyLines, lineKey }: { title: string; bodyLines: 
         ) : (
           <ChevronRight className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0" />
         )}
-        <span className="min-w-0 flex-1">{renderInlineFormatting(title, `${lineKey}-t`)}</span>
+        <span className="min-w-0 flex-1">{renderInlineFormatting(title, `${lineKey}-t`, wiki)}</span>
       </button>
       {open && bodyLines.length > 0 && (
         <div className="px-6 pb-2.5 pt-0.5 space-y-1 text-[13px] text-[var(--text-secondary)] whitespace-pre-wrap break-words">
           {bodyLines.map((bLine, i) => (
-            <div key={`${lineKey}-b-${i}`}>{renderInlineFormatting(bLine, `${lineKey}-b-${i}`)}</div>
+            <div key={`${lineKey}-b-${i}`}>{renderInlineFormatting(bLine, `${lineKey}-b-${i}`, wiki)}</div>
           ))}
         </div>
       )}
@@ -126,7 +193,14 @@ function ToggleBlock({ title, bodyLines, lineKey }: { title: string; bodyLines: 
   );
 }
 
-export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRendererProps) {
+export function NotionBlockRenderer({
+  text,
+  onToggleChecklist,
+  resolvedTitles,
+  resolvedIds,
+  onNavigateWikiLink,
+}: NotionBlockRendererProps) {
+  const wiki: WikiLinkRenderContext = { resolvedTitles, resolvedIds, onNavigateWikiLink };
   const lines = text.split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -167,7 +241,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
           key={`h1-${i}`}
           className="font-display text-[17px] font-bold tracking-tight text-[var(--text-primary)] pt-1 leading-snug"
         >
-          {renderInlineFormatting(rawLine.slice(2), `h1-${i}`)}
+          {renderInlineFormatting(rawLine.slice(2), `h1-${i}`, wiki)}
         </h3>
       );
       i += 1;
@@ -181,7 +255,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
           key={`h2-${i}`}
           className="font-display text-[15px] font-semibold tracking-tight text-[var(--text-primary)] pt-0.5 leading-snug"
         >
-          {renderInlineFormatting(rawLine.slice(3), `h2-${i}`)}
+          {renderInlineFormatting(rawLine.slice(3), `h2-${i}`, wiki)}
         </h4>
       );
       i += 1;
@@ -197,7 +271,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
         >
           <Info className="h-4 w-4 text-[var(--accent-primary)] shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1 break-words">
-            {renderInlineFormatting(rawLine.slice(2), `callout-${i}`)}
+            {renderInlineFormatting(rawLine.slice(2), `callout-${i}`, wiki)}
           </div>
         </div>
       );
@@ -221,6 +295,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
           title={title}
           bodyLines={bodyLines}
           lineKey={`toggle-${startIdx}`}
+          wiki={wiki}
         />
       );
       continue;
@@ -253,7 +328,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
                 : 'text-[var(--text-primary)]'
             }`}
           >
-            {renderInlineFormatting(content, `todo-${lineIndex}`)}
+            {renderInlineFormatting(content, `todo-${lineIndex}`, wiki)}
           </span>
         </label>
       );
@@ -268,7 +343,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
         <div key={`ul-${i}`} className="flex items-start gap-2 pl-1 text-[13.5px] leading-relaxed">
           <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[var(--text-secondary)] shrink-0" />
           <span className="min-w-0 flex-1 break-words text-[var(--text-primary)]">
-            {renderInlineFormatting(bulletMatch[1], `ul-${i}`)}
+            {renderInlineFormatting(bulletMatch[1], `ul-${i}`, wiki)}
           </span>
         </div>
       );
@@ -285,7 +360,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
             {numMatch[1]}.
           </span>
           <span className="min-w-0 flex-1 break-words text-[var(--text-primary)]">
-            {renderInlineFormatting(numMatch[2], `ol-${i}`)}
+            {renderInlineFormatting(numMatch[2], `ol-${i}`, wiki)}
           </span>
         </div>
       );
@@ -303,7 +378,7 @@ export function NotionBlockRenderer({ text, onToggleChecklist }: NotionBlockRend
     // Default paragraph line
     blocks.push(
       <p key={`p-${i}`} className="text-[13.5px] leading-relaxed text-[var(--text-primary)] break-words">
-        {renderInlineFormatting(rawLine, `p-${i}`)}
+        {renderInlineFormatting(rawLine, `p-${i}`, wiki)}
       </p>
     );
     i += 1;

@@ -11,6 +11,7 @@ import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNa
 import {
   ArrowDown,
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
@@ -46,7 +47,7 @@ import {
 import type { ChatConversation, ChatMessage, ChatUser, DatabaseMeta, McpToolSummary, TypingState } from '../types/chat';
 import { Avatar } from './Avatar';
 import { MessageBubble } from './MessageBubble';
-import { MessageComposer, type ComposerEntryKind, type ComposerMode } from './MessageComposer';
+import { MessageComposer, type ComposerEntryKind, type ComposerMode, type WikiLinkOption } from './MessageComposer';
 
 interface ChatThreadProps {
   conversation: ChatConversation | null;
@@ -111,6 +112,13 @@ interface ChatThreadProps {
   onOpenScheduleModal?: (draftText: string) => void;
   scheduledCountInChat?: number;
   onForwardMessage?: (message: ChatMessage) => void;
+  wikiOpen?: boolean;
+  onToggleWiki?: () => void;
+  wikiResolvedTitles?: Set<string>;
+  wikiResolvedIds?: Set<string>;
+  backlinkCountsByMessageId?: Map<string, number>;
+  wikiLinkOptions?: WikiLinkOption[];
+  onOpenWikiLink?: (target: { title: string; id?: string }) => void;
 }
 
 export function ChatThread({
@@ -170,6 +178,13 @@ export function ChatThread({
   onOpenScheduleModal,
   scheduledCountInChat = 0,
   onForwardMessage,
+  wikiOpen = false,
+  onToggleWiki,
+  wikiResolvedTitles,
+  wikiResolvedIds,
+  backlinkCountsByMessageId,
+  wikiLinkOptions,
+  onOpenWikiLink,
 }: ChatThreadProps) {
   const [subjectDraft, setSubjectDraft] = useState('');
   const [contentDraft, setContentDraft] = useState('');
@@ -825,6 +840,29 @@ export function ChatThread({
                 </button>
               </>
             )}
+
+            {onToggleWiki && (
+              <>
+                <span
+                  className="h-4 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0"
+                  aria-hidden="true"
+                />
+                <button
+                  type="button"
+                  onClick={onToggleWiki}
+                  className={`h-8 w-8 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                    wikiOpen
+                      ? 'bg-[#dbe7fd] text-[#2b5fb8] dark:bg-[#323941] dark:text-[#5C8CE6]'
+                      : 'text-[#0f0f0f] hover:bg-black/[0.07] dark:text-white dark:hover:bg-white/[0.08]'
+                  }`}
+                  title="Wiki tree"
+                  aria-label="Toggle wiki tree"
+                  aria-pressed={wikiOpen}
+                >
+                  <BookOpen className="h-[16px] w-[16px]" strokeWidth={1.85} />
+                </button>
+              </>
+            )}
           </div>
 
           <div className="h-9 rounded-full bg-black/[0.07] dark:bg-[#262626] p-0.5 inline-flex items-center gap-0.5">
@@ -1315,6 +1353,10 @@ export function ChatThread({
                     onOpenPage={onOpenPage}
                     onForward={onForwardMessage}
                     onCallBack={!isRss && !isBot && onStartCall ? (callType) => onStartCall(callType) : undefined}
+                    wikiResolvedTitles={wikiResolvedTitles}
+                    wikiResolvedIds={wikiResolvedIds}
+                    backlinkCount={backlinkCountsByMessageId?.get(msg.id) || 0}
+                    onOpenWikiLink={onOpenWikiLink}
                   />
                 </div>
               );
@@ -1557,6 +1599,7 @@ export function ChatThread({
             scheduledCount={scheduledCountInChat}
             onStartCall={!isRss && !isBot ? onStartCall : undefined}
             callBusy={callBusy}
+            wikiLinkOptions={wikiLinkOptions}
           />
         </div>
       </div>

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import express from 'express';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { WebSocket, WebSocketServer } from 'ws';
 
 dotenv.config();
@@ -3489,7 +3489,7 @@ async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

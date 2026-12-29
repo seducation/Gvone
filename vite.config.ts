@@ -54,6 +54,7 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['./sw-notifications.js'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: 'index.html',
           runtimeCaching: [
@@ -123,6 +124,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Allow AI Studio preview and Cloud Run proxy hosts.
+      allowedHosts: true as const,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

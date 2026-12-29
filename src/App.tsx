@@ -33,8 +33,24 @@ import { StatusComposerModal } from './components/StatusComposerModal';
 import { StatusViewerModal, type StatusAuthorGroup } from './components/StatusViewerModal';
 import { ThreadsDrawer } from './components/ThreadsDrawer';
 import { ThreadsView } from './components/ThreadsView';
+import { WikiTreeDrawer } from './components/WikiTreeDrawer';
 import { WorkspaceHubModal } from './components/WorkspaceHubModal';
 import { createAppwriteAdapter } from './lib/appwriteAdapter';
+import {
+  buildPageExcerpt,
+  buildWikiIndex,
+  loadWikiStore,
+  msgPageId,
+  parseWikiLinks,
+  resolveWikiLink,
+  saveWikiStore,
+  stripWikiPrefix,
+  wikiPageId,
+  wouldCreateCycle,
+  type CustomWikiPage,
+  type WikiPageRecord,
+  type WikiStoreState,
+} from './lib/wikiLinks';
 import {
   getBotConfig,
   getConversationDisplay,
@@ -153,6 +169,13 @@ export default function App() {
   const [pollModalOpen, setPollModalOpen] = useState(false);
   const [databaseModalOpen, setDatabaseModalOpen] = useState(false);
   const [sidePeekMessageId, setSidePeekMessageId] = useState<string | null>(null);
+  const [sidePeekWikiPageId, setSidePeekWikiPageId] = useState<string | null>(null);
+  const [wikiOpen, setWikiOpen] = useState(false);
+  const [wikiStore, setWikiStore] = useState<WikiStoreState>(() => ({
+    customPages: [],
+    parentByPageId: {},
+    promotedMessageIds: [],
+  }));
   const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
   const [calendarEventModal, setCalendarEventModal] = useState<{
     open: boolean;
@@ -1260,14 +1283,42 @@ export default function App() {
     return count;
   }, [messages]);
 
+  // Load workspace-scoped wiki metadata whenever currentUser changes
+  useEffect(() => {
+    setWikiStore(loadWikiStore(currentUser?.id));
+  }, [currentUser?.id]);
+
+  const updateWikiStore = useCallback(
+    (updater: (prev: WikiStoreState) => WikiStoreState) => {
+      setWikiStore((prev) => {
+        const next = updater(prev);
+        saveWikiStore(currentUser?.id, next);
+        return next;
+      });
+    },
+    [currentUser?.id]
+  );
+
+  const wikiIndex = useMemo(
+    () => buildWikiIndex(messages, conversations, wikiStore),
+    [messages, conversations, wikiStore]
+  );
+
   const sidePeekMessage = useMemo(
     () => (sidePeekMessageId ? messages.find((m) => m.id === sidePeekMessageId) || null : null),
     [messages, sidePeekMessageId]
   );
 
+  const activeSidePeekWikiPage = useMemo(() => {
+    if (sidePeekWikiPageId) return wikiIndex.pagesById.get(sidePeekWikiPageId) || null;
+    if (sidePeekMessageId) return wikiIndex.pagesById.get(msgPageId(sidePeekMessageId)) || null;
+    return null;
+  }, [sidePeekWikiPageId, sidePeekMessageId, wikiIndex.pagesById]);
+
   const sidePeekMembers = useMemo(() => {
-    if (!sidePeekMessage) return [];
-    const conv = conversations.find((c) => c.id === sidePeekMessage.conversationId);
+    const targetMsg = sidePeekMessage || activeSidePeekWikiPage?.rawMessage || null;
+    if (!targetMsg) return [];
+    const conv = conversations.find((c) => c.id === targetMsg.conversationId);
     if (!conv) return currentUser ? [currentUser] : [];
     const list: ChatUser[] = [];
     const seen = new Set<string>();
@@ -1278,7 +1329,155 @@ export default function App() {
       if (user) list.push(user);
     }
     return list;
-  }, [sidePeekMessage, conversations, profilesMap, currentUser]);
+  }, [sidePeekMessage, activeSidePeekWikiPage, conversations, profilesMap, currentUser]);
+
+  const handleCreateWikiPage = useCallback(
+    (title: string, parentId: string | null): WikiPageRecord => {
+      const rawId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID().slice(0, 12)
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      const now = new Date().toISOString();
+      const authorId = currentUser?.id || 'local';
+      const authorName = currentUser?.name || 'You';
+      const customPage: CustomWikiPage = {
+        id: rawId,
+        title: title.trim() || 'Untitled page',
+        content: `# ${title.trim() || 'Untitled page'}\n\n`,
+        parentId,
+        conversationId: activeConversationId || undefined,
+        authorId,
+        authorName,
+        createdAt: now,
+        updatedAt: now,
+      };
+      updateWikiStore((prev) => ({
+        ...prev,
+        customPages: [customPage, ...prev.customPages],
+      }));
+      const convTitle = activeConversationId
+        ? conversations.find((c) => c.id === activeConversationId)?.title
+        : undefined;
+      return {
+        id: wikiPageId(rawId),
+        source: 'wiki',
+        title: customPage.title,
+        content: customPage.content,
+        excerpt: buildPageExcerpt(customPage.content),
+        parentId,
+        conversationId: customPage.conversationId,
+        conversationTitle: convTitle,
+        authorId,
+        authorName,
+        createdAt: now,
+        updatedAt: now,
+        outgoingLinks: parseWikiLinks(customPage.content),
+        backlinks: [],
+        childrenIds: [],
+      };
+    },
+    [currentUser?.id, currentUser?.name, activeConversationId, conversations, updateWikiStore]
+  );
+
+  const handleOpenWikiPage = useCallback((page: WikiPageRecord) => {
+    if (page.source === 'message' && page.messageId) {
+      setSidePeekWikiPageId(null);
+      setSidePeekMessageId(page.messageId);
+    } else {
+      setSidePeekMessageId(null);
+      setSidePeekWikiPageId(page.id);
+    }
+  }, []);
+
+  const handleOpenWikiLink = useCallback(
+    (target: { title: string; id?: string }) => {
+      const existing = resolveWikiLink(wikiIndex, target);
+      if (existing) {
+        handleOpenWikiPage(existing);
+        return;
+      }
+      const created = handleCreateWikiPage(target.title, null);
+      setSidePeekMessageId(null);
+      setSidePeekWikiPageId(created.id);
+      showToast(`Created page "${created.title}".`);
+    },
+    [wikiIndex, handleOpenWikiPage, handleCreateWikiPage, showToast]
+  );
+
+  const handleOpenMessageAsPage = useCallback(
+    (msg: ChatMessage) => {
+      const canonicalId = msgPageId(msg.id);
+      if (!wikiIndex.pagesById.has(canonicalId)) {
+        updateWikiStore((prev) =>
+          prev.promotedMessageIds.includes(msg.id)
+            ? prev
+            : { ...prev, promotedMessageIds: [...prev.promotedMessageIds, msg.id] }
+        );
+      }
+      setSidePeekWikiPageId(null);
+      setSidePeekMessageId(msg.id);
+    },
+    [wikiIndex.pagesById, updateWikiStore]
+  );
+
+  const handleMoveWikiPage = useCallback(
+    (pageId: string, newParentId: string | null) => {
+      if (wouldCreateCycle(pageId, newParentId, wikiIndex.pagesById)) {
+        showToast('Cannot move a page inside itself or one of its sub-pages.');
+        return;
+      }
+      updateWikiStore((prev) => ({
+        ...prev,
+        parentByPageId: { ...prev.parentByPageId, [pageId]: newParentId },
+        customPages: pageId.startsWith('wiki:')
+          ? prev.customPages.map((cp) =>
+              wikiPageId(cp.id) === pageId ? { ...cp, parentId: newParentId } : cp
+            )
+          : prev.customPages,
+      }));
+    },
+    [wikiIndex.pagesById, updateWikiStore, showToast]
+  );
+
+  const handleSaveWikiPage = useCallback(
+    async (page: WikiPageRecord, nextTitle: string, nextContent: string) => {
+      const rawId = stripWikiPrefix(page.id);
+      const now = new Date().toISOString();
+      updateWikiStore((prev) => ({
+        ...prev,
+        customPages: prev.customPages.map((cp) =>
+          cp.id === rawId
+            ? { ...cp, title: nextTitle.trim() || cp.title, content: nextContent, updatedAt: now }
+            : cp
+        ),
+      }));
+    },
+    [updateWikiStore]
+  );
+
+  const handleDeleteWikiPage = useCallback(
+    (pageId: string) => {
+      const rawId = stripWikiPrefix(pageId);
+      updateWikiStore((prev) => {
+        const nextParents: Record<string, string | null> = {};
+        for (const [k, v] of Object.entries(prev.parentByPageId)) {
+          if (k === pageId) continue;
+          nextParents[k] = v === pageId ? null : v;
+        }
+        return {
+          ...prev,
+          customPages: prev.customPages
+            .filter((cp) => cp.id !== rawId)
+            .map((cp) => (cp.parentId === pageId ? { ...cp, parentId: null } : cp)),
+          parentByPageId: nextParents,
+        };
+      });
+      if (sidePeekWikiPageId === pageId) {
+        setSidePeekWikiPageId(null);
+      }
+    },
+    [updateWikiStore, sidePeekWikiPageId]
+  );
 
   const activeHeaderSnapStatus = useMemo<'unopened' | 'replay' | 'sent' | null>(() => {
     if (!activeConversationId || !currentUser) return null;
@@ -2821,9 +3020,18 @@ export default function App() {
     BACK_PRIORITY.INFO_DRAWER
   );
   useRegisterBackHandler(
+    'wiki-drawer',
+    hasUser && wikiOpen,
+    () => setWikiOpen(false),
+    BACK_PRIORITY.INFO_DRAWER
+  );
+  useRegisterBackHandler(
     'side-peek',
-    hasUser && Boolean(sidePeekMessageId),
-    () => setSidePeekMessageId(null),
+    hasUser && Boolean(sidePeekMessageId || sidePeekWikiPageId),
+    () => {
+      setSidePeekMessageId(null);
+      setSidePeekWikiPageId(null);
+    },
     BACK_PRIORITY.SIDE_PEEK
   );
   useRegisterBackHandler(
@@ -3166,12 +3374,25 @@ export default function App() {
                   onOpenNewChat={() => setNewChatOpen(true)}
                   onToggleInfo={() => {
                     setThreadsOpen(false);
+                    setWikiOpen(false);
                     setInfoOpen((v) => !v);
                   }}
                   onToggleThreads={() => {
                     setInfoOpen(false);
+                    setWikiOpen(false);
                     setThreadsOpen((v) => !v);
                   }}
+                  onToggleWiki={() => {
+                    setInfoOpen(false);
+                    setThreadsOpen(false);
+                    setWikiOpen((v) => !v);
+                  }}
+                  wikiOpen={wikiOpen}
+                  wikiResolvedTitles={wikiIndex.resolvedTitles}
+                  wikiResolvedIds={wikiIndex.resolvedIds}
+                  backlinkCountsByMessageId={wikiIndex.backlinkCountsByMessageId}
+                  wikiLinkOptions={wikiIndex.autocompleteOptions}
+                  onOpenWikiLink={handleOpenWikiLink}
                   onOpenThread={(threadId) => {
                     setActiveConversationId(threadId);
                     setInfoOpen(false);
@@ -3262,7 +3483,7 @@ export default function App() {
                   onToggleChecklist={handleToggleChecklist}
                   onStartCall={(callType) => handleStartCall(activeConversation, callType)}
                   callBusy={rtcCall.phase !== 'idle'}
-                  onOpenPage={(msg) => setSidePeekMessageId(msg.id)}
+                  onOpenPage={handleOpenMessageAsPage}
                   onOpenScheduleModal={(draftText) => {
                     if (!adapterRef.current?.createScheduledMessage) {
                       showToast('Scheduled messages are available in Gvone local server mode.');
@@ -3291,6 +3512,15 @@ export default function App() {
                   }}
                   onCreateThread={handleCreateThread}
                   onToggleFollowThread={handleToggleFollowThread}
+                />
+
+                <WikiTreeDrawer
+                  open={wikiOpen}
+                  wikiIndex={wikiIndex}
+                  activePageId={activeSidePeekWikiPage?.id || null}
+                  onClose={() => setWikiOpen(false)}
+                  onOpenPage={handleOpenWikiPage}
+                  onCreatePage={handleCreateWikiPage}
                 />
 
                 <InfoDrawer
@@ -3485,10 +3715,15 @@ export default function App() {
 
       <NotionSidePeekDrawer
         message={sidePeekMessage}
+        wikiPage={activeSidePeekWikiPage}
+        wikiIndex={wikiIndex}
         currentUserId={currentUser?.id}
         members={sidePeekMembers}
         canEditDoc={Boolean(sidePeekMessage && currentUser && sidePeekMessage.senderId === currentUser.id)}
-        onClose={() => setSidePeekMessageId(null)}
+        onClose={() => {
+          setSidePeekMessageId(null);
+          setSidePeekWikiPageId(null);
+        }}
         onUpdateDatabase={(messageId, nextDb) => {
           handleUpdateDatabase(messageId, nextDb).catch(() => {});
         }}
@@ -3496,8 +3731,15 @@ export default function App() {
           handleToggleChecklist(messageId, nextText).catch(() => {});
         }}
         onSaveDocText={handleSaveDocText}
+        onSaveWikiPage={handleSaveWikiPage}
+        onDeleteWikiPage={handleDeleteWikiPage}
+        onOpenWikiPage={handleOpenWikiPage}
+        onNavigateWikiLink={handleOpenWikiLink}
+        onCreateSubPage={(title, parentId) => handleCreateWikiPage(title, parentId)}
+        onMovePage={handleMoveWikiPage}
         onJumpToMessage={(convId, msgId) => {
           setSidePeekMessageId(null);
+          setSidePeekWikiPageId(null);
           handleJumpToMessage(convId, msgId);
         }}
       />

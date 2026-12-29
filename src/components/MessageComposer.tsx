@@ -16,6 +16,7 @@ import {
   Heading2,
   Info,
   KeyRound,
+  Link2,
   List,
   ListOrdered,
   Loader2,
@@ -33,10 +34,17 @@ import {
 } from 'lucide-react';
 import { formatDuration } from '../lib/appwriteConfig';
 import { DOC_TEMPLATES } from '../lib/productivity';
+import { detectWikiLinkQuery } from '../lib/wikiLinks';
 import { EmojiPicker } from './EmojiPicker';
 
 export type ComposerMode = 'default' | 'keep' | 'ephemeral';
 export type ComposerEntryKind = 'subject' | 'content';
+
+export interface WikiLinkOption {
+  id: string;
+  title: string;
+  subtitle?: string;
+}
 
 interface MessageComposerProps {
   draft: string;
@@ -72,6 +80,7 @@ interface MessageComposerProps {
   scheduledCount?: number;
   onStartCall?: (callType: 'audio' | 'video') => void;
   callBusy?: boolean;
+  wikiLinkOptions?: WikiLinkOption[];
 }
 
 const MODE_LABELS: Record<ComposerMode, string> = {
@@ -141,6 +150,7 @@ export function MessageComposer({
   scheduledCount = 0,
   onStartCall,
   callBusy = false,
+  wikiLinkOptions = [],
 }: MessageComposerProps) {
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
@@ -148,6 +158,9 @@ export function MessageComposer({
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
+  const [cursorPos, setCursorPos] = useState(0);
+  const [wikiActiveIdx, setWikiActiveIdx] = useState(0);
+  const [wikiDismissedAt, setWikiDismissedAt] = useState<number | null>(null);
   const [internalEntryKind, setInternalEntryKind] = useState<ComposerEntryKind>('subject');
 
   const plusContainerRef = useRef<HTMLDivElement>(null);
@@ -184,6 +197,65 @@ export function MessageComposer({
             cmd.id.includes(slashQuery))
       )
     : [];
+
+  const wikiQuery = detectWikiLinkQuery(draft, cursorPos);
+  const showWikiMenu = Boolean(
+    isFocused &&
+      !recording &&
+      wikiQuery &&
+      wikiDismissedAt !== wikiQuery.start
+  );
+  const wikiQLower = (wikiQuery?.query || '').trim().toLowerCase();
+  const matchedWikiPages = showWikiMenu
+    ? wikiLinkOptions
+        .filter((opt) => !wikiQLower || opt.title.toLowerCase().includes(wikiQLower))
+        .slice(0, 6)
+    : [];
+  const exactWikiMatch =
+    wikiQLower.length > 0 &&
+    wikiLinkOptions.some((opt) => opt.title.trim().toLowerCase() === wikiQLower);
+  const wikiSuggestions: { key: string; title: string; subtitle?: string; isNew?: boolean }[] =
+    showWikiMenu
+      ? [
+          ...matchedWikiPages.map((opt) => ({
+            key: opt.id,
+            title: opt.title,
+            subtitle: opt.subtitle,
+          })),
+          ...(wikiQLower && !exactWikiMatch
+            ? [
+                {
+                  key: '__new__',
+                  title: wikiQuery!.query.trim(),
+                  subtitle: 'Create new page link',
+                  isNew: true,
+                },
+              ]
+            : []),
+        ]
+      : [];
+
+  useEffect(() => {
+    setWikiActiveIdx(0);
+  }, [wikiQuery?.query, wikiQuery?.start]);
+
+  const insertWikiLink = (title: string) => {
+    if (!wikiQuery) return;
+    const inserted = `[[${title.trim()}]] `;
+    const nextDraft =
+      draft.slice(0, wikiQuery.start) + inserted + draft.slice(wikiQuery.end);
+    const nextCursor = wikiQuery.start + inserted.length;
+    onDraftChange(nextDraft);
+    setCursorPos(nextCursor);
+    setWikiDismissedAt(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
 
   useEffect(() => {
     if (!lastLine.includes('/')) {
@@ -283,13 +355,34 @@ export function MessageComposer({
   };
 
   const handleComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (showWikiMenu && wikiSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setWikiActiveIdx((i) => (i + 1) % wikiSuggestions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setWikiActiveIdx((i) => (i - 1 + wikiSuggestions.length) % wikiSuggestions.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen = wikiSuggestions[wikiActiveIdx % wikiSuggestions.length];
+        if (chosen) insertWikiLink(chosen.title);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setWikiDismissedAt(wikiQuery ? wikiQuery.start : null);
+        return;
+      }
+    }
     if (showSlashMenu && e.key === 'Escape') {
       e.preventDefault();
       setSlashDismissed(true);
       return;
     }
-    // In Content mode, let Enter insert a new line when typing multi-line Notion blocks if user is on a heading/list?
-    // Keep Shift+Enter for newline everywhere, and Enter to send (consistent with chat expectations).
     onKeyDown(e);
   };
 
@@ -336,6 +429,56 @@ export function MessageComposer({
               <span className="text-[11px] text-[var(--text-secondary)]">{cmd.hint}</span>
             </button>
           ))}
+        </div>
+      )}
+
+      {/* [[ Wiki Page Link Autocomplete Popover */}
+      {showWikiMenu && wikiSuggestions.length > 0 && (
+        <div
+          role="listbox"
+          aria-label="Link to wiki page"
+          className="pointer-events-auto panel-enter absolute bottom-full left-3 sm:left-4 right-3 sm:right-auto sm:min-w-[272px] sm:max-w-[360px] mb-2 z-30 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_14px_34px_rgba(0,0,0,0.35)] py-1.5 overflow-hidden"
+        >
+          <div className="px-3 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+            Link to page
+          </div>
+          {wikiSuggestions.map((item, idx) => {
+            const active = idx === wikiActiveIdx % wikiSuggestions.length;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  insertWikiLink(item.title);
+                }}
+                onMouseEnter={() => setWikiActiveIdx(idx)}
+                className={`w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                }`}
+              >
+                {item.isNew ? (
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium truncate">
+                    {item.isNew ? `Link "${item.title}"` : item.title}
+                  </div>
+                  {item.subtitle && (
+                    <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                      {item.subtitle}
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -463,6 +606,31 @@ export function MessageComposer({
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = textareaRef.current;
+                    const start = el?.selectionStart ?? draft.length;
+                    const end = el?.selectionEnd ?? start;
+                    const next = draft.slice(0, start) + '[[' + draft.slice(end);
+                    const nextPos = start + 2;
+                    onDraftChange(next);
+                    setCursorPos(nextPos);
+                    setWikiDismissedAt(null);
+                    setIsFocused(true);
+                    requestAnimationFrame(() => {
+                      if (el) {
+                        el.focus();
+                        el.setSelectionRange(nextPos, nextPos);
+                      }
+                    });
+                  }}
+                  className="h-7 px-2 rounded-md text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1 text-[11.5px] font-medium shrink-0"
+                  title="Link page ([[Page Title]])"
+                  aria-label="Insert page link"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                </button>
                 <span className="h-4 w-px bg-[var(--border-subtle)] mx-1 shrink-0" aria-hidden="true" />
                 <div ref={templateContainerRef} className="relative shrink-0">
                   <button
@@ -521,9 +689,20 @@ export function MessageComposer({
                 ref={textareaRef}
                 rows={isContentMode ? 2 : 1}
                 value={draft}
-                onChange={(e) => onDraftChange(e.target.value)}
+                onChange={(e) => {
+                  onDraftChange(e.target.value);
+                  setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                  if (wikiDismissedAt !== null && !e.target.value.includes('[[')) {
+                    setWikiDismissedAt(null);
+                  }
+                }}
+                onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? draft.length)}
+                onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? draft.length)}
                 onKeyDown={handleComposerKeyDown}
-                onFocus={() => setIsFocused(true)}
+                onFocus={(e) => {
+                  setIsFocused(true);
+                  setCursorPos(e.currentTarget.selectionStart ?? draft.length);
+                }}
                 onBlur={() => setIsFocused(false)}
                 placeholder={resolvedPlaceholder}
                 className={`w-full min-h-[26px] resize-none bg-transparent pl-[4px] text-[14px] leading-[1.45] text-[var(--text-primary)] placeholder-[var(--text-muted)] caret-[#3B82F6] outline-none relay-scroll ${
