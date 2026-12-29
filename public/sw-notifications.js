@@ -21,6 +21,7 @@ self.addEventListener('push', (event) => {
   const callerId = payload.callerId || '';
   const callerName = payload.callerName || '';
   const isGroup = Boolean(payload.isGroup);
+  const imageUrl = typeof payload.image === 'string' && /^https?:\/\//i.test(payload.image) ? payload.image : undefined;
   const tag =
     payload.tag ||
     (callId
@@ -45,7 +46,7 @@ self.addEventListener('push', (event) => {
     const callOptions = {
       body: payload.body || (callType === 'video' ? 'Incoming video call' : 'Incoming voice call'),
       icon: payload.icon || './pwa-192x192.png',
-      badge: './pwa-192x192.png',
+      badge: './ic_stat_gvone.png',
       tag,
       renotify: true,
       requireInteraction: true,
@@ -93,7 +94,7 @@ self.addEventListener('push', (event) => {
     const missedOptions = {
       body: payload.body || 'Missed call',
       icon: payload.icon || './pwa-192x192.png',
-      badge: './pwa-192x192.png',
+      badge: './ic_stat_gvone.png',
       tag,
       renotify: true,
       silent: false,
@@ -118,12 +119,27 @@ self.addEventListener('push', (event) => {
   const options = {
     body: payload.body || 'New message',
     icon: payload.icon || './pwa-192x192.png',
-    badge: './pwa-192x192.png',
+    badge: './ic_stat_gvone.png',
+    ...(imageUrl ? { image: imageUrl } : {}),
     tag,
     renotify: true,
-    silent: false,
-    vibrate: [150, 75, 150],
+    silent: Boolean(payload.quiet),
+    vibrate: payload.quiet ? undefined : [150, 75, 150],
     timestamp: payload.timestamp || Date.now(),
+    actions: conversationId
+      ? [
+          {
+            action: 'reply',
+            title: 'Reply',
+            type: 'text',
+            placeholder: 'Write a reply...',
+          },
+          {
+            action: 'mark_read',
+            title: 'Mark read',
+          },
+        ]
+      : [],
     data: {
       kind: 'message',
       conversationId,
@@ -153,6 +169,57 @@ self.addEventListener('notificationclick', (event) => {
   const callId = data.callId || '';
   const callType = data.callType || 'audio';
   const action = event.action || '';
+  const replyText = typeof event.reply === 'string' ? event.reply.trim() : '';
+
+  if (kind === 'message' && action === 'mark_read' && conversationId) {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          try {
+            client.postMessage({
+              type: 'GVONE_MARK_READ',
+              conversationId,
+              messageId,
+            });
+          } catch {
+            // Ignore
+          }
+        }
+        return undefined;
+      })
+    );
+    return;
+  }
+
+  if (kind === 'message' && action === 'reply' && replyText && conversationId) {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        if (clientList.length > 0) {
+          for (const client of clientList) {
+            try {
+              client.postMessage({
+                type: 'GVONE_INLINE_REPLY',
+                conversationId,
+                messageId,
+                replyText,
+              });
+            } catch {
+              // Ignore
+            }
+          }
+          return undefined;
+        }
+        if (self.clients.openWindow) {
+          const params = new URLSearchParams();
+          params.set('chat', conversationId);
+          params.set('reply', replyText);
+          return self.clients.openWindow(`./?${params.toString()}`);
+        }
+        return undefined;
+      })
+    );
+    return;
+  }
 
   if (kind === 'call') {
     const callAction = action === 'answer' || action === 'decline' ? action : 'open';

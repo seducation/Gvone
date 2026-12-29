@@ -798,6 +798,183 @@ export function ProfileView({
                     />
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.vibration}
+                  onClick={() => onUpdateNotificationPrefs({ vibration: !notificationPrefs.vibration })}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Vibration</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Vibrate for incoming messages and calls
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.vibration ? 'bg-[var(--accent-primary)]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.vibration ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.headsUp}
+                  onClick={() => onUpdateNotificationPrefs({ headsUp: !notificationPrefs.headsUp })}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Heads-up pop-ups</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Show floating banners at the top of the screen
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.headsUp ? 'bg-[var(--accent-primary)]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.headsUp ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.groupByConversation}
+                  onClick={() =>
+                    onUpdateNotificationPrefs({
+                      groupByConversation: !notificationPrefs.groupByConversation,
+                    })
+                  }
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Group by conversation</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Bundle multiple alerts from the same chat together
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.groupByConversation
+                        ? 'bg-[var(--accent-primary)]'
+                        : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.groupByConversation ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationPrefs.badge}
+                  onClick={() => onUpdateNotificationPrefs({ badge: !notificationPrefs.badge })}
+                  className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--text-primary)]">Unread icon badges</div>
+                    <div className="text-[11.5px] text-[var(--text-secondary)]">
+                      Display unread message count on the app icon
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                      notificationPrefs.badge ? 'bg-[var(--accent-primary)]' : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                        notificationPrefs.badge ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <div className="px-5 py-3.5 space-y-3">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notificationPrefs.quietHoursEnabled}
+                    onClick={() =>
+                      onUpdateNotificationPrefs({
+                        quietHoursEnabled: !notificationPrefs.quietHoursEnabled,
+                      })
+                    }
+                    className="w-full flex items-center justify-between gap-4 text-left"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[var(--text-primary)]">
+                        Quiet Hours (Do Not Disturb)
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-secondary)]">
+                        Silence sound, vibration, and pop-ups during your daily window
+                      </div>
+                    </div>
+                    <span
+                      className={`relative h-5 w-9 rounded-full shrink-0 transition-colors ${
+                        notificationPrefs.quietHoursEnabled
+                          ? 'bg-[var(--accent-primary)]'
+                          : 'bg-[var(--bg-elevated)] border border-[var(--border-subtle)]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                          notificationPrefs.quietHoursEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  {notificationPrefs.quietHoursEnabled && (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          Start time
+                        </span>
+                        <input
+                          type="time"
+                          value={notificationPrefs.quietHoursStart}
+                          onChange={(e) =>
+                            onUpdateNotificationPrefs({ quietHoursStart: e.target.value })
+                          }
+                          className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] tabular-nums"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          End time
+                        </span>
+                        <input
+                          type="time"
+                          value={notificationPrefs.quietHoursEnd}
+                          onChange={(e) =>
+                            onUpdateNotificationPrefs({ quietHoursEnd: e.target.value })
+                          }
+                          className="w-full h-9 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] tabular-nums"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
 

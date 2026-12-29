@@ -471,8 +471,21 @@ export function MessageBubble({
                 </span>
               )}
               {isOwn && !message.deleted && (
-                <span className="inline-flex items-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] shrink-0">
-                  {message.pending ? (
+                <span className="inline-flex items-center gap-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary)] shrink-0">
+                  {message.failed ? (
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                      <AlertCircle className="h-3 w-3" aria-label="Failed to send" />
+                      <span>Failed</span>
+                    </span>
+                  ) : message.queued ? (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                      title="Queued offline — will send automatically when back online"
+                    >
+                      <Clock className="h-3 w-3" aria-label="Queued offline" />
+                      <span>Queued</span>
+                    </span>
+                  ) : message.pending ? (
                     <Clock className="h-3 w-3 opacity-75" aria-label="Sending" />
                   ) : isRead ? (
                     <CheckCheck className="h-3.5 w-3.5 text-[var(--accent-primary)] dark:text-[var(--accent-primary)]" aria-label="Read" />

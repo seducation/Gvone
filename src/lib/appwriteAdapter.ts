@@ -283,6 +283,9 @@ function isOriginOrFetchError(err: unknown): boolean {
 }
 
 function friendlyAppwriteError(err: unknown, context?: string): Error {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return new Error(context ? `${context}: You appear to be offline.` : 'You appear to be offline.');
+  }
   if (isOriginOrFetchError(err)) {
     const host = currentHostname();
     return new Error(
@@ -1299,11 +1302,17 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     mode: 'appwrite',
 
     async restoreSession() {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new Error('You appear to be offline.');
+      }
       try {
         await account.get();
         return await bootstrap();
-      } catch {
-        return null;
+      } catch (err) {
+        if (err instanceof AppwriteException && err.code === 401) {
+          return null;
+        }
+        throw err;
       }
     },
 

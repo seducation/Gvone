@@ -19,6 +19,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'ic_stat_gvone.png',
           'sw-notifications.js',
         ],
         manifest: {
@@ -57,7 +58,54 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
           runtimeCaching: [
+            {
+              urlPattern: /\/storage\/buckets\/[^/]+\/files\/[^/]+\/(view|preview|download)/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gvone-media-cache',
+                expiration: {
+                  maxEntries: 250,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/api\/uploads\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gvone-media-cache',
+                expiration: {
+                  maxEntries: 250,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: ({ request }) =>
+                request.method === 'GET' &&
+                (request.destination === 'image' ||
+                  request.destination === 'audio' ||
+                  request.destination === 'video'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gvone-media-cache',
+                expiration: {
+                  maxEntries: 300,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

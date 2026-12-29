@@ -34,7 +34,7 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Build web bundle
         run: npm run build
@@ -48,8 +48,8 @@ jobs:
           VITE_APPWRITE_MESSAGES_COLLECTION_ID: ${{ vars.VITE_APPWRITE_MESSAGES_COLLECTION_ID }}
           VITE_APPWRITE_BUCKET_ID: ${{ vars.VITE_APPWRITE_BUCKET_ID }}
 
-      - name: Install Capacitor 7
-        run: npm install --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - name: Install Capacitor 7 and plugins
+        run: npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/app@7
 
       - name: Initialize & sync Capacitor Android project
         run: |
@@ -69,17 +69,21 @@ jobs:
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           printf 'sdk.dir=%s\n' "$SDK_DIR" > android/local.properties
-          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDKMANAGER" ]; then
+          SDKMANAGER=""
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/tools/bin/sdkmanager"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
       - name: Add camera, microphone, and notification permissions
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
           node -e '
             const fs = require("fs");
-            const file = process.argv[1];
+            const file = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(file, "utf8");
             const perms = [
               "android.permission.INTERNET",
@@ -88,6 +92,10 @@ jobs:
               "android.permission.MODIFY_AUDIO_SETTINGS",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.VIBRATE",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.USE_FULL_SCREEN_INTENT",
+              "android.permission.WAKE_LOCK",
             ];
             const toInsert = perms
               .filter((p) => !xml.includes(p))
@@ -105,9 +113,9 @@ jobs:
               xml = xml.replace(/<application\b/, `${toInsert.join("\n")}\n    <application`);
               fs.writeFileSync(file, xml, "utf8");
             }
-          ' "$MANIFEST"
+          '
 
-      - name: Apply Gvone launcher icon
+      - name: Apply Gvone launcher icon and monochrome status bar icon
         run: |
           ICON_SRC="public/pwa-512x512.png"
           if [ ! -f "$ICON_SRC" ]; then
@@ -136,6 +144,26 @@ jobs:
             ' "$ICON_SRC"
             rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
                   android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          fi
+          if [ -f "public/ic_stat_gvone.png" ]; then
+            node -e '
+              const fs = require("fs");
+              const path = require("path");
+              const resDir = "android/app/src/main/res";
+              const drawables = [
+                "drawable",
+                "drawable-mdpi",
+                "drawable-hdpi",
+                "drawable-xhdpi",
+                "drawable-xxhdpi",
+                "drawable-xxxhdpi",
+              ];
+              for (const dir of drawables) {
+                const targetDir = path.join(resDir, dir);
+                fs.mkdirSync(targetDir, { recursive: true });
+                fs.copyFileSync("public/ic_stat_gvone.png", path.join(targetDir, "ic_stat_gvone.png"));
+              }
+            '
           fi
 
       - name: Make Gradle wrapper executable
@@ -176,16 +204,16 @@ jobs:
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-            cp app/build/outputs/bundle/release/app-release.aab ../build-artifacts/Gvone-release.aab
-            cp app/build/outputs/apk/release/app-release.apk ../build-artifacts/Gvone-release.apk
+            AAB_FILE=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            [ -n "$AAB_FILE" ] && cp "$AAB_FILE" ../build-artifacts/Gvone-release.aab
+            [ -n "$APK_FILE" ] && cp "$APK_FILE" ../build-artifacts/Gvone-release.apk
           else
             ./gradlew bundleRelease assembleRelease --no-daemon --stacktrace
-            cp app/build/outputs/bundle/release/app-release.aab ../build-artifacts/Gvone-unsigned.aab
-            if [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-              cp app/build/outputs/apk/release/app-release-unsigned.apk ../build-artifacts/Gvone-unsigned.apk
-            elif [ -f app/build/outputs/apk/release/app-release.apk ]; then
-              cp app/build/outputs/apk/release/app-release.apk ../build-artifacts/Gvone-unsigned.apk
-            fi
+            AAB_FILE=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            [ -n "$AAB_FILE" ] && cp "$AAB_FILE" ../build-artifacts/Gvone-unsigned.aab
+            [ -n "$APK_FILE" ] && cp "$APK_FILE" ../build-artifacts/Gvone-unsigned.apk
           fi
 
       - name: Upload Gvone debug APK

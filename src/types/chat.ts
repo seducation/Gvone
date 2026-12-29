@@ -223,6 +223,7 @@ export interface ChatMessage {
   forwardedFromName?: string;
   createdAt: string;
   pending?: boolean;
+  queued?: boolean;
   failed?: boolean;
 }
 

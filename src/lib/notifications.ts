@@ -1,10 +1,17 @@
-import type { ChatConversation, ChatMessage } from '../types/chat';
+import type { ChatConversation, ChatMessage, ScheduledMessage } from '../types/chat';
 
 export interface NotificationPrefs {
   enabled: boolean;
   sound: boolean;
   desktop: boolean;
   previews: boolean;
+  vibration: boolean;
+  headsUp: boolean;
+  groupByConversation: boolean;
+  badge: boolean;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string; // HH:mm
+  quietHoursEnd: string;   // HH:mm
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -12,7 +19,21 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   sound: true,
   desktop: true,
   previews: true,
+  vibration: true,
+  headsUp: true,
+  groupByConversation: true,
+  badge: true,
+  quietHoursEnabled: false,
+  quietHoursStart: '22:00',
+  quietHoursEnd: '07:00',
 };
+
+export const ANDROID_NOTIFICATION_CHANNELS = {
+  MESSAGES: 'gvone_messages',
+  QUIET_MESSAGES: 'gvone_messages_quiet',
+  CALLS: 'gvone_calls',
+  SCHEDULED: 'gvone_scheduled',
+} as const;
 
 const STORAGE_KEY = 'gvone_notification_prefs_v1';
 const SOUND_COOLDOWN_MS = 900;
@@ -20,6 +41,10 @@ const BASE_TITLE = 'Gvone — Real-time Chat';
 
 let sharedAudioCtx: AudioContext | null = null;
 let lastSoundPlayedAt = 0;
+
+function isValidTimeHHMM(val: unknown): val is string {
+  return typeof val === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(val);
+}
 
 export function loadNotificationPrefs(): NotificationPrefs {
   try {
@@ -31,6 +56,23 @@ export function loadNotificationPrefs(): NotificationPrefs {
       sound: typeof parsed.sound === 'boolean' ? parsed.sound : DEFAULT_NOTIFICATION_PREFS.sound,
       desktop: typeof parsed.desktop === 'boolean' ? parsed.desktop : DEFAULT_NOTIFICATION_PREFS.desktop,
       previews: typeof parsed.previews === 'boolean' ? parsed.previews : DEFAULT_NOTIFICATION_PREFS.previews,
+      vibration: typeof parsed.vibration === 'boolean' ? parsed.vibration : DEFAULT_NOTIFICATION_PREFS.vibration,
+      headsUp: typeof parsed.headsUp === 'boolean' ? parsed.headsUp : DEFAULT_NOTIFICATION_PREFS.headsUp,
+      groupByConversation:
+        typeof parsed.groupByConversation === 'boolean'
+          ? parsed.groupByConversation
+          : DEFAULT_NOTIFICATION_PREFS.groupByConversation,
+      badge: typeof parsed.badge === 'boolean' ? parsed.badge : DEFAULT_NOTIFICATION_PREFS.badge,
+      quietHoursEnabled:
+        typeof parsed.quietHoursEnabled === 'boolean'
+          ? parsed.quietHoursEnabled
+          : DEFAULT_NOTIFICATION_PREFS.quietHoursEnabled,
+      quietHoursStart: isValidTimeHHMM(parsed.quietHoursStart)
+        ? parsed.quietHoursStart
+        : DEFAULT_NOTIFICATION_PREFS.quietHoursStart,
+      quietHoursEnd: isValidTimeHHMM(parsed.quietHoursEnd)
+        ? parsed.quietHoursEnd
+        : DEFAULT_NOTIFICATION_PREFS.quietHoursEnd,
     };
   } catch {
     return { ...DEFAULT_NOTIFICATION_PREFS };
@@ -45,7 +87,339 @@ export function saveNotificationPrefs(prefs: NotificationPrefs): void {
   }
 }
 
+function parseMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return h * 60 + m;
+}
+
+export function isWithinQuietHours(prefs: NotificationPrefs, now: Date = new Date()): boolean {
+  if (!prefs.quietHoursEnabled) return false;
+  const start = parseMinutes(prefs.quietHoursStart);
+  const end = parseMinutes(prefs.quietHoursEnd);
+  if (start === end) return false;
+  const current = now.getHours() * 60 + now.getMinutes();
+  if (start < end) {
+    return current >= start && current < end;
+  }
+  // Overnight window (e.g. 22:00 -> 07:00)
+  return current >= start || current < end;
+}
+
+// --- Capacitor native LocalNotifications bridge (zero build-time dependency) ---
+interface CapLocalNotificationsPlugin {
+  checkPermissions?: () => Promise<{ display?: string }>;
+  requestPermissions?: () => Promise<{ display?: string }>;
+  createChannel?: (channel: {
+    id: string;
+    name: string;
+    description?: string;
+    importance?: number;
+    visibility?: number;
+    vibration?: boolean;
+    lights?: boolean;
+    lightColor?: string;
+  }) => Promise<void>;
+  registerActionTypes?: (options: {
+    types: Array<{
+      id: string;
+      actions: Array<{
+        id: string;
+        title: string;
+        input?: boolean;
+        inputPlaceholder?: string;
+        inputButtonTitle?: string;
+        foreground?: boolean;
+        destructive?: boolean;
+      }>;
+    }>;
+  }) => Promise<void>;
+  schedule?: (options: {
+    notifications: Array<{
+      id: number;
+      title: string;
+      body: string;
+      channelId?: string;
+      actionTypeId?: string;
+      group?: string;
+      groupSummary?: boolean;
+      smallIcon?: string;
+      largeIcon?: string;
+      iconColor?: string;
+      sound?: string;
+      extra?: Record<string, unknown>;
+      schedule?: { at?: Date; allowWhileIdle?: boolean };
+      attachments?: Array<{ id: string; url: string }>;
+    }>;
+  }) => Promise<void>;
+  cancel?: (options: { notifications: Array<{ id: number }> }) => Promise<void>;
+  getPending?: () => Promise<{ notifications?: Array<{ id: number; extra?: Record<string, unknown> }> }>;
+  addListener?: (
+    eventName: string,
+    cb: (event: {
+      actionId?: string;
+      inputValue?: string;
+      notification?: { id?: number; extra?: Record<string, unknown> };
+    }) => void
+  ) => Promise<{ remove: () => void }> | { remove: () => void };
+}
+
+function getCapacitorLocalNotifications(): CapLocalNotificationsPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as {
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      Plugins?: { LocalNotifications?: CapLocalNotificationsPlugin };
+    };
+  }).Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  return cap.Plugins?.LocalNotifications || null;
+}
+
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+function stableNotifId(seed: string): number {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return (Math.abs(hash) % 2_000_000_000) + 1;
+}
+
+let channelsInitialized = false;
+
+export async function ensureAndroidNotificationChannels(): Promise<void> {
+  const plugin = getCapacitorLocalNotifications();
+  if (!plugin || channelsInitialized) return;
+  channelsInitialized = true;
+  try {
+    await Promise.all([
+      plugin.createChannel?.({
+        id: ANDROID_NOTIFICATION_CHANNELS.MESSAGES,
+        name: 'Messages',
+        description: 'New chat messages and replies',
+        importance: 4, // HIGH (heads-up pop-ups)
+        visibility: 1, // PUBLIC
+        vibration: true,
+        lights: true,
+        lightColor: '#3EA6FF',
+      }),
+      plugin.createChannel?.({
+        id: ANDROID_NOTIFICATION_CHANNELS.QUIET_MESSAGES,
+        name: 'Quiet Messages',
+        description: 'Silent messages during Quiet Hours or muted alerts',
+        importance: 2, // LOW (no sound/heads-up)
+        visibility: 0, // PRIVATE
+        vibration: false,
+        lights: false,
+      }),
+      plugin.createChannel?.({
+        id: ANDROID_NOTIFICATION_CHANNELS.CALLS,
+        name: 'Voice & Video Calls',
+        description: 'Incoming and missed voice or video calls',
+        importance: 5, // MAX
+        visibility: 1,
+        vibration: true,
+        lights: true,
+        lightColor: '#22C55E',
+      }),
+      plugin.createChannel?.({
+        id: ANDROID_NOTIFICATION_CHANNELS.SCHEDULED,
+        name: 'Scheduled Reminders',
+        description: 'Exact-time reminders for scheduled messages',
+        importance: 4,
+        visibility: 1,
+        vibration: true,
+        lights: true,
+        lightColor: '#F59E0B',
+      }),
+    ]);
+
+    await plugin.registerActionTypes?.({
+      types: [
+        {
+          id: 'GVONE_MESSAGE_ACTIONS',
+          actions: [
+            {
+              id: 'reply',
+              title: 'Reply',
+              input: true,
+              inputPlaceholder: 'Write a reply...',
+              inputButtonTitle: 'Send',
+              foreground: false,
+            },
+            {
+              id: 'mark_read',
+              title: 'Mark read',
+              foreground: false,
+            },
+          ],
+        },
+        {
+          id: 'GVONE_CALL_ACTIONS',
+          actions: [
+            { id: 'answer', title: 'Answer', foreground: true },
+            { id: 'decline', title: 'Decline', foreground: false, destructive: true },
+          ],
+        },
+        {
+          id: 'GVONE_MISSED_CALL_ACTIONS',
+          actions: [{ id: 'callback', title: 'Call back', foreground: true }],
+        },
+      ],
+    });
+  } catch {
+    channelsInitialized = false;
+  }
+}
+
+export function registerNativeNotificationListeners(handlers: {
+  onOpenConversation: (conversationId: string, messageId?: string) => void;
+  onReplyMessage: (conversationId: string, replyText: string, messageId?: string) => void;
+  onMarkRead: (conversationId: string, messageId?: string) => void;
+  onCallAction: (
+    action: 'answer' | 'decline' | 'callback' | 'open',
+    conversationId?: string,
+    callId?: string,
+    callType?: 'audio' | 'video'
+  ) => void;
+}): () => void {
+  const plugin = getCapacitorLocalNotifications();
+  if (!plugin?.addListener) return () => {};
+
+  let disposed = false;
+  let removeFn: (() => void) | null = null;
+
+  const result = plugin.addListener('localNotificationActionPerformed', (event) => {
+    const actionId = event.actionId || 'tap';
+    const extra = event.notification?.extra || {};
+    const kind = String(extra.kind || 'message');
+    const conversationId = String(extra.conversationId || '');
+    const messageId = extra.messageId ? String(extra.messageId) : undefined;
+    const callId = extra.callId ? String(extra.callId) : undefined;
+    const callType: 'audio' | 'video' = extra.callType === 'video' ? 'video' : 'audio';
+
+    if (kind === 'call' || kind === 'missed_call') {
+      if (actionId === 'answer' || actionId === 'decline' || actionId === 'callback') {
+        handlers.onCallAction(actionId, conversationId || undefined, callId, callType);
+      } else {
+        handlers.onCallAction('open', conversationId || undefined, callId, callType);
+      }
+      return;
+    }
+
+    if (actionId === 'mark_read' && conversationId) {
+      handlers.onMarkRead(conversationId, messageId);
+      return;
+    }
+    if (actionId === 'reply' && conversationId && event.inputValue?.trim()) {
+      handlers.onReplyMessage(conversationId, event.inputValue.trim(), messageId);
+      return;
+    }
+    if (conversationId) {
+      handlers.onOpenConversation(conversationId, messageId);
+    }
+  });
+
+  Promise.resolve(result)
+    .then((handle) => {
+      if (disposed) {
+        try {
+          handle?.remove?.();
+        } catch {
+          // Ignore
+        }
+      } else if (handle && typeof handle.remove === 'function') {
+        removeFn = () => {
+          try {
+            handle.remove();
+          } catch {
+            // Ignore
+          }
+        };
+      }
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    removeFn?.();
+  };
+}
+
+export async function syncScheduledMessageReminders(
+  scheduled: ScheduledMessage[],
+  getConversationTitle: (conversationId: string) => string,
+  prefs: NotificationPrefs
+): Promise<void> {
+  const plugin = getCapacitorLocalNotifications();
+  if (!plugin?.schedule) return;
+  try {
+    await ensureAndroidNotificationChannels();
+    // Cancel previously scheduled reminder notifications so edits/cancellations stay in sync
+    const pending = await plugin.getPending?.();
+    const oldReminderIds = (pending?.notifications || [])
+      .filter((n) => n.extra?.kind === 'scheduled_reminder')
+      .map((n) => ({ id: n.id }));
+    if (oldReminderIds.length > 0 && plugin.cancel) {
+      await plugin.cancel({ notifications: oldReminderIds });
+    }
+    if (!prefs.enabled) return;
+
+    const now = Date.now();
+    const quiet = isWithinQuietHours(prefs);
+    const items = scheduled
+      .filter((s) => {
+        const atMs = new Date(s.sendAt).getTime();
+        return Number.isFinite(atMs) && atMs > now + 2000;
+      })
+      .slice(0, 50)
+      .map((s) => {
+        const convTitle = getConversationTitle(s.conversationId) || 'Scheduled message';
+        const body = prefs.previews
+          ? s.text.replace(/\s+/g, ' ').trim().slice(0, 140) || 'Scheduled reminder'
+          : 'Scheduled message due now';
+        return {
+          id: stableNotifId(`sched_${s.id}`),
+          title: convTitle,
+          body,
+          channelId: quiet
+            ? ANDROID_NOTIFICATION_CHANNELS.QUIET_MESSAGES
+            : ANDROID_NOTIFICATION_CHANNELS.SCHEDULED,
+          smallIcon: 'ic_stat_gvone',
+          iconColor: '#F59E0B',
+          schedule: {
+            at: new Date(s.sendAt),
+            allowWhileIdle: true,
+          },
+          extra: {
+            kind: 'scheduled_reminder',
+            scheduledId: s.id,
+            conversationId: s.conversationId,
+          },
+        };
+      });
+
+    if (items.length > 0) {
+      await plugin.schedule({ notifications: items });
+    }
+  } catch {
+    // Ignore native scheduling errors
+  }
+}
+
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (isCapacitorNative()) {
+    // Native Capacitor permission is requested asynchronously; default to 'default' if Web Notification API isn't present
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'default';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -53,6 +427,17 @@ export function getNotificationPermission(): NotificationPermission | 'unsupport
 }
 
 export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  const nativePlugin = getCapacitorLocalNotifications();
+  if (nativePlugin?.requestPermissions) {
+    try {
+      await ensureAndroidNotificationChannels();
+      const res = await nativePlugin.requestPermissions();
+      if (res?.display === 'granted') return 'granted';
+      if (res?.display === 'denied') return 'denied';
+    } catch {
+      // Fall through to Web Notification API
+    }
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
@@ -111,7 +496,8 @@ export function unlockNotificationAudio(): void {
   }
 }
 
-export function triggerNotificationVibration(): void {
+export function triggerNotificationVibration(enabled = true): void {
+  if (!enabled) return;
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate([120, 60, 120]);
@@ -192,23 +578,100 @@ export async function showSystemMessageNotification(options: {
   body: string;
   tag?: string;
   icon?: string;
+  image?: string;
   conversationId?: string;
   messageId?: string;
+  prefs?: NotificationPrefs;
+  forceLoud?: boolean;
   onClick?: () => void;
 }): Promise<boolean> {
+  const prefs = options.prefs || loadNotificationPrefs();
+  const quiet = !options.forceLoud && (isWithinQuietHours(prefs) || (!prefs.sound && !prefs.headsUp));
+  const useVibration = !quiet && prefs.vibration;
+  const tag =
+    options.tag ||
+    (prefs.groupByConversation && options.conversationId
+      ? `gvone_conv_${options.conversationId}`
+      : options.messageId
+        ? `gvone_msg_${options.messageId}`
+        : `gvone_msg_${Date.now()}`);
+  const imageUrl =
+    options.image && /^https?:\/\//i.test(options.image) ? options.image : undefined;
+
+  // Prefer native Capacitor LocalNotifications when running inside the Android APK
+  const nativePlugin = getCapacitorLocalNotifications();
+  if (nativePlugin?.schedule) {
+    try {
+      await ensureAndroidNotificationChannels();
+      const perm = await nativePlugin.checkPermissions?.();
+      if (perm?.display === 'granted') {
+        await nativePlugin.schedule({
+          notifications: [
+            {
+              id: stableNotifId(
+                prefs.groupByConversation && options.conversationId
+                  ? `conv_${options.conversationId}`
+                  : options.messageId || `${options.title}_${Date.now()}`
+              ),
+              title: options.title,
+              body: options.body,
+              channelId: quiet
+                ? ANDROID_NOTIFICATION_CHANNELS.QUIET_MESSAGES
+                : ANDROID_NOTIFICATION_CHANNELS.MESSAGES,
+              actionTypeId: options.conversationId ? 'GVONE_MESSAGE_ACTIONS' : undefined,
+              group:
+                prefs.groupByConversation && options.conversationId
+                  ? `gvone_conv_${options.conversationId}`
+                  : undefined,
+              smallIcon: 'ic_stat_gvone',
+              iconColor: '#3EA6FF',
+              attachments: imageUrl ? [{ id: 'preview', url: imageUrl }] : undefined,
+              extra: {
+                kind: 'message',
+                conversationId: options.conversationId || '',
+                messageId: options.messageId || '',
+              },
+            },
+          ],
+        });
+        return true;
+      }
+    } catch {
+      // Fall through to Web/SW notifications
+    }
+  }
+
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
   const iconUrl = options.icon || './pwa-192x192.png';
-  const swOptions: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+  const swOptions: NotificationOptions & {
+    vibrate?: number[];
+    renotify?: boolean;
+    image?: string;
+    actions?: Array<{ action: string; title: string; type?: string; placeholder?: string }>;
+  } = {
     body: options.body,
-    tag: options.tag || (options.conversationId ? `gvone_conv_${options.conversationId}` : 'gvone_msg'),
+    tag,
     icon: iconUrl,
-    badge: './pwa-192x192.png',
-    renotify: true,
-    silent: false,
-    vibrate: [120, 60, 120],
+    badge: './ic_stat_gvone.png',
+    ...(imageUrl ? { image: imageUrl } : {}),
+    renotify: prefs.groupByConversation,
+    silent: quiet,
+    ...(useVibration ? { vibrate: [120, 60, 120] } : {}),
+    actions: options.conversationId
+      ? [
+          {
+            action: 'reply',
+            title: 'Reply',
+            type: 'text',
+            placeholder: 'Write a reply...',
+          },
+          { action: 'mark_read', title: 'Mark read' },
+        ]
+      : [],
     data: {
+      kind: 'message',
       conversationId: options.conversationId || '',
       messageId: options.messageId || '',
     },
@@ -238,8 +701,8 @@ export async function showSystemMessageNotification(options: {
       body: options.body,
       tag: swOptions.tag,
       icon: iconUrl,
-      badge: './pwa-192x192.png',
-      silent: false,
+      badge: './ic_stat_gvone.png',
+      silent: quiet,
     });
     notification.onclick = () => {
       try {
@@ -262,12 +725,32 @@ export async function showSystemMessageNotification(options: {
 let savedNormalTitle = BASE_TITLE;
 let callTitleTimer: ReturnType<typeof setInterval> | null = null;
 
-export function updateDocumentTitleUnread(unreadCount: number): void {
-  if (typeof document === 'undefined') return;
-  savedNormalTitle = unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
-  if (!callTitleTimer) {
-    document.title = savedNormalTitle;
+export function syncAppIconBadge(unreadCount: number, enabled = true): void {
+  if (typeof navigator === 'undefined') return;
+  const nav = navigator as Navigator & {
+    setAppBadge?: (count?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+  try {
+    if (enabled && unreadCount > 0 && typeof nav.setAppBadge === 'function') {
+      nav.setAppBadge(unreadCount).catch(() => {});
+    } else if (typeof nav.clearAppBadge === 'function') {
+      nav.clearAppBadge().catch(() => {});
+    }
+  } catch {
+    // Unsupported or blocked
   }
+}
+
+export function updateDocumentTitleUnread(unreadCount: number, badgeEnabled = true): void {
+  if (typeof document !== 'undefined') {
+    savedNormalTitle =
+      unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${BASE_TITLE}` : BASE_TITLE;
+    if (!callTitleTimer) {
+      document.title = savedNormalTitle;
+    }
+  }
+  syncAppIconBadge(unreadCount, badgeEnabled);
 }
 
 export function startIncomingCallTitleAlert(callerName: string, callType: 'audio' | 'video'): () => void {
@@ -295,7 +778,8 @@ export function startIncomingCallTitleAlert(callerName: string, callType: 'audio
 }
 
 export function startCallVibrationLoop(): () => void {
-  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
+  const prefs = loadNotificationPrefs();
+  if (!prefs.vibration || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
     return () => {};
   }
   let stopped = false;
@@ -399,21 +883,57 @@ export async function showSystemCallNotification(options: {
   isGroup?: boolean;
   onClick?: () => void;
 }): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
-  if (Notification.permission !== 'granted') return false;
-
   const typeLabel = options.callType === 'video' ? 'video' : 'voice';
   const body = options.isGroup
     ? `Incoming group ${typeLabel} call — tap to answer`
     : `Incoming ${typeLabel} call — tap to answer`;
   const tag = `gvone_call_${options.callId}`;
-  const iconUrl = options.icon || './pwa-192x192.png';
 
+  // Native Capacitor APK call channel
+  const nativePlugin = getCapacitorLocalNotifications();
+  if (nativePlugin?.schedule) {
+    try {
+      await ensureAndroidNotificationChannels();
+      const perm = await nativePlugin.checkPermissions?.();
+      if (perm?.display === 'granted') {
+        await nativePlugin.schedule({
+          notifications: [
+            {
+              id: stableNotifId(tag),
+              title: options.title,
+              body,
+              channelId: ANDROID_NOTIFICATION_CHANNELS.CALLS,
+              actionTypeId: 'GVONE_CALL_ACTIONS',
+              smallIcon: 'ic_stat_gvone',
+              iconColor: '#22C55E',
+              extra: {
+                kind: 'call',
+                callId: options.callId,
+                callType: options.callType,
+                callerId: options.callerId,
+                callerName: options.callerName,
+                isGroup: Boolean(options.isGroup),
+                conversationId: options.conversationId,
+              },
+            },
+          ],
+        });
+        return true;
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
+
+  const iconUrl = options.icon || './pwa-192x192.png';
   const swOptions = {
     body,
     tag,
     icon: iconUrl,
-    badge: './pwa-192x192.png',
+    badge: './ic_stat_gvone.png',
     renotify: true,
     requireInteraction: true,
     silent: false,
@@ -455,7 +975,7 @@ export async function showSystemCallNotification(options: {
       body,
       tag,
       icon: iconUrl,
-      badge: './pwa-192x192.png',
+      badge: './ic_stat_gvone.png',
       requireInteraction: true,
       silent: false,
     });
@@ -475,7 +995,16 @@ export async function showSystemCallNotification(options: {
 }
 
 export async function closeSystemCallNotification(callId: string): Promise<void> {
-  if (!callId || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (!callId) return;
+  const nativePlugin = getCapacitorLocalNotifications();
+  if (nativePlugin?.cancel) {
+    try {
+      await nativePlugin.cancel({ notifications: [{ id: stableNotifId(`gvone_call_${callId}`) }] });
+    } catch {
+      // Ignore
+    }
+  }
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.getRegistration();
     if (!reg || typeof reg.getNotifications !== 'function') return;
@@ -497,21 +1026,58 @@ export async function showMissedCallSystemNotification(options: {
   icon?: string;
   onClick?: () => void;
 }): Promise<boolean> {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
-  if (Notification.permission !== 'granted') return false;
   const typeLabel = options.callType === 'video' ? 'video' : 'voice';
   const body = `Missed ${typeLabel} call from ${options.callerName}`;
   const tag = `gvone_call_${options.callId}`;
+  const prefs = loadNotificationPrefs();
+
+  const nativePlugin = getCapacitorLocalNotifications();
+  if (nativePlugin?.schedule) {
+    try {
+      await ensureAndroidNotificationChannels();
+      const perm = await nativePlugin.checkPermissions?.();
+      if (perm?.display === 'granted') {
+        await nativePlugin.schedule({
+          notifications: [
+            {
+              id: stableNotifId(tag),
+              title: options.title,
+              body,
+              channelId: isWithinQuietHours(prefs)
+                ? ANDROID_NOTIFICATION_CHANNELS.QUIET_MESSAGES
+                : ANDROID_NOTIFICATION_CHANNELS.CALLS,
+              actionTypeId: 'GVONE_MISSED_CALL_ACTIONS',
+              smallIcon: 'ic_stat_gvone',
+              iconColor: '#F43F5E',
+              extra: {
+                kind: 'missed_call',
+                callId: options.callId,
+                callType: options.callType,
+                callerName: options.callerName,
+                conversationId: options.conversationId,
+              },
+            },
+          ],
+        });
+        return true;
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
   const iconUrl = options.icon || './pwa-192x192.png';
 
   const swOptions = {
     body,
     tag,
     icon: iconUrl,
-    badge: './pwa-192x192.png',
+    badge: './ic_stat_gvone.png',
     renotify: true,
-    silent: false,
-    vibrate: [180, 90, 180],
+    silent: isWithinQuietHours(prefs),
+    vibrate: prefs.vibration && !isWithinQuietHours(prefs) ? [180, 90, 180] : undefined,
     actions: [{ action: 'callback', title: 'Call back' }],
     data: {
       kind: 'missed_call',
@@ -539,8 +1105,8 @@ export async function showMissedCallSystemNotification(options: {
       body,
       tag,
       icon: iconUrl,
-      badge: './pwa-192x192.png',
-      silent: false,
+      badge: './ic_stat_gvone.png',
+      silent: isWithinQuietHours(prefs),
     });
     notification.onclick = () => {
       try {
@@ -672,6 +1238,7 @@ export function notifyRecipientsViaServerPush(input: {
   title: string;
   body: string;
   icon?: string;
+  image?: string;
 }): void {
   if (!input.senderId || !input.conversationId || input.recipientIds.length === 0) return;
   fetch('./api/push/notify', {

@@ -84,23 +84,39 @@ import {
 import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
 import {
+  ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
   getNotificationPermission,
   isConversationMuted,
+  isWithinQuietHours,
   loadNotificationPrefs,
   notifyRecipientsViaServerPush,
   playMessageAlertSound,
+  registerNativeNotificationListeners,
   requestNotificationPermission,
   saveNotificationPrefs,
   sendServerTestPush,
   showSystemMessageNotification,
   syncPushSubscription,
+  syncScheduledMessageReminders,
   triggerNotificationVibration,
   unlockNotificationAudio,
   unsubscribePushDevice,
   updateDocumentTitleUnread,
   type NotificationPrefs,
 } from './lib/notifications';
+import {
+  buildOfflineScopeKey,
+  clearOfflineMediaCache,
+  clearOfflineSnapshot,
+  isOfflineOrNetworkError,
+  loadOfflineOutbox,
+  loadOfflineSnapshot,
+  mergeMessagesWithOutbox,
+  saveOfflineOutbox,
+  saveOfflineSnapshot,
+  type QueuedTextMessage,
+} from './lib/offlineStore';
 import {
   loadCalendarEvents,
   loadThreadOrders,
@@ -259,6 +275,12 @@ export default function App() {
   });
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
 
+  const [queuedCount, setQueuedCount] = useState(0);
+  const scopeKey = useMemo(
+    () => buildOfflineScopeKey(mode, config.projectId),
+    [mode, config.projectId]
+  );
+
   const adapterRef = useRef<ChatAdapter | null>(null);
   const activeConvRef = useRef<string | null>(null);
   const currentUserRef = useRef<ChatUser | null>(null);
@@ -273,6 +295,11 @@ export default function App() {
   const notificationPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
   const hasBootedRef = useRef(false);
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const outboxRef = useRef<QueuedTextMessage[]>([]);
+  const flushingOutboxRef = useRef(false);
+  const liveSessionVerifiedRef = useRef(false);
+  const scopeKeyRef = useRef(scopeKey);
+  const handleTriggerBotReplyRef = useRef<((conv: ChatConversation, text: string) => Promise<void>) | null>(null);
 
   activeConvRef.current = activeConversationId;
   activeTabRef.current = activeTab;
@@ -282,6 +309,7 @@ export default function App() {
   profilesRef.current = profiles;
   followedThreadIdsRef.current = followedThreadIds;
   notificationPrefsRef.current = notificationPrefs;
+  scopeKeyRef.current = scopeKey;
 
   const startSidebarResize = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -384,7 +412,279 @@ export default function App() {
   >(null);
   const relayCallSignalRef = useRef<((signal: RelayCallSignalEnvelope) => void) | null>(null);
 
-  // Route taps on mobile Service Worker notifications straight to the right chat or call action
+  const enqueueOfflineText = useCallback((item: QueuedTextMessage) => {
+    const existing = outboxRef.current.filter((x) => x.id !== item.id);
+    const next = [...existing, item];
+    outboxRef.current = next;
+    setQueuedCount(next.length);
+    saveOfflineOutbox(scopeKeyRef.current, next).catch(() => {});
+  }, []);
+
+  const flushOutbox = useCallback(async () => {
+    if (flushingOutboxRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const adapter = adapterRef.current;
+    const me = currentUserRef.current;
+    if (!adapter || !me || outboxRef.current.length === 0) return;
+
+    flushingOutboxRef.current = true;
+    let sentCount = 0;
+    try {
+      // If we booted from offline cache, re-establish live session before sending queued items
+      if (!liveSessionVerifiedRef.current) {
+        try {
+          const restored = await adapter.restoreSession();
+          if (restored) {
+            liveSessionVerifiedRef.current = true;
+          } else {
+            // Server confirmed session invalid; stop flushing
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+
+      const queue = [...outboxRef.current].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      for (const item of queue) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+        if (!adapterRef.current || !currentUserRef.current) break;
+        try {
+          const confirmed = await adapterRef.current.sendMessage({
+            id: item.id,
+            conversationId: item.conversationId,
+            text: item.text,
+            type: 'text',
+            attachment: item.attachment,
+            replyToId: item.replyToId,
+            replyPreview: item.replyPreview,
+            replySenderName: item.replySenderName,
+            deleteAfterViewing: item.deleteAfterViewing,
+          });
+          outboxRef.current = outboxRef.current.filter((q) => q.id !== item.id);
+          setQueuedCount(outboxRef.current.length);
+          saveOfflineOutbox(scopeKeyRef.current, outboxRef.current).catch(() => {});
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === item.id)) {
+              return prev.map((m) =>
+                m.id === item.id ? { ...confirmed, pending: false, queued: false, failed: false } : m
+              );
+            }
+            return [...prev, { ...confirmed, pending: false, queued: false, failed: false }];
+          });
+          sentCount += 1;
+
+          const convObj = conversationsRef.current.find((c) => c.id === item.conversationId);
+          if (mode === 'appwrite' && convObj && !isBotConversation(convObj) && !isRssConversation(convObj)) {
+            const recipients = convObj.participantIds.filter(
+              (pid) => pid !== me.id && !convObj.mutedBy.includes(pid)
+            );
+            if (recipients.length > 0) {
+              const isGroup = convObj.type === 'group';
+              notifyRecipientsViaServerPush({
+                senderId: me.id,
+                recipientIds: recipients,
+                conversationId: convObj.id,
+                messageId: confirmed.id,
+                title: isGroup ? `${convObj.title || 'Group'} · ${me.name}` : me.name,
+                body: item.text.slice(0, 180) || 'New message',
+                icon: (isGroup ? convObj.avatarUrl : me.avatarUrl) || './pwa-192x192.png',
+              });
+            }
+          }
+          if (convObj && isBotConversation(convObj)) {
+            handleTriggerBotReplyRef.current?.(convObj, item.text).catch(() => {});
+          }
+        } catch (err) {
+          if (isOfflineOrNetworkError(err)) {
+            // Stop and retry later when network stabilizes
+            break;
+          }
+          // Permanent error: remove from queue and mark message as failed
+          outboxRef.current = outboxRef.current.filter((q) => q.id !== item.id);
+          setQueuedCount(outboxRef.current.length);
+          saveOfflineOutbox(scopeKeyRef.current, outboxRef.current).catch(() => {});
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === item.id ? { ...m, pending: false, queued: false, failed: true } : m
+            )
+          );
+        }
+      }
+
+      if (sentCount > 0) {
+        showToast(
+          sentCount === 1
+            ? 'Sent 1 queued message.'
+            : `Sent ${sentCount} queued messages.`
+        );
+      }
+    } finally {
+      flushingOutboxRef.current = false;
+    }
+  }, [mode, showToast]);
+
+  const sendInlineReplyToConversation = useCallback(
+    async (conversationId: string, replyText: string) => {
+      const text = replyText.trim();
+      const me = currentUserRef.current;
+      const adapter = adapterRef.current;
+      if (!text || !me || !adapter || !conversationId) return;
+      const convObj = conversationsRef.current.find((c) => c.id === conversationId) || null;
+      const clientId = generateClientId();
+      const shouldDeleteAfterViewing =
+        convObj && isBotConversation(convObj) ? false : !keepChatsMap[conversationId];
+      const optimistic: ChatMessage = {
+        id: clientId,
+        conversationId,
+        senderId: me.id,
+        senderName: me.name,
+        text,
+        type: 'text',
+        reactions: {},
+        readBy: [me.id],
+        starredBy: [],
+        edited: false,
+        deleted: false,
+        deleteAfterViewing: shouldDeleteAfterViewing,
+        createdAt: new Date().toISOString(),
+        pending: true,
+        queued: typeof navigator !== 'undefined' && navigator.onLine === false,
+      };
+      setMessages((prev) => [...prev, optimistic]);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        enqueueOfflineText({
+          id: clientId,
+          conversationId,
+          senderId: me.id,
+          senderName: me.name,
+          text,
+          deleteAfterViewing: shouldDeleteAfterViewing,
+          createdAt: optimistic.createdAt,
+        });
+        showToast('Reply queued offline.');
+        return;
+      }
+      try {
+        const confirmed = await adapter.sendMessage({
+          id: clientId,
+          conversationId,
+          text,
+          type: 'text',
+          deleteAfterViewing: shouldDeleteAfterViewing,
+        });
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === clientId ? { ...confirmed, pending: false, queued: false } : m
+          )
+        );
+        showToast('Reply sent.');
+      } catch (err) {
+        if (isOfflineOrNetworkError(err)) {
+          enqueueOfflineText({
+            id: clientId,
+            conversationId,
+            senderId: me.id,
+            senderName: me.name,
+            text,
+            deleteAfterViewing: shouldDeleteAfterViewing,
+            createdAt: optimistic.createdAt,
+          });
+          setMessages((prev) =>
+            prev.map((m) => (m.id === clientId ? { ...m, pending: true, queued: true } : m))
+          );
+          showToast('Reply queued offline.');
+        } else {
+          setMessages((prev) => prev.filter((m) => m.id !== clientId));
+          showToast('Could not send reply.');
+        }
+      }
+    },
+    [enqueueOfflineText, keepChatsMap, showToast]
+  );
+
+  // Initialize native Android notification channels once on boot
+  useEffect(() => {
+    ensureAndroidNotificationChannels().catch(() => {});
+  }, []);
+
+  // Automatically flush queued offline messages whenever connectivity returns
+  useEffect(() => {
+    const handleOnline = () => {
+      flushOutbox().catch(() => {});
+    };
+    window.addEventListener('online', handleOnline);
+    const retryTimer = setInterval(() => {
+      if (
+        outboxRef.current.length > 0 &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        flushOutbox().catch(() => {});
+      }
+    }, 12000);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      clearInterval(retryTimer);
+    };
+  }, [flushOutbox]);
+
+  // Keep native Android exact-time reminders synced with scheduled messages
+  useEffect(() => {
+    if (!currentUser) return;
+    syncScheduledMessageReminders(
+      scheduledMessages,
+      (convId) => {
+        const conv = conversationsRef.current.find((c) => c.id === convId);
+        if (!conv) return 'Scheduled message';
+        const map = new Map<string, ChatUser>();
+        for (const p of profilesRef.current) map.set(p.id, p);
+        map.set(currentUser.id, currentUser);
+        return getConversationDisplay(conv, currentUser.id, map).title;
+      },
+      notificationPrefs
+    ).catch(() => {});
+  }, [scheduledMessages, currentUser, notificationPrefs]);
+
+  // Route taps and inline actions on native Capacitor Android notifications
+  useEffect(() => {
+    return registerNativeNotificationListeners({
+      onOpenConversation: (conversationId, messageId) => {
+        setActiveConversationId(conversationId);
+        setInfoOpen(false);
+        setThreadsOpen(false);
+        setActiveTab('chat');
+        if (messageId) {
+          setHighlightedMsgId(messageId);
+          setTimeout(() => {
+            setHighlightedMsgId((cur) => (cur === messageId ? null : cur));
+          }, 1400);
+        }
+      },
+      onReplyMessage: (conversationId, replyText) => {
+        sendInlineReplyToConversation(conversationId, replyText).catch(() => {});
+      },
+      onMarkRead: (conversationId) => {
+        adapterRef.current?.markConversationRead(conversationId).catch(() => {});
+      },
+      onCallAction: (action, conversationId, callId, callType) => {
+        if (conversationId) {
+          setActiveConversationId(conversationId);
+          setInfoOpen(false);
+          setThreadsOpen(false);
+          setActiveTab('chat');
+        }
+        if (action === 'callback' && conversationId) {
+          startCallByConvIdRef.current?.(conversationId, callType === 'video' ? 'video' : 'audio');
+          return;
+        }
+        if (action === 'answer' || action === 'decline' || action === 'open') {
+          externalCallActionRef.current?.(action, callId);
+        }
+      },
+    });
+  }, [sendInlineReplyToConversation]);
+
+  // Route taps, inline Reply, and Mark read from mobile Service Worker notifications
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const handleSwMessage = (event: MessageEvent) => {
@@ -395,8 +695,19 @@ export default function App() {
         callType?: CallType;
         conversationId?: string;
         messageId?: string;
+        replyText?: string;
       } | undefined;
       if (!data?.type) return;
+
+      if (data.type === 'GVONE_MARK_READ' && data.conversationId) {
+        adapterRef.current?.markConversationRead(data.conversationId).catch(() => {});
+        return;
+      }
+
+      if (data.type === 'GVONE_INLINE_REPLY' && data.conversationId && data.replyText) {
+        sendInlineReplyToConversation(data.conversationId, data.replyText).catch(() => {});
+        return;
+      }
 
       if (data.type === 'GVONE_CALL_ACTION') {
         if (data.conversationId) {
@@ -434,15 +745,16 @@ export default function App() {
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleSwMessage);
     };
-  }, []);
+  }, [sendInlineReplyToConversation]);
 
-  // Handle opening the app directly from a mobile notification URL (?chat=...&msg=...&call=...&callAction=...)
+  // Handle opening the app directly from a mobile notification URL (?chat=...&msg=...&reply=...&call=...&callAction=...)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       const params = new URLSearchParams(window.location.search);
       const chatParam = params.get('chat');
       const msgParam = params.get('msg');
+      const replyParam = params.get('reply');
       const callParam = params.get('call');
       const callActionParam = params.get('callAction');
       const callTypeParam = params.get('callType') === 'video' ? 'video' : 'audio';
@@ -451,8 +763,14 @@ export default function App() {
         setActiveConversationId(chatParam);
         setActiveTab('chat');
         if (msgParam) setHighlightedMsgId(msgParam);
+        if (replyParam && replyParam.trim()) {
+          setTimeout(() => {
+            sendInlineReplyToConversation(chatParam, replyParam).catch(() => {});
+          }, 500);
+        }
         params.delete('chat');
         params.delete('msg');
+        params.delete('reply');
         mutated = true;
       }
       if (callActionParam) {
@@ -478,7 +796,7 @@ export default function App() {
     } catch {
       // Ignore
     }
-  }, []);
+  }, [sendInlineReplyToConversation]);
 
   const dismissAlert = useCallback((id: string) => {
     setAlertItems((prev) => prev.filter((item) => item.id !== id));
@@ -541,7 +859,7 @@ export default function App() {
     if (prefs.sound) {
       playMessageAlertSound(true);
     }
-    triggerNotificationVibration();
+    triggerNotificationVibration(prefs.vibration);
     const sampleTitle = 'Gvone Chat';
     const sampleBody = prefs.previews
       ? 'Hey! This is how new chat message alerts will look and sound.'
@@ -567,6 +885,8 @@ export default function App() {
                 title: sampleTitle,
                 body: sampleBody,
                 tag: 'gvone-test-alert',
+                prefs,
+                forceLoud: true,
               });
             }
           })
@@ -575,6 +895,8 @@ export default function App() {
               title: sampleTitle,
               body: sampleBody,
               tag: 'gvone-test-alert',
+              prefs,
+              forceLoud: true,
             }).catch(() => {});
           });
       } else {
@@ -582,6 +904,8 @@ export default function App() {
           title: sampleTitle,
           body: sampleBody,
           tag: 'gvone-test-alert',
+          prefs,
+          forceLoud: true,
         }).catch(() => {});
       }
     }
@@ -671,17 +995,19 @@ export default function App() {
       messages: ChatMessage[];
       scheduledMessages?: ScheduledMessage[];
     }) => {
+      liveSessionVerifiedRef.current = true;
+      const mergedMessages = mergeMessagesWithOutbox(data.messages, outboxRef.current);
       setCurrentUser(data.user);
       setProfiles(data.profiles);
       setConversations(data.conversations);
-      setMessages(data.messages);
-      seenMessageIdsRef.current = new Set(data.messages.map((m) => m.id));
+      setMessages(mergedMessages);
+      seenMessageIdsRef.current = new Set(mergedMessages.map((m) => m.id));
       hasBootedRef.current = true;
-      setScheduledMessages(
-        Array.isArray(data.scheduledMessages)
-          ? [...data.scheduledMessages].sort((a, b) => a.sendAt.localeCompare(b.sendAt))
-          : []
-      );
+      if (Array.isArray(data.scheduledMessages)) {
+        setScheduledMessages(
+          [...data.scheduledMessages].sort((a, b) => a.sendAt.localeCompare(b.sendAt))
+        );
+      }
       setAuthPrefill(null);
       setSavedProfiles(rememberProfile(data.user, mode));
       const localKey = `relay_followed_threads_${mode}_${data.user.id}`;
@@ -723,17 +1049,53 @@ export default function App() {
     [mode]
   );
 
+  // Persist current workspace snapshot to IndexedDB (with localStorage fallback) whenever data changes
+  useEffect(() => {
+    if (!currentUser || !hasBootedRef.current) return;
+    const timer = setTimeout(() => {
+      saveOfflineSnapshot({
+        version: 1,
+        scopeKey,
+        user: currentUser,
+        profiles,
+        conversations,
+        messages,
+        profilePosts,
+        statuses,
+        scheduledMessages,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [
+    scopeKey,
+    currentUser,
+    profiles,
+    conversations,
+    messages,
+    profilePosts,
+    statuses,
+    scheduledMessages,
+  ]);
+
   const attachAdapter = useCallback(
     (nextMode: TransportMode, nextConfig: AppwriteConfig) => {
       adapterRef.current?.disconnect();
+      const nextScopeKey = buildOfflineScopeKey(nextMode, nextConfig.projectId);
       const adapter =
         nextMode === 'appwrite' && isAppwriteConfigured(nextConfig)
           ? createAppwriteAdapter(nextConfig)
           : createLocalWsAdapter();
       adapterRef.current = adapter;
+      let cancelled = false;
 
       const unsubscribe = adapter.subscribe({
-        onConnectionChange: (isConn) => setConnected(isConn),
+        onConnectionChange: (isConn) => {
+          setConnected(isConn);
+          if (isConn) {
+            flushOutbox().catch(() => {});
+          }
+        },
         onProfileUpsert: (profile) => {
           setProfiles((prev) => {
             const exists = prev.some((p) => p.id === profile.id);
@@ -802,12 +1164,16 @@ export default function App() {
                 const isGroup = Boolean(conv && conv.type === 'group');
                 const senderName = sender?.name || msg.senderName || 'Someone';
 
-                if (prefs.sound) {
+                const inQuietHours = isWithinQuietHours(prefs);
+
+                if (prefs.sound && !inQuietHours) {
                   playMessageAlertSound();
                 }
-                triggerNotificationVibration();
+                if (!inQuietHours) {
+                  triggerNotificationVibration(prefs.vibration);
+                }
 
-                if (!isViewingThisChat) {
+                if (!isViewingThisChat && (!inQuietHours || prefs.headsUp)) {
                   pushChatAlert({
                     id: `msg_${msg.id}`,
                     conversationId: msg.conversationId,
@@ -826,10 +1192,14 @@ export default function App() {
                   showSystemMessageNotification({
                     title: isGroup ? `${display.title} · ${senderName}` : display.title,
                     body,
-                    tag: `gvone_conv_${msg.conversationId}`,
+                    tag: prefs.groupByConversation
+                      ? `gvone_conv_${msg.conversationId}`
+                      : `gvone_msg_${msg.id}`,
                     icon: (isGroup ? sender?.avatarUrl : display.peer?.avatarUrl) || './pwa-192x192.png',
+                    image: msg.type === 'image' ? msg.attachment?.url : undefined,
                     conversationId: msg.conversationId,
                     messageId: msg.id,
+                    prefs,
                     onClick: () => {
                       setActiveConversationId(msg.conversationId);
                       setInfoOpen(false);
@@ -913,35 +1283,89 @@ export default function App() {
       });
 
       setBooting(true);
-      adapter
-        .restoreSession()
-        .then((res) => {
+      liveSessionVerifiedRef.current = false;
+
+      const resetToSignedOut = () => {
+        liveSessionVerifiedRef.current = false;
+        outboxRef.current = [];
+        setQueuedCount(0);
+        hasBootedRef.current = false;
+        seenMessageIdsRef.current.clear();
+        setCurrentUser(null);
+        setProfiles([]);
+        setConversations([]);
+        setMessages([]);
+        setProfilePosts([]);
+        setActivePostModalId(null);
+        setStatuses([]);
+        setScheduledMessages([]);
+        setStatusViewerAuthorId(null);
+        setStatusComposerOpen(false);
+        setActiveConversationId(null);
+        setChatOriginTab(null);
+        setActiveTab('home');
+      };
+
+      (async () => {
+        let hydratedFromCache = false;
+        try {
+          const [cachedSnapshot, cachedOutbox] = await Promise.all([
+            loadOfflineSnapshot(nextScopeKey),
+            loadOfflineOutbox(nextScopeKey),
+          ]);
+          if (cancelled) return;
+          outboxRef.current = cachedOutbox;
+          setQueuedCount(cachedOutbox.length);
+
+          if (cachedSnapshot?.user) {
+            hydratedFromCache = true;
+            const mergedMsgs = mergeMessagesWithOutbox(cachedSnapshot.messages, cachedOutbox);
+            const now = Date.now();
+            setCurrentUser(cachedSnapshot.user);
+            setProfiles(cachedSnapshot.profiles);
+            setConversations(cachedSnapshot.conversations);
+            setMessages(mergedMsgs);
+            setProfilePosts(cachedSnapshot.profilePosts);
+            setStatuses(
+              cachedSnapshot.statuses.filter((s) => new Date(s.expiresAt).getTime() > now)
+            );
+            setScheduledMessages(cachedSnapshot.scheduledMessages);
+            seenMessageIdsRef.current = new Set(mergedMsgs.map((m) => m.id));
+            hasBootedRef.current = true;
+            setBooting(false);
+          }
+        } catch {
+          // Ignore cache hydration failures and fall through to server restore
+        }
+
+        try {
+          const res = await adapter.restoreSession();
+          if (cancelled) return;
           if (res) {
             applyBootstrap(res);
+            flushOutbox().catch(() => {});
           } else {
-            setCurrentUser(null);
-            setProfiles([]);
-            setConversations([]);
-            setMessages([]);
-            setProfilePosts([]);
-            setActivePostModalId(null);
-            setStatuses([]);
-            setScheduledMessages([]);
-            setStatusViewerAuthorId(null);
-            setStatusComposerOpen(false);
-            setActiveConversationId(null);
-            setChatOriginTab(null);
-            setActiveTab('home');
+            // Server confirmed session is invalid / signed out -> clear offline cache
+            await clearOfflineSnapshot(nextScopeKey);
+            await clearOfflineMediaCache();
+            if (!cancelled) resetToSignedOut();
           }
-        })
-        .catch(() => {
-          setCurrentUser(null);
-        })
-        .finally(() => setBooting(false));
+        } catch {
+          // Network/offline error: keep cached snapshot logged in instead of logging the user out!
+          if (!cancelled && !hydratedFromCache) {
+            resetToSignedOut();
+          }
+        } finally {
+          if (!cancelled) setBooting(false);
+        }
+      })();
 
-      return unsubscribe;
+      return () => {
+        cancelled = true;
+        unsubscribe();
+      };
     },
-    [applyBootstrap]
+    [applyBootstrap, flushOutbox]
   );
 
   useEffect(() => {
@@ -1582,8 +2006,11 @@ export default function App() {
   }, [messages, conversations, currentUser]);
 
   useEffect(() => {
-    updateDocumentTitleUnread(notificationPrefs.enabled ? unmutedUnreadCount : 0);
-  }, [notificationPrefs.enabled, unmutedUnreadCount]);
+    updateDocumentTitleUnread(
+      notificationPrefs.enabled ? unmutedUnreadCount : 0,
+      notificationPrefs.enabled && notificationPrefs.badge
+    );
+  }, [notificationPrefs.enabled, notificationPrefs.badge, unmutedUnreadCount]);
 
   const contactsCount = useMemo(
     () => (currentUser ? profiles.filter((p) => p.id !== currentUser.id).length : 0),
@@ -1673,7 +2100,18 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    await adapterRef.current?.signOut();
+    try {
+      await adapterRef.current?.signOut();
+    } catch {
+      // Allow signing out cleanly even while offline
+    }
+    await Promise.all([
+      clearOfflineSnapshot(scopeKeyRef.current),
+      clearOfflineMediaCache(),
+    ]).catch(() => {});
+    liveSessionVerifiedRef.current = false;
+    outboxRef.current = [];
+    setQueuedCount(0);
     setCurrentUser(null);
     setConversations([]);
     setMessages([]);
@@ -2227,6 +2665,7 @@ export default function App() {
     },
     [showToast]
   );
+  handleTriggerBotReplyRef.current = handleTriggerBotReply;
 
   // Auto-sync active RSS feed conversation when opened (cooldown: 3 minutes)
   useEffect(() => {
@@ -2485,6 +2924,7 @@ export default function App() {
           notionBlock: { isContent: true as const, align: 'left' as const },
         }
       : undefined;
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
     const optimistic: ChatMessage = {
       id: clientId,
       conversationId: activeConversationId,
@@ -2506,9 +2946,30 @@ export default function App() {
       deleteAfterViewing: shouldDeleteAfterViewing,
       createdAt: new Date().toISOString(),
       pending: true,
+      queued: isOfflineNow,
+    };
+
+    const queuePayload: QueuedTextMessage = {
+      id: clientId,
+      conversationId: activeConversationId,
+      senderId: currentUser.id,
+      senderName: currentUser.name,
+      text,
+      attachment: contentAttachment,
+      replyToId: optimistic.replyToId,
+      replyPreview: optimistic.replyPreview,
+      replySenderName: optimistic.replySenderName,
+      deleteAfterViewing: shouldDeleteAfterViewing,
+      createdAt: optimistic.createdAt,
     };
 
     setMessages((prev) => [...prev, optimistic]);
+    if (isOfflineNow) {
+      enqueueOfflineText(queuePayload);
+      showToast('Queued offline — will send automatically when back online.');
+      return;
+    }
+
     try {
       const confirmed = await adapterRef.current.sendMessage({
         id: clientId,
@@ -2521,7 +2982,11 @@ export default function App() {
         replySenderName: optimistic.replySenderName,
         deleteAfterViewing: shouldDeleteAfterViewing,
       });
-      setMessages((prev) => prev.map((m) => (m.id === clientId ? { ...confirmed, pending: false } : m)));
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === clientId ? { ...confirmed, pending: false, queued: false, failed: false } : m
+        )
+      );
       if (mode === 'appwrite' && activeConvObj && !isBotChat && !isRssConversation(activeConvObj)) {
         const recipients = activeConvObj.participantIds.filter(
           (pid) => pid !== currentUser.id && !activeConvObj.mutedBy.includes(pid)
@@ -2543,8 +3008,16 @@ export default function App() {
         handleTriggerBotReply(activeConvObj, text).catch(() => {});
       }
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== clientId));
-      showToast(err instanceof Error ? err.message : 'Failed to send message.');
+      if (isOfflineOrNetworkError(err)) {
+        enqueueOfflineText(queuePayload);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === clientId ? { ...m, pending: true, queued: true } : m))
+        );
+        showToast('Connection lost — message queued to send automatically.');
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== clientId));
+        showToast(err instanceof Error ? err.message : 'Failed to send message.');
+      }
     }
   };
 
@@ -2590,6 +3063,7 @@ export default function App() {
             title: isGroup ? `${conv.title || 'Group'} · ${currentUser.name}` : currentUser.name,
             body: label,
             icon: (isGroup ? conv.avatarUrl : currentUser.avatarUrl) || './pwa-192x192.png',
+            image: kind === 'image' ? attachment.url : undefined,
           });
         }
       }
@@ -4024,7 +4498,7 @@ export default function App() {
         }}
       />
 
-      <OfflineIndicator />
+      <OfflineIndicator queuedCount={queuedCount} />
     </>
   );
 }

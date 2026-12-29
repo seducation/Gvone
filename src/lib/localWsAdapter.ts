@@ -202,7 +202,22 @@ export function createLocalWsAdapter(): ChatAdapter {
     shouldReconnect = true;
     await connectSocket();
     const result = await new Promise<AuthBootstrapResult>((resolve, reject) => {
-      pendingAuth = { resolve, reject };
+      const timer = setTimeout(() => {
+        if (pendingAuth) {
+          pendingAuth = null;
+          reject(new Error('Connection timed out while authenticating.'));
+        }
+      }, 7000);
+      pendingAuth = {
+        resolve: (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
       sendPacket(mode, {
         email: cred.email?.trim().toLowerCase() || '',
         phone: cred.phone?.replace(/[^\d+]/g, '') || '',
@@ -222,17 +237,29 @@ export function createLocalWsAdapter(): ChatAdapter {
     mode: 'local',
 
     async restoreSession() {
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      let parsed: StoredLocalCred;
       try {
-        const raw = localStorage.getItem(SESSION_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as StoredLocalCred;
+        parsed = JSON.parse(raw) as StoredLocalCred;
+      } catch {
+        return null;
+      }
+      if (!parsed.phone && !parsed.email) return null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new Error('You appear to be offline.');
+      }
+      try {
         if (parsed.phone) {
           return await authenticate('auth:phone', { phone: parsed.phone, name: parsed.name });
         }
-        if (!parsed.email) return null;
         return await authenticate('auth:register', { email: parsed.email, name: parsed.name });
-      } catch {
-        return null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/invalid session|unauthorized|forbidden|account.*disabled/i.test(msg)) {
+          return null;
+        }
+        throw err;
       }
     },
 

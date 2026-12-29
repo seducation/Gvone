@@ -229,7 +229,70 @@ export function useAndroidBackNavigation(enabled: boolean) {
     };
 
     window.addEventListener('popstate', handlePopState);
+
+    let removeNativeBack: (() => void) | null = null;
+    try {
+      const cap = (window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: {
+            App?: {
+              addListener?: (
+                eventName: string,
+                cb: () => void
+              ) => Promise<{ remove: () => void }> | { remove: () => void };
+              minimizeApp?: () => Promise<void> | void;
+              exitApp?: () => Promise<void> | void;
+            };
+          };
+        };
+      }).Capacitor;
+      const appPlugin = cap?.Plugins?.App;
+      if (cap?.isNativePlatform?.() && appPlugin?.addListener) {
+        let disposed = false;
+        const result = appPlugin.addListener('backButton', () => {
+          const sorted = getSortedEntries();
+          const top = sorted[0];
+          if (top) {
+            top.getOnBack()();
+          } else if (typeof appPlugin.minimizeApp === 'function') {
+            Promise.resolve(appPlugin.minimizeApp()).catch(() => {});
+          } else if (typeof appPlugin.exitApp === 'function') {
+            Promise.resolve(appPlugin.exitApp()).catch(() => {});
+          }
+        });
+        Promise.resolve(result)
+          .then((handle) => {
+            if (disposed) {
+              try {
+                handle?.remove?.();
+              } catch {
+                // Ignore
+              }
+            } else if (handle && typeof handle.remove === 'function') {
+              removeNativeBack = () => {
+                try {
+                  handle.remove();
+                } catch {
+                  // Ignore
+                }
+              };
+            }
+          })
+          .catch(() => {});
+        return () => {
+          disposed = true;
+          removeNativeBack?.();
+          window.removeEventListener('popstate', handlePopState);
+          clearPendingPop();
+        };
+      }
+    } catch {
+      // Ignore if Capacitor App plugin is unavailable
+    }
+
     return () => {
+      removeNativeBack?.();
       window.removeEventListener('popstate', handlePopState);
       clearPendingPop();
     };

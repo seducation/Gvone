@@ -119,6 +119,8 @@ interface WebPushPayload {
   conversationId?: string;
   messageId?: string;
   icon?: string;
+  image?: string;
+  quiet?: boolean;
   tag?: string;
   force?: boolean;
   skipWhenFocused?: boolean;
@@ -150,6 +152,8 @@ async function sendWebPushToUser(userId: string, payload: WebPushPayload): Promi
     callerName: payload.callerName ? payload.callerName.slice(0, 80) : '',
     isGroup: Boolean(payload.isGroup),
     icon: payload.icon || './pwa-192x192.png',
+    ...(payload.image ? { image: payload.image } : {}),
+    quiet: Boolean(payload.quiet),
     tag:
       payload.tag ||
       (payload.callId
@@ -887,6 +891,8 @@ async function startServer() {
     const body = sanitizeText(req.body?.body, 240) || 'New message';
     const iconRaw = sanitizeText(req.body?.icon, 500);
     const icon = iconRaw && /^https?:\/\//i.test(iconRaw) ? iconRaw : './pwa-192x192.png';
+    const imageRaw = sanitizeText(req.body?.image, 600);
+    const image = imageRaw && /^https?:\/\//i.test(imageRaw) ? imageRaw : undefined;
     const rawRecipients: unknown[] = Array.isArray(req.body?.recipientIds) ? req.body.recipientIds : [];
     const recipientIds = Array.from(
       new Set(
@@ -914,6 +920,7 @@ async function startServer() {
           conversationId,
           messageId,
           icon,
+          image,
           tag: `gvone_conv_${conversationId}`,
         });
       })
