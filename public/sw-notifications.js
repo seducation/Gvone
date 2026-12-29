@@ -45,6 +45,7 @@ self.addEventListener('push', (event) => {
   if (kind === 'call') {
     const callOptions = {
       body: payload.body || (callType === 'video' ? 'Incoming video call' : 'Incoming voice call'),
+      dir: 'auto',
       icon: payload.icon || './pwa-192x192.png',
       badge: './ic_stat_gvone.png',
       tag,
@@ -93,6 +94,7 @@ self.addEventListener('push', (event) => {
   if (kind === 'missed_call') {
     const missedOptions = {
       body: payload.body || 'Missed call',
+      dir: 'auto',
       icon: payload.icon || './pwa-192x192.png',
       badge: './ic_stat_gvone.png',
       tag,
@@ -118,11 +120,13 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: payload.body || 'New message',
+    dir: 'auto',
     icon: payload.icon || './pwa-192x192.png',
     badge: './ic_stat_gvone.png',
     ...(imageUrl ? { image: imageUrl } : {}),
     tag,
     renotify: true,
+    requireInteraction: false,
     silent: Boolean(payload.quiet),
     vibrate: payload.quiet ? undefined : [150, 75, 150],
     timestamp: payload.timestamp || Date.now(),
@@ -173,50 +177,76 @@ self.addEventListener('notificationclick', (event) => {
 
   if (kind === 'message' && action === 'mark_read' && conversationId) {
     event.waitUntil(
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-        for (const client of clientList) {
-          try {
-            client.postMessage({
-              type: 'GVONE_MARK_READ',
-              conversationId,
-              messageId,
-            });
-          } catch {
-            // Ignore
-          }
-        }
-        return undefined;
-      })
-    );
-    return;
-  }
-
-  if (kind === 'message' && action === 'reply' && replyText && conversationId) {
-    event.waitUntil(
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-        if (clientList.length > 0) {
+      Promise.all([
+        self.registration
+          .getNotifications()
+          .then((list) => {
+            for (const n of list) {
+              const nd = n.data || {};
+              if (n.tag === `gvone_conv_${conversationId}` || (nd.conversationId === conversationId && nd.kind === 'message')) {
+                n.close();
+              }
+            }
+          })
+          .catch(() => {}),
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
           for (const client of clientList) {
             try {
               client.postMessage({
-                type: 'GVONE_INLINE_REPLY',
+                type: 'GVONE_MARK_READ',
                 conversationId,
                 messageId,
-                replyText,
               });
             } catch {
               // Ignore
             }
           }
           return undefined;
-        }
-        if (self.clients.openWindow) {
-          const params = new URLSearchParams();
-          params.set('chat', conversationId);
-          params.set('reply', replyText);
-          return self.clients.openWindow(`./?${params.toString()}`);
-        }
-        return undefined;
-      })
+        }),
+      ])
+    );
+    return;
+  }
+
+  if (kind === 'message' && action === 'reply' && replyText && conversationId) {
+    event.waitUntil(
+      Promise.all([
+        self.registration
+          .getNotifications()
+          .then((list) => {
+            for (const n of list) {
+              const nd = n.data || {};
+              if (n.tag === `gvone_conv_${conversationId}` || (nd.conversationId === conversationId && nd.kind === 'message')) {
+                n.close();
+              }
+            }
+          })
+          .catch(() => {}),
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+          if (clientList.length > 0) {
+            for (const client of clientList) {
+              try {
+                client.postMessage({
+                  type: 'GVONE_INLINE_REPLY',
+                  conversationId,
+                  messageId,
+                  replyText,
+                });
+              } catch {
+                // Ignore
+              }
+            }
+            return undefined;
+          }
+          if (self.clients.openWindow) {
+            const params = new URLSearchParams();
+            params.set('chat', conversationId);
+            params.set('reply', replyText);
+            return self.clients.openWindow(`./?${params.toString()}`);
+          }
+          return undefined;
+        }),
+      ])
     );
     return;
   }

@@ -27,6 +27,7 @@ import { PostCard } from './PostCard';
 import { ThemeGrid } from './ThemePicker';
 import { toHandle } from './commentText';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
+import { isWithinQuietHours } from '../lib/notifications';
 
 type ProfileTab = 'posts' | 'edit' | 'settings';
 
@@ -922,8 +923,13 @@ export function ProfileView({
                     className="w-full flex items-center justify-between gap-4 text-left"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-[var(--text-primary)]">
-                        Quiet Hours (Do Not Disturb)
+                      <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                        <span>Quiet Hours (Do Not Disturb)</span>
+                        {isWithinQuietHours(notificationPrefs) && (
+                          <span className="text-[10.5px] font-medium text-amber-600 dark:text-amber-400">
+                            Active now
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11.5px] text-[var(--text-secondary)]">
                         Silence sound, vibration, and pop-ups during your daily window

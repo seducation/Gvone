@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Maximize2,
@@ -11,9 +11,12 @@ import {
   SwitchCamera,
   Video,
   VideoOff,
+  Volume2,
+  VolumeX,
   WifiOff,
 } from 'lucide-react';
 import type { ActiveCallInfo, RemotePeerState } from '../hooks/useWebRTCCall';
+import { triggerHaptic } from '../lib/notifications';
 import type { CallPhase, ChatUser } from '../types/chat';
 import { Avatar } from './Avatar';
 
@@ -51,21 +54,33 @@ function formatCallTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
-function RemoteAudioPlayer({ peer }: { peer: RemotePeerState }) {
+function RemoteAudioPlayer({
+  peer,
+  muted,
+  sinkId,
+}: {
+  peer: RemotePeerState;
+  muted: boolean;
+  sinkId: string;
+}) {
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
-    const el = audioRef.current;
+    const el = audioRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (!el) return;
+    el.muted = muted;
     if (peer.stream) {
       if (el.srcObject !== peer.stream) {
         el.srcObject = peer.stream;
+      }
+      if (sinkId && typeof el.setSinkId === 'function') {
+        el.setSinkId(sinkId).catch(() => {});
       }
       el.play().catch(() => {});
     } else {
       el.srcObject = null;
     }
-  }, [peer.stream]);
+  }, [peer.stream, muted, sinkId]);
 
   return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
 }
@@ -180,7 +195,7 @@ function LocalVideoPreview({
   }, [stream, showVideo]);
 
   return (
-    <div className="absolute bottom-24 right-4 sm:bottom-28 sm:right-6 z-20 w-28 h-40 sm:w-36 sm:h-52 rounded-2xl overflow-hidden bg-[#1a1d24] border border-white/20 shadow-[0_12px_32px_rgba(0,0,0,0.5)] flex items-center justify-center">
+    <div className="absolute bottom-[calc(env(safe-area-inset-bottom,0px)+6.5rem)] right-3.5 sm:bottom-28 sm:right-6 z-20 w-28 h-40 sm:w-36 sm:h-52 rounded-2xl overflow-hidden bg-[#1a1d24] border border-white/20 shadow-[0_12px_32px_rgba(0,0,0,0.5)] flex items-center justify-center transition-all">
       {showVideo ? (
         <video
           ref={videoRef}
@@ -228,6 +243,27 @@ export function CallModal({
   onFlipCamera,
   onToggleScreenShare,
 }: CallModalProps) {
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [sinkId, setSinkId] = useState('');
+  const [controlsHidden, setControlsHidden] = useState(false);
+
+  useEffect(() => {
+    if (phase === 'idle') {
+      setSpeakerMuted(false);
+      setControlsHidden(false);
+      return;
+    }
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!md?.enumerateDevices) return;
+    md.enumerateDevices()
+      .then((devices) => {
+        const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.deviceId);
+        setAudioOutputs(outputs);
+      })
+      .catch(() => {});
+  }, [phase]);
+
   if (phase === 'idle' || !callInfo) return null;
 
   const isVideoMode =
@@ -239,11 +275,25 @@ export function CallModal({
   const connectedPeers = remotePeers.filter((p) => p.connectionState === 'connected');
   const displayPeers = connectedPeers.length > 0 ? connectedPeers : remotePeers;
   const canScreenShare = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getDisplayMedia);
+  const canCycleOutput = audioOutputs.length > 1;
+
+  const handleSpeakerAction = () => {
+    triggerHaptic('light');
+    if (canCycleOutput && !speakerMuted) {
+      const idx = audioOutputs.findIndex((d) => d.deviceId === sinkId);
+      const next = audioOutputs[(idx + 1) % audioOutputs.length];
+      if (next) {
+        setSinkId(next.deviceId);
+        return;
+      }
+    }
+    setSpeakerMuted((v) => !v);
+  };
 
   const audioPlayers = (
     <div aria-hidden="true" className="hidden">
       {remotePeers.map((peer) => (
-        <RemoteAudioPlayer key={peer.userId} peer={peer} />
+        <RemoteAudioPlayer key={peer.userId} peer={peer} muted={speakerMuted} sinkId={sinkId} />
       ))}
     </div>
   );
@@ -252,7 +302,7 @@ export function CallModal({
     return (
       <>
         {audioPlayers}
-        <div className="fixed top-4 right-4 z-[70] flex items-center gap-3 pl-2.5 pr-2 py-2 rounded-2xl bg-[#111418]/95 backdrop-blur-xl text-white border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.45)] max-w-[calc(100vw-2rem)]">
+        <div className="fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] right-3 sm:top-4 sm:right-4 z-[70] flex items-center gap-2.5 pl-2.5 pr-2 py-2 rounded-2xl bg-[#111418]/95 backdrop-blur-xl text-white border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.45)] max-w-[calc(100vw-1.5rem)]">
           <button
             type="button"
             onClick={() => onSetMinimized(false)}
@@ -322,10 +372,10 @@ export function CallModal({
           role="dialog"
           aria-modal="true"
           aria-label={callInfo.callType === 'video' ? 'Incoming video call' : 'Incoming voice call'}
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 backdrop-blur-md p-4"
+          className="fixed inset-0 h-dvh z-[80] flex flex-col items-center justify-between bg-gradient-to-b from-[#0b1016] via-[#10161e] to-[#080a0d] text-white px-6 pt-[calc(env(safe-area-inset-top,0px)+2.75rem)] pb-[calc(env(safe-area-inset-bottom,0px)+3rem)] sm:justify-center sm:bg-black/75 sm:backdrop-blur-md"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-[#14171c] border border-white/12 shadow-[0_24px_64px_rgba(0,0,0,0.65)] p-7 flex flex-col items-center text-center text-white">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-medium text-white/85 mb-6">
+          <div className="flex flex-col items-center text-center sm:w-full sm:max-w-sm sm:rounded-3xl sm:bg-[#14171c] sm:border sm:border-white/12 sm:shadow-[0_24px_64px_rgba(0,0,0,0.65)] sm:p-7">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-medium text-white/85 mb-8 sm:mb-6">
               {callInfo.callType === 'video' ? (
                 <Video className="h-3.5 w-3.5 text-[#3ea6ff]" />
               ) : (
@@ -336,9 +386,9 @@ export function CallModal({
               </span>
             </div>
 
-            <div className="relative mb-5">
-              <div className="absolute -inset-4 rounded-full border border-emerald-400/30 animate-ping" />
-              <div className="absolute -inset-2 rounded-full bg-emerald-500/15" />
+            <div className="relative mb-6 sm:mb-5">
+              <div className="absolute -inset-5 rounded-full border border-emerald-400/30 animate-ping" />
+              <div className="absolute -inset-2.5 rounded-full bg-emerald-500/15" />
               <Avatar
                 name={callInfo.remoteLabel}
                 seed={callInfo.conversationId}
@@ -347,18 +397,21 @@ export function CallModal({
               />
             </div>
 
-            <h2 className="font-display text-xl font-semibold tracking-tight text-white">
+            <h2 className="font-display text-2xl sm:text-xl font-semibold tracking-tight text-white">
               {callInfo.remoteLabel}
             </h2>
             {callInfo.isGroup && (
               <p className="text-xs text-white/60 mt-1">Group call</p>
             )}
 
-            <div className="mt-8 flex items-center justify-center gap-8">
+            <div className="hidden sm:flex mt-8 items-center justify-center gap-8">
               <div className="flex flex-col items-center gap-2">
                 <button
                   type="button"
-                  onClick={onDecline}
+                  onClick={() => {
+                    triggerHaptic('medium');
+                    onDecline();
+                  }}
                   className="h-14 w-14 rounded-full bg-rose-600 hover:bg-rose-500 active:scale-95 text-white flex items-center justify-center shadow-lg transition-all"
                   aria-label="Decline call"
                 >
@@ -370,7 +423,10 @@ export function CallModal({
               <div className="flex flex-col items-center gap-2">
                 <button
                   type="button"
-                  onClick={onAccept}
+                  onClick={() => {
+                    triggerHaptic('success');
+                    onAccept();
+                  }}
                   className="h-14 w-14 rounded-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white flex items-center justify-center shadow-lg transition-all"
                   aria-label="Accept call"
                 >
@@ -382,6 +438,43 @@ export function CallModal({
                 </button>
                 <span className="text-xs text-white/70">Accept</span>
               </div>
+            </div>
+          </div>
+
+          {/* Mobile bottom-anchored thumb-friendly incoming call buttons */}
+          <div className="flex sm:hidden w-full max-w-xs items-center justify-between px-4">
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('medium');
+                  onDecline();
+                }}
+                className="h-16 w-16 rounded-full bg-rose-600 active:scale-90 text-white flex items-center justify-center shadow-[0_8px_28px_rgba(225,29,72,0.45)] transition-transform"
+                aria-label="Decline call"
+              >
+                <PhoneOff className="h-7 w-7" />
+              </button>
+              <span className="text-xs font-medium text-white/80">Decline</span>
+            </div>
+
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('success');
+                  onAccept();
+                }}
+                className="h-16 w-16 rounded-full bg-emerald-600 active:scale-90 text-white flex items-center justify-center shadow-[0_8px_28px_rgba(16,185,129,0.45)] transition-transform"
+                aria-label="Accept call"
+              >
+                {callInfo.callType === 'video' ? (
+                  <Video className="h-7 w-7" />
+                ) : (
+                  <Phone className="h-7 w-7" />
+                )}
+              </button>
+              <span className="text-xs font-medium text-white/80">Accept</span>
             </div>
           </div>
         </div>
@@ -403,9 +496,13 @@ export function CallModal({
         role="dialog"
         aria-modal="true"
         aria-label={callInfo.callType === 'video' ? 'Video call' : 'Voice call'}
-        className="fixed inset-0 z-[80] bg-[#0b0d10] text-white flex flex-col overflow-hidden"
+        className="fixed inset-0 h-dvh z-[80] bg-[#0b0d10] text-white flex flex-col overflow-hidden"
       >
-        <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between px-4 sm:px-6 py-4 bg-gradient-to-b from-black/70 via-black/35 to-transparent">
+        <div
+          className={`absolute top-0 inset-x-0 z-20 flex items-center justify-between px-4 sm:px-6 pt-[calc(env(safe-area-inset-top,0px)+0.875rem)] pb-4 bg-gradient-to-b from-black/70 via-black/35 to-transparent transition-opacity duration-200 ${
+            controlsHidden && phase === 'active' && isVideoMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-base font-semibold truncate text-white">
               {callInfo.remoteLabel}
@@ -428,7 +525,10 @@ export function CallModal({
 
           <button
             type="button"
-            onClick={() => onSetMinimized(true)}
+            onClick={() => {
+              triggerHaptic('light');
+              onSetMinimized(true);
+            }}
             className="h-9 w-9 rounded-xl bg-white/12 hover:bg-white/20 backdrop-blur-md text-white flex items-center justify-center transition-colors"
             title="Minimize call"
             aria-label="Minimize call"
@@ -438,7 +538,10 @@ export function CallModal({
         </div>
 
         {phase === 'active' && isVideoMode ? (
-          <div className={`flex-1 grid ${gridColsClass} h-full w-full relative`}>
+          <div
+            onClick={() => setControlsHidden((v) => !v)}
+            className={`flex-1 grid ${gridColsClass} h-full w-full relative`}
+          >
             {displayPeers.map((peer) => (
               <RemoteVideoTile
                 key={peer.userId}
@@ -552,11 +655,18 @@ export function CallModal({
           />
         )}
 
-        <div className="absolute bottom-0 inset-x-0 z-20 flex items-center justify-center px-4 pb-6 pt-8 bg-gradient-to-t from-black/80 via-black/40 to-transparent">
-          <div className="flex items-center gap-2.5 sm:gap-3.5 px-4 py-3 rounded-2xl bg-[#181c22]/90 backdrop-blur-xl border border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.5)]">
+        <div
+          className={`absolute bottom-0 inset-x-0 z-20 flex items-center justify-center px-3 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] pt-8 bg-gradient-to-t from-black/80 via-black/40 to-transparent transition-opacity duration-200 ${
+            controlsHidden && phase === 'active' && isVideoMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <div className="flex items-center gap-2 sm:gap-3.5 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl bg-[#181c22]/90 backdrop-blur-xl border border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.5)]">
             <button
               type="button"
-              onClick={onToggleMute}
+              onClick={() => {
+                triggerHaptic('light');
+                onToggleMute();
+              }}
               className={`h-12 w-12 rounded-full flex items-center justify-center transition-all active:scale-95 ${
                 audioMuted
                   ? 'bg-white text-[#0b0d10]'
@@ -570,7 +680,30 @@ export function CallModal({
 
             <button
               type="button"
-              onClick={onToggleCamera}
+              onClick={handleSpeakerAction}
+              className={`h-12 w-12 rounded-full flex items-center justify-center transition-all active:scale-95 ${
+                speakerMuted
+                  ? 'bg-white text-[#0b0d10]'
+                  : 'bg-white/14 hover:bg-white/22 text-white'
+              }`}
+              title={
+                speakerMuted
+                  ? 'Unmute speaker'
+                  : canCycleOutput
+                    ? 'Switch audio output'
+                    : 'Mute speaker'
+              }
+              aria-label={speakerMuted ? 'Unmute speaker' : 'Mute speaker'}
+            >
+              {speakerMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                onToggleCamera();
+              }}
               className={`h-12 w-12 rounded-full flex items-center justify-center transition-all active:scale-95 ${
                 videoEnabled
                   ? 'bg-white/14 hover:bg-white/22 text-white'
@@ -585,7 +718,10 @@ export function CallModal({
             {videoEnabled && !screenSharing && (
               <button
                 type="button"
-                onClick={onFlipCamera}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onFlipCamera();
+                }}
                 className="h-12 w-12 rounded-full bg-white/14 hover:bg-white/22 text-white flex items-center justify-center transition-all active:scale-95"
                 title="Switch camera"
                 aria-label="Switch camera"
@@ -597,7 +733,10 @@ export function CallModal({
             {canScreenShare && (
               <button
                 type="button"
-                onClick={onToggleScreenShare}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onToggleScreenShare();
+                }}
                 className={`hidden sm:flex h-12 w-12 rounded-full items-center justify-center transition-all active:scale-95 ${
                   screenSharing
                     ? 'bg-emerald-500 text-white'
@@ -612,8 +751,11 @@ export function CallModal({
 
             <button
               type="button"
-              onClick={onEnd}
-              className="h-12 w-14 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center transition-all active:scale-95 ml-1"
+              onClick={() => {
+                triggerHaptic('medium');
+                onEnd();
+              }}
+              className="h-12 w-14 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center transition-all active:scale-95 ml-0.5 sm:ml-1"
               title="End call"
               aria-label="End call"
             >

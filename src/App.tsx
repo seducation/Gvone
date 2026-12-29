@@ -84,6 +84,7 @@ import {
 import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
 import {
+  clearConversationNotifications,
   ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
   getNotificationPermission,
@@ -666,6 +667,7 @@ export default function App() {
       },
       onMarkRead: (conversationId) => {
         adapterRef.current?.markConversationRead(conversationId).catch(() => {});
+        clearConversationNotifications(conversationId).catch(() => {});
       },
       onCallAction: (action, conversationId, callId, callType) => {
         if (conversationId) {
@@ -703,6 +705,7 @@ export default function App() {
 
       if (data.type === 'GVONE_MARK_READ' && data.conversationId) {
         adapterRef.current?.markConversationRead(data.conversationId).catch(() => {});
+        clearConversationNotifications(data.conversationId).catch(() => {});
         return;
       }
 
@@ -1136,6 +1139,7 @@ export default function App() {
           const myId = currentUserRef.current?.id;
           if (activeId === msg.conversationId && myId && msg.senderId !== myId) {
             adapter.markConversationRead(msg.conversationId).catch(() => {});
+            clearConversationNotifications(msg.conversationId).catch(() => {});
           }
 
           // Trigger real-time chat message alert for new incoming messages
@@ -1178,7 +1182,7 @@ export default function App() {
                   triggerNotificationVibration(prefs.vibration);
                 }
 
-                if (!isViewingThisChat && (!inQuietHours || prefs.headsUp)) {
+                if (!isViewingThisChat && prefs.headsUp && !inQuietHours) {
                   pushChatAlert({
                     id: `msg_${msg.id}`,
                     conversationId: msg.conversationId,
@@ -1395,6 +1399,7 @@ export default function App() {
     if (hasUnread) {
       adapterRef.current.markConversationRead(activeConversationId).catch(() => {});
     }
+    clearConversationNotifications(activeConversationId).catch(() => {});
   }, [activeConversationId, currentUser, messages]);
 
   const expireViewedInConversation = useCallback((convId: string) => {

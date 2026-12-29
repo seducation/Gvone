@@ -154,6 +154,12 @@ interface CapLocalNotificationsPlugin {
   }) => Promise<void>;
   cancel?: (options: { notifications: Array<{ id: number }> }) => Promise<void>;
   getPending?: () => Promise<{ notifications?: Array<{ id: number; extra?: Record<string, unknown> }> }>;
+  getDeliveredNotifications?: () => Promise<{
+    notifications?: Array<{ id: number; tag?: string; extra?: Record<string, unknown> }>;
+  }>;
+  removeDeliveredNotifications?: (options: {
+    notifications: Array<{ id: number; tag?: string }>;
+  }) => Promise<void>;
   addListener?: (
     eventName: string,
     cb: (event: {
@@ -507,6 +513,71 @@ export function triggerNotificationVibration(enabled = true): void {
   }
 }
 
+export function triggerHaptic(kind: 'light' | 'medium' | 'success' | 'error' = 'light'): void {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    if (!loadNotificationPrefs().vibration) return;
+    if (kind === 'light') navigator.vibrate(12);
+    else if (kind === 'medium') navigator.vibrate(24);
+    else if (kind === 'success') navigator.vibrate([14, 36, 18]);
+    else navigator.vibrate([32, 40, 32]);
+  } catch {
+    // Ignore on unsupported devices
+  }
+}
+
+export async function clearConversationNotifications(conversationId: string): Promise<void> {
+  if (!conversationId) return;
+  const tag = `gvone_conv_${conversationId}`;
+
+  const nativePlugin = getCapacitorLocalNotifications();
+  if (nativePlugin) {
+    try {
+      const idsToCancel = new Set<number>([stableNotifId(`conv_${conversationId}`)]);
+      const delivered = await nativePlugin.getDeliveredNotifications?.();
+      const matchedDelivered: Array<{ id: number; tag?: string }> = [];
+      for (const n of delivered?.notifications || []) {
+        if (
+          n.extra?.conversationId === conversationId &&
+          n.extra?.kind !== 'call' &&
+          n.extra?.kind !== 'scheduled_reminder'
+        ) {
+          matchedDelivered.push({ id: n.id, tag: n.tag });
+          idsToCancel.add(n.id);
+        }
+      }
+      if (matchedDelivered.length > 0 && nativePlugin.removeDeliveredNotifications) {
+        await nativePlugin.removeDeliveredNotifications({ notifications: matchedDelivered });
+      }
+      if (nativePlugin.cancel) {
+        await nativePlugin.cancel({
+          notifications: Array.from(idsToCancel).map((id) => ({ id })),
+        });
+      }
+    } catch {
+      // Ignore native clear failures
+    }
+  }
+
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg || typeof reg.getNotifications !== 'function') return;
+    const all = await reg.getNotifications();
+    for (const n of all) {
+      const data = (n.data || {}) as { conversationId?: string; kind?: string };
+      if (
+        n.tag === tag ||
+        (data.conversationId === conversationId && data.kind === 'message')
+      ) {
+        n.close();
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export function playMessageAlertSound(force = false): void {
   const nowMs = Date.now();
   if (!force && nowMs - lastSoundPlayedAt < SOUND_COOLDOWN_MS) return;
@@ -653,10 +724,12 @@ export async function showSystemMessageNotification(options: {
   } = {
     body: options.body,
     tag,
+    dir: 'auto',
     icon: iconUrl,
     badge: './ic_stat_gvone.png',
     ...(imageUrl ? { image: imageUrl } : {}),
     renotify: prefs.groupByConversation,
+    requireInteraction: false,
     silent: quiet,
     ...(useVibration ? { vibrate: [120, 60, 120] } : {}),
     actions: options.conversationId

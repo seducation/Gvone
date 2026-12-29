@@ -9,6 +9,7 @@ import {
   startCallToneLoop,
   startCallVibrationLoop,
   startIncomingCallTitleAlert,
+  triggerHaptic,
 } from '../lib/notifications';
 import type {
   CallLogStatus,
@@ -1714,6 +1715,90 @@ export function useWebRTCCall({
       active = false;
     };
   }, []);
+
+  // Keep the Android screen awake during ringing and active calls
+  useEffect(() => {
+    if (phase === 'idle' || typeof navigator === 'undefined') return;
+    const wlApi = (navigator as Navigator & {
+      wakeLock?: { request?: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    }).wakeLock;
+    if (!wlApi?.request) return;
+
+    let cancelled = false;
+    let sentinel: { release: () => Promise<void> } | null = null;
+
+    const acquire = () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      wlApi.request?.('screen')
+        .then((s) => {
+          if (cancelled) {
+            s.release().catch(() => {});
+          } else {
+            sentinel = s;
+          }
+        })
+        .catch(() => {});
+    };
+
+    acquire();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') acquire();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sentinel) {
+        sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [phase]);
+
+  // Publish active call details to Android MediaSession (headset / shade controls)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    if (phase === 'idle' || !callInfo) {
+      try {
+        ms.metadata = null;
+        ms.playbackState = 'none';
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+    try {
+      const label = callInfo.callType === 'video' ? 'Video call' : 'Voice call';
+      if (typeof MediaMetadata !== 'undefined') {
+        ms.metadata = new MediaMetadata({
+          title: callInfo.remoteLabel,
+          artist:
+            phase === 'incoming'
+              ? `Incoming ${label.toLowerCase()}`
+              : phase === 'outgoing'
+                ? `Calling · ${label}`
+                : phase === 'connecting'
+                  ? `Connecting · ${label}`
+                  : `Gvone ${label}`,
+          artwork: callInfo.remoteAvatarUrl
+            ? [{ src: callInfo.remoteAvatarUrl, sizes: '192x192' }]
+            : [{ src: './pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+        });
+      }
+      ms.playbackState = phase === 'active' ? 'playing' : 'paused';
+    } catch {
+      // Ignore on browsers that restrict MediaMetadata
+    }
+  }, [phase, callInfo]);
+
+  // Subtle haptic confirmation when a call connects
+  useEffect(() => {
+    if (phase === 'active') {
+      triggerHaptic('success');
+    }
+  }, [phase]);
 
   // Watchdog while stuck in 'connecting' so dropped offers/answers retry automatically
   useEffect(() => {

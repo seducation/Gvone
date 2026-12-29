@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type TouchEvent } from 'react';
 import { Bell, MessageSquare, PhoneMissed, PhoneOutgoing, Video, X } from 'lucide-react';
 import type { CallType } from '../types/chat';
 import { Avatar } from './Avatar';
@@ -45,6 +45,9 @@ function AlertToastCard({
   const remainingRef = useRef(dismissMs);
   const startRef = useRef(Date.now());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     const startTimer = () => {
@@ -59,7 +62,7 @@ function AlertToastCard({
     };
   }, [onDismiss]);
 
-  const handleMouseEnter = () => {
+  const pauseTimer = () => {
     if (pausedRef.current) return;
     pausedRef.current = true;
     if (timerRef.current) {
@@ -70,7 +73,7 @@ function AlertToastCard({
     remainingRef.current = Math.max(1000, remainingRef.current - elapsed);
   };
 
-  const handleMouseLeave = () => {
+  const resumeTimer = () => {
     if (!pausedRef.current) return;
     pausedRef.current = false;
     startRef.current = Date.now();
@@ -79,13 +82,58 @@ function AlertToastCard({
     }, remainingRef.current);
   };
 
+  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    pauseTimer();
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    setDragging(true);
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - start.x;
+    const dy = e.touches[0].clientY - start.y;
+    // Allow swiping left/right or upward (like Android heads-up shade)
+    setDragOffset({ x: dx, y: Math.min(0, dy) });
+  };
+
+  const handleTouchEnd = () => {
+    const { x, y } = dragOffset;
+    touchStartRef.current = null;
+    setDragging(false);
+    if (Math.abs(x) > 84 || y < -42) {
+      onDismiss();
+      return;
+    }
+    setDragOffset({ x: 0, y: 0 });
+    resumeTimer();
+  };
+
+  const dismissOpacity = Math.max(
+    0.25,
+    1 - Math.max(Math.abs(dragOffset.x) / 220, Math.abs(dragOffset.y) / 96)
+  );
+
   return (
     <div
       role="status"
       aria-live={alert.isMissedCall ? 'assertive' : 'polite'}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      className={`alert-enter pointer-events-auto relative overflow-hidden rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-xl border shadow-[0_12px_32px_rgba(0,0,0,0.28)] ${
+      onMouseEnter={pauseTimer}
+      onMouseLeave={resumeTimer}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      style={{
+        transform:
+          dragOffset.x !== 0 || dragOffset.y !== 0
+            ? `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)`
+            : undefined,
+        opacity: dragOffset.x !== 0 || dragOffset.y !== 0 ? dismissOpacity : undefined,
+        transition: dragging ? 'none' : 'transform 180ms ease, opacity 180ms ease',
+      }}
+      className={`alert-enter pointer-events-auto touch-pan-x relative overflow-hidden rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-xl border shadow-[0_12px_32px_rgba(0,0,0,0.28)] ${
         alert.isMissedCall ? 'border-rose-500/40' : 'border-[var(--border-subtle)]'
       }`}
     >
