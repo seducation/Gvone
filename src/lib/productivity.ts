@@ -622,9 +622,9 @@ export function saveChatSortModes(
   }
 }
 
-export function loadConversationOrders(userId: string): Record<string, string[]> {
+export function loadThreadOrders(mode: TransportMode, userId: string): Record<string, string[]> {
   try {
-    const raw = localStorage.getItem(`relay_conv_order_v1_${userId}`);
+    const raw = localStorage.getItem(`relay_thread_order_v1_${mode}_${userId}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -636,22 +636,24 @@ export function loadConversationOrders(userId: string): Record<string, string[]>
   return {};
 }
 
-export function saveConversationOrders(
+export function saveThreadOrders(
+  mode: TransportMode,
   userId: string,
   orders: Record<string, string[]>
 ): void {
   try {
-    localStorage.setItem(`relay_conv_order_v1_${userId}`, JSON.stringify(orders));
+    localStorage.setItem(`relay_thread_order_v1_${mode}_${userId}`, JSON.stringify(orders));
   } catch {
     // Ignore
   }
 }
 
-export function loadConversationSortModes(
+export function loadThreadSortModes(
+  mode: TransportMode,
   userId: string
 ): Record<string, ChatSortMode> {
   try {
-    const raw = localStorage.getItem(`relay_conv_sort_v1_${userId}`);
+    const raw = localStorage.getItem(`relay_thread_sort_v1_${mode}_${userId}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -663,13 +665,15 @@ export function loadConversationSortModes(
   return {};
 }
 
-export function saveConversationSortModes(
+export function saveThreadSortModes(
+  mode: TransportMode,
   userId: string,
   sortModes: Record<string, ChatSortMode>
 ): void {
   try {
-    localStorage.setItem(`relay_conv_sort_v1_${userId}`, JSON.stringify(sortModes));
+    localStorage.setItem(`relay_thread_sort_v1_${mode}_${userId}`, JSON.stringify(sortModes));
   } catch {
     // Ignore
   }
 }
+

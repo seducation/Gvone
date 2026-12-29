@@ -27,6 +27,7 @@ import {
   isRssConversation,
   isThreadConversation,
 } from '../lib/appwriteConfig';
+import type { ChatSortMode } from '../lib/productivity';
 import type {
   ChatConversation,
   ChatFilterTab,
@@ -57,6 +58,8 @@ interface SidebarProps {
   savedProfiles: SavedProfileEntry[];
   switchingProfileId?: string | null;
   followedThreadIds?: Set<string>;
+  threadSortModes?: Record<string, ChatSortMode>;
+  threadOrders?: Record<string, string[]>;
   onToggleFollowThread?: (threadId: string) => void;
   onSelectConversation: (conversationId: string) => void;
   onOpenNewChat: () => void;
@@ -144,6 +147,8 @@ export function Sidebar({
   savedProfiles,
   switchingProfileId,
   followedThreadIds,
+  threadSortModes,
+  threadOrders,
   onToggleFollowThread,
   onSelectConversation,
   onOpenNewChat,
@@ -222,8 +227,17 @@ export function Sidebar({
       list.push(c);
       map.set(parentId, list);
     }
-    for (const list of map.values()) {
+    for (const [parentId, list] of map.entries()) {
+      const sortMode = threadSortModes?.[parentId] || 'timestamp';
+      const orderList = sortMode === 'arranged' ? threadOrders?.[parentId] || [] : [];
+      const orderIndex =
+        orderList.length > 0 ? new Map(orderList.map((id, idx) => [id, idx])) : null;
       list.sort((a, b) => {
+        if (orderIndex && orderIndex.size > 0) {
+          const ai = orderIndex.has(a.id) ? orderIndex.get(a.id)! : Number.MAX_SAFE_INTEGER;
+          const bi = orderIndex.has(b.id) ? orderIndex.get(b.id)! : Number.MAX_SAFE_INTEGER;
+          if (ai !== bi) return ai - bi;
+        }
         const af = followedSet.has(a.id) ? 1 : 0;
         const bf = followedSet.has(b.id) ? 1 : 0;
         if (af !== bf) return bf - af;
@@ -234,7 +248,7 @@ export function Sidebar({
       });
     }
     return map;
-  }, [conversations, followedSet, unreadByConv]);
+  }, [conversations, followedSet, unreadByConv, threadSortModes, threadOrders]);
 
   const lastSenderByConv = useMemo(() => {
     const map = new Map<string, { senderId: string; senderName: string; createdAt: string }>();
@@ -755,6 +769,7 @@ export function Sidebar({
                       </div>
                     </div>
                   </button>
+
                 </div>
 
                 {/* Nested Secondary Threads (curved L-shaped connector -> 24px circular avatar) */}
