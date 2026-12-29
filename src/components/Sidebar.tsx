@@ -253,6 +253,33 @@ export function Sidebar({
     return map;
   }, [conversations, unreadByConv]);
 
+  const lastSenderByConv = useMemo(() => {
+    const map = new Map<string, { senderId: string; senderName: string; createdAt: string }>();
+    for (const m of messages) {
+      if (m.deleted || m.attachment?.snap?.isSnap) continue;
+      const cur = map.get(m.conversationId);
+      if (!cur || toTimestampMs(m.createdAt) > toTimestampMs(cur.createdAt)) {
+        map.set(m.conversationId, {
+          senderId: m.senderId,
+          senderName: m.senderName,
+          createdAt: m.createdAt,
+        });
+      }
+    }
+    return map;
+  }, [messages]);
+
+  const getEffectiveTimestamp = (conv: ChatConversation): { iso: string; ms: number } => {
+    const convIso = conv.lastMessageAt || conv.createdAt;
+    const convMs = toTimestampMs(convIso);
+    const msgIso = lastSenderByConv.get(conv.id)?.createdAt;
+    const msgMs = toTimestampMs(msgIso);
+    if (msgIso && msgMs > convMs) {
+      return { iso: msgIso, ms: msgMs };
+    }
+    return { iso: convIso, ms: convMs };
+  };
+
   const threadsByParent = useMemo(() => {
     const map = new Map<string, ChatConversation[]>();
     for (const c of conversations) {
@@ -270,27 +297,19 @@ export function Sidebar({
         const au = (unreadByConv.get(a.id) || 0) > 0 ? 1 : 0;
         const bu = (unreadByConv.get(b.id) || 0) > 0 ? 1 : 0;
         if (au !== bu) return bu - au;
-        return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
+        const ams = Math.max(
+          toTimestampMs(a.lastMessageAt || a.createdAt),
+          toTimestampMs(lastSenderByConv.get(a.id)?.createdAt)
+        );
+        const bms = Math.max(
+          toTimestampMs(b.lastMessageAt || b.createdAt),
+          toTimestampMs(lastSenderByConv.get(b.id)?.createdAt)
+        );
+        return bms - ams;
       });
     }
     return map;
-  }, [conversations, followedSet, unreadByConv]);
-
-  const lastSenderByConv = useMemo(() => {
-    const map = new Map<string, { senderId: string; senderName: string; createdAt: string }>();
-    for (const m of messages) {
-      if (m.deleted || m.attachment?.snap?.isSnap) continue;
-      const cur = map.get(m.conversationId);
-      if (!cur || m.createdAt.localeCompare(cur.createdAt) > 0) {
-        map.set(m.conversationId, {
-          senderId: m.senderId,
-          senderName: m.senderName,
-          createdAt: m.createdAt,
-        });
-      }
-    }
-    return map;
-  }, [messages]);
+  }, [conversations, followedSet, unreadByConv, lastSenderByConv]);
 
   const snapStatusByConv = useMemo(() => {
     const map = new Map<string, 'unopened' | 'replay' | 'sent'>();
@@ -377,8 +396,7 @@ export function Sidebar({
         const bPinned = b.pinnedBy.includes(currentUser.id) ? 1 : 0;
         if (aPinned !== bPinned) return bPinned - aPinned;
         return (
-          toTimestampMs(b.lastMessageAt || b.createdAt) -
-          toTimestampMs(a.lastMessageAt || a.createdAt)
+          getEffectiveTimestamp(b).ms - getEffectiveTimestamp(a).ms
         );
       });
   }, [
@@ -389,6 +407,7 @@ export function Sidebar({
     unreadByConv,
     activeOrderList,
     isCustomSortActive,
+    lastSenderByConv,
   ]);
 
   const filteredConversations = useMemo(() => {
@@ -678,7 +697,7 @@ export function Sidebar({
           </div>
         </div>
 
-        {isDragActive && (
+        {isDragActive ? (
           <div className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)]/70 border border-[var(--accent-primary)]/20 flex items-center justify-between gap-2 text-[11px]">
             <span className="text-[var(--text-primary)] font-medium truncate">
               Drag or use arrows to arrange <span className="capitalize">{filter}</span> conversations
@@ -687,7 +706,11 @@ export function Sidebar({
               Saved per tab
             </span>
           </div>
-        )}
+        ) : isCustomSortActive && !hasCustomOrderForTab ? (
+          <div className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)]/80 border border-black/[0.04] dark:border-white/[0.05] text-[10.5px] text-[var(--text-secondary)]">
+            Using timestamp order until you click <span className="font-medium text-[var(--text-primary)]">Arrange</span> to set your order.
+          </div>
+        ) : null}
       </div>
 
       {showNotificationPrompt && onEnableSystemNotifications && (
@@ -813,7 +836,7 @@ export function Sidebar({
                 }}
                 className={`w-full rounded-xl transition-opacity ${isDragging ? 'opacity-45' : ''} ${
                   isDragTarget ? 'ring-2 ring-[var(--accent-primary)]/60 bg-[var(--accent-soft)]/30' : ''
-                }`}
+                } ${isDragActive ? 'cursor-grab active:cursor-grabbing select-none' : ''}`}
               >
                 {/* Parent Chat / Group Row (36px circular avatar + downward vertical spine) */}
                 <div
@@ -843,26 +866,36 @@ export function Sidebar({
                   {isBotConversation(conv) ? (
                     <button
                       type="button"
-                      onClick={() => onSelectConversation(conv.id)}
+                      draggable={false}
+                      onClick={() => {
+                        if (isDragActive) return;
+                        onSelectConversation(conv.id);
+                      }}
                       aria-label={`Open AI bot ${display.title}`}
-                      className="relative z-10 h-9 w-9 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/20 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
+                      className={`relative z-10 h-9 w-9 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/20 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95 ${isDragActive ? 'pointer-events-none' : ''}`}
                     >
                       <Bot className="h-[17px] w-[17px]" strokeWidth={1.8} />
                     </button>
                   ) : isRssConversation(conv) ? (
                     <button
                       type="button"
-                      onClick={() => onSelectConversation(conv.id)}
+                      draggable={false}
+                      onClick={() => {
+                        if (isDragActive) return;
+                        onSelectConversation(conv.id);
+                      }}
                       aria-label={`Open RSS feed ${display.title}`}
-                      className="relative z-10 h-9 w-9 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors active:scale-95"
+                      className={`relative z-10 h-9 w-9 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center justify-center shrink-0 hover:bg-amber-500/20 transition-colors active:scale-95 ${isDragActive ? 'pointer-events-none' : ''}`}
                     >
                       <Rss className="h-[16px] w-[16px]" strokeWidth={1.8} />
                     </button>
                   ) : (
                     <button
                       type="button"
+                      draggable={false}
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (isDragActive) return;
                         if (onSnapProfile) onSnapProfile(conv);
                         else onSelectConversation(conv.id);
                       }}
@@ -885,6 +918,8 @@ export function Sidebar({
                           : `Send Snap to ${display.title}`
                       }
                       className={`relative z-10 rounded-full shrink-0 transition-transform active:scale-95 ${
+                        isDragActive ? 'pointer-events-none' : ''
+                      } ${
                         snapStatus === 'unopened'
                           ? 'p-[2px] bg-gradient-to-tr from-[var(--accent-primary)] via-rose-500 to-amber-400'
                           : snapStatus === 'replay'
@@ -926,8 +961,12 @@ export function Sidebar({
 
                   <button
                     type="button"
-                    onClick={() => onSelectConversation(conv.id)}
-                    className="flex-1 min-w-0 text-left pt-0.5"
+                    draggable={false}
+                    onClick={() => {
+                      if (isDragActive) return;
+                      onSelectConversation(conv.id);
+                    }}
+                    className={`flex-1 min-w-0 text-left pt-0.5 ${isDragActive ? 'pointer-events-none' : ''}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 min-w-0">
@@ -960,7 +999,7 @@ export function Sidebar({
                             : 'text-[var(--text-muted)]'
                         }`}
                       >
-                        {formatSidebarTimestamp(conv.lastMessageAt || conv.createdAt)}
+                        {formatSidebarTimestamp(getEffectiveTimestamp(conv).iso)}
                       </span>
                     </div>
 
@@ -1023,27 +1062,29 @@ export function Sidebar({
                     <div className="flex flex-col gap-0.5 shrink-0 pt-0.5">
                       <button
                         type="button"
+                        draggable={false}
                         disabled={convIndex === 0}
                         onClick={(e) => {
                           e.stopPropagation();
                           nudgeConversation(conv.id, -1);
                         }}
-                        className="h-5 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
                         aria-label={`Move ${display.title} up`}
                       >
-                        <ArrowUp className="h-3 w-3" />
+                        <ArrowUp className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
+                        draggable={false}
                         disabled={convIndex === filteredConversations.length - 1}
                         onClick={(e) => {
                           e.stopPropagation();
                           nudgeConversation(conv.id, 1);
                         }}
-                        className="h-5 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-30"
                         aria-label={`Move ${display.title} down`}
                       >
-                        <ArrowDown className="h-3 w-3" />
+                        <ArrowDown className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   )}
