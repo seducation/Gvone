@@ -1079,9 +1079,13 @@ public class UpdateManager {
                     }
                 }
                 if (!hasCommonSigner) {
+                    String installedFp = installedCerts.iterator().next().substring(0, 12);
+                    String archiveFp = archiveCerts.iterator().next().substring(0, 12);
                     throw new UpdateException(
                             "SIGNATURE_MISMATCH",
-                            "Update APK signing certificate does not match the installed app. Install aborted for security."
+                            "Update APK signing certificate does not match the installed app (installed: "
+                                    + installedFp + "…, update: " + archiveFp
+                                    + "…). Both APKs must be signed with the same keystore."
                     );
                 }
             }

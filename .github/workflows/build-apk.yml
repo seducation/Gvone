@@ -287,7 +287,10 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
             echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets detected — printing certificate SHA-256 fingerprint:"
+            keytool -list -v -keystore android/app/release-keystore.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA256:|Owner:|Valid from:" || true
           else
+            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set. Debug APKs use an ephemeral keystore generated per CI run, so future updates will fail signing certificate verification until consistent keystore secrets are configured."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
