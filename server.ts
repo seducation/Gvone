@@ -1710,6 +1710,164 @@ async function startServer() {
     res.sendFile(resolved);
   });
 
+  // ─── HTTP Call Signaling Fallback & ICE Config ───
+  interface HttpCallSignalEntry {
+    seq: number;
+    toUserId: string;
+    message: { type: string; payload: Record<string, any> };
+    createdAt: number;
+  }
+  let httpSignalSeq = 0;
+  const httpCallSignals: HttpCallSignalEntry[] = [];
+  const HTTP_SIGNAL_TTL_MS = 60_000;
+
+  function enqueueHttpCallSignal(toUserId: string, type: string, payload: Record<string, any>) {
+    const now = Date.now();
+    while (httpCallSignals.length > 0 && now - httpCallSignals[0].createdAt > HTTP_SIGNAL_TTL_MS) {
+      httpCallSignals.shift();
+    }
+    if (httpCallSignals.length > 500) {
+      httpCallSignals.splice(0, httpCallSignals.length - 400);
+    }
+    httpSignalSeq += 1;
+    httpCallSignals.push({
+      seq: httpSignalSeq,
+      toUserId,
+      message: { type, payload },
+      createdAt: now,
+    });
+  }
+
+  app.get('/api/calls/ice-servers', (_req, res) => {
+    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ];
+    const turnUrl = String(process.env.TURN_URL || process.env.VITE_TURN_URL || '').trim();
+    if (turnUrl) {
+      const urls = turnUrl
+        .split(',')
+        .map((u) => u.trim())
+        .filter(Boolean);
+      if (urls.length > 0) {
+        const entry: { urls: string[]; username?: string; credential?: string } = { urls };
+        const username = String(process.env.TURN_USERNAME || process.env.VITE_TURN_USERNAME || '').trim();
+        const credential = String(process.env.TURN_CREDENTIAL || process.env.VITE_TURN_CREDENTIAL || '').trim();
+        if (username) entry.username = username;
+        if (credential) entry.credential = credential;
+        iceServers.push(entry);
+      }
+    }
+    res.json({ iceServers });
+  });
+
+  app.post('/api/calls/signal', (req, res) => {
+    const body = req.body ?? {};
+    const fromUserId = sanitizeText(body.fromUserId, 120);
+    const type = sanitizeText(body.type, 60);
+    const payload = body.payload && typeof body.payload === 'object' ? (body.payload as Record<string, any>) : {};
+    if (!fromUserId || !type.startsWith('call:')) {
+      res.status(400).json({ error: 'Invalid call signal.' });
+      return;
+    }
+    const callId = sanitizeText(payload.callId, 100);
+    const toUserId = sanitizeText(body.toUserId || payload.toUserId, 120);
+    const targetIds: string[] = Array.isArray(body.targetUserIds || payload.targetUserIds)
+      ? Array.from(
+          new Set(
+            (body.targetUserIds || payload.targetUserIds)
+              .map((v: unknown) => sanitizeText(v, 120))
+              .filter((v: string) => v && v !== fromUserId)
+          )
+        )
+      : toUserId && toUserId !== fromUserId
+        ? [toUserId]
+        : [];
+
+    if (!callId || targetIds.length === 0) {
+      res.json({ ok: true, delivered: 0 });
+      return;
+    }
+
+    let outType = type;
+    let outPayload: Record<string, any> = { ...payload, callId };
+    if (type === 'call:invite') {
+      outType = 'call:incoming';
+      outPayload = {
+        callId,
+        conversationId: sanitizeText(payload.conversationId, 120),
+        callType: payload.callType === 'video' ? 'video' : 'audio',
+        callerId: fromUserId,
+        callerName: sanitizeText(payload.callerName, 80) || 'Caller',
+        callerAvatarUrl: sanitizeText(payload.callerAvatarUrl, 500),
+        conversationTitle: sanitizeText(payload.conversationTitle, 120) || 'Call',
+        isGroup: Boolean(payload.isGroup),
+        participantIds: [fromUserId, ...targetIds],
+        createdAt: new Date().toISOString(),
+      };
+    } else if (type === 'call:accept') {
+      outType = 'call:accepted';
+      outPayload = {
+        callId,
+        userId: fromUserId,
+        userName: sanitizeText(payload.userName, 80) || 'Participant',
+        userAvatarUrl: sanitizeText(payload.userAvatarUrl, 500),
+        activeUserIds: [fromUserId, ...targetIds],
+        existingPeerIds: targetIds,
+        connectedAt: new Date().toISOString(),
+      };
+    } else if (type === 'call:reject') {
+      outType = 'call:rejected';
+      outPayload = {
+        callId,
+        userId: fromUserId,
+        userName: sanitizeText(payload.userName, 80) || 'Participant',
+        reason: payload.reason === 'busy' ? 'busy' : 'declined',
+      };
+    } else if (type === 'call:hangup') {
+      outType = 'call:ended';
+      outPayload = {
+        callId,
+        endedBy: fromUserId,
+        reason:
+          payload.reason === 'missed' || payload.reason === 'canceled' || payload.reason === 'declined'
+            ? payload.reason
+            : 'ended',
+        durationSeconds: 0,
+      };
+    } else if (type === 'call:ringing' || type === 'call:media-state') {
+      outPayload = { ...outPayload, userId: fromUserId };
+    } else if (type === 'call:offer' || type === 'call:answer' || type === 'call:ice-candidate') {
+      outPayload = { ...outPayload, fromUserId };
+    }
+
+    for (const uid of targetIds) {
+      enqueueHttpCallSignal(uid, outType, outPayload);
+    }
+    broadcastCallSignal(targetIds, { type: outType, payload: outPayload });
+    res.json({ ok: true, delivered: targetIds.length });
+  });
+
+  app.get('/api/calls/signals', (req, res) => {
+    const userId = sanitizeText(String(req.query.userId || ''), 120);
+    const sinceRaw = Number(req.query.since || 0);
+    const since = Number.isFinite(sinceRaw) && sinceRaw >= 0 ? sinceRaw : 0;
+    if (!userId) {
+      res.status(400).json({ error: 'Missing userId.' });
+      return;
+    }
+    const now = Date.now();
+    while (httpCallSignals.length > 0 && now - httpCallSignals[0].createdAt > HTTP_SIGNAL_TTL_MS) {
+      httpCallSignals.shift();
+    }
+    const matched = httpCallSignals.filter((entry) => entry.toUserId === userId && entry.seq > since);
+    res.json({
+      cursor: httpSignalSeq,
+      signals: matched.map((entry) => entry.message),
+    });
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 

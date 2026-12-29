@@ -126,17 +126,22 @@ export class CallSignalingClient {
   private listeners = new Set<(msg: CallSignalMessage) => void>();
   private connectPromise: Promise<void> | null = null;
   private lifecycleBound = false;
+  private httpPollTimer: ReturnType<typeof setInterval> | null = null;
+  private httpCursor = 0;
+  private httpPollingInFlight = false;
 
   private readonly handleWake = () => {
     if (!this.shouldReconnect || !this.userId) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
       this.openSocket();
+      this.startHttpPolling();
     } else if (this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({ type: 'ping' }));
       } catch {
         this.openSocket();
+        this.startHttpPolling();
       }
     }
   };
@@ -166,6 +171,75 @@ export class CallSignalingClient {
     return `${proto}//${window.location.host}/ws`;
   }
 
+  private dispatchIncoming(msg: CallSignalMessage) {
+    for (const listener of this.listeners) {
+      listener(msg);
+    }
+  }
+
+  private async pollHttpSignalsOnce(): Promise<void> {
+    if (!this.shouldReconnect || !this.userId || this.httpPollingInFlight) return;
+    this.httpPollingInFlight = true;
+    try {
+      const url = `/api/calls/signals?userId=${encodeURIComponent(this.userId)}&since=${this.httpCursor}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { cursor?: number; signals?: CallSignalMessage[] };
+      if (typeof data.cursor === 'number' && data.cursor > this.httpCursor) {
+        this.httpCursor = data.cursor;
+      }
+      if (Array.isArray(data.signals)) {
+        for (const sig of data.signals) {
+          if (sig && typeof sig.type === 'string' && sig.type.startsWith('call:')) {
+            this.dispatchIncoming(sig);
+          }
+        }
+      }
+    } catch {
+      // Best-effort HTTP signaling fallback
+    } finally {
+      this.httpPollingInFlight = false;
+    }
+  }
+
+  private startHttpPolling(): void {
+    if (this.httpPollTimer || !this.shouldReconnect || !this.userId) return;
+    this.pollHttpSignalsOnce().catch(() => {});
+    this.httpPollTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.stopHttpPolling();
+        return;
+      }
+      this.pollHttpSignalsOnce().catch(() => {});
+    }, 1200);
+  }
+
+  private stopHttpPolling(): void {
+    if (this.httpPollTimer) {
+      clearInterval(this.httpPollTimer);
+      this.httpPollTimer = null;
+    }
+  }
+
+  private sendViaHttp(
+    type: string,
+    payload: Record<string, unknown>,
+    opts?: { targetUserIds?: string[]; toUserId?: string }
+  ): void {
+    if (!this.userId || typeof fetch !== 'function') return;
+    fetch('/api/calls/signal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fromUserId: this.userId,
+        type,
+        toUserId: opts?.toUserId,
+        targetUserIds: opts?.targetUserIds,
+        payload,
+      }),
+    }).catch(() => {});
+  }
+
   public onMessage(listener: (msg: CallSignalMessage) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -185,6 +259,7 @@ export class CallSignalingClient {
     }
     this.userId = userId;
     this.shouldReconnect = true;
+    this.httpCursor = 0;
     this.openSocket();
   }
 
@@ -200,6 +275,7 @@ export class CallSignalingClient {
         ws = new WebSocket(this.getWsUrl());
       } catch {
         this.connectPromise = null;
+        this.startHttpPolling();
         this.scheduleReconnect();
         resolve();
         return;
@@ -209,6 +285,7 @@ export class CallSignalingClient {
 
       ws.onopen = () => {
         this.connectPromise = null;
+        this.stopHttpPolling();
         if (this.userId) {
           ws.send(JSON.stringify({ type: 'call:register', payload: { userId: this.userId } }));
         }
@@ -233,13 +310,12 @@ export class CallSignalingClient {
           return;
         }
         if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('call:')) return;
-        for (const listener of this.listeners) {
-          listener(msg as CallSignalMessage);
-        }
+        this.dispatchIncoming(msg as CallSignalMessage);
       };
 
       ws.onerror = () => {
         this.connectPromise = null;
+        this.startHttpPolling();
         resolve();
       };
 
@@ -251,6 +327,7 @@ export class CallSignalingClient {
         }
         if (this.ws === ws) this.ws = null;
         if (this.shouldReconnect && this.userId) {
+          this.startHttpPolling();
           this.scheduleReconnect();
         }
         resolve();
@@ -270,13 +347,22 @@ export class CallSignalingClient {
     }, 2000);
   }
 
-  public send(type: string, payload: Record<string, unknown>): void {
+  public send(
+    type: string,
+    payload: Record<string, unknown>,
+    opts?: { targetUserIds?: string[]; toUserId?: string }
+  ): void {
     const packet = JSON.stringify({ type, payload });
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(packet);
       return;
     }
-    this.queue.push(packet);
+    // Immediate HTTP fallback so signals do not stall when /ws is blocked or reconnecting
+    this.sendViaHttp(type, payload, opts);
+    this.startHttpPolling();
+    if (this.queue.length < 30) {
+      this.queue.push(packet);
+    }
     if (this.userId) {
       this.openSocket();
     }
@@ -287,6 +373,7 @@ export class CallSignalingClient {
     this.userId = null;
     this.queue = [];
     this.connectPromise = null;
+    this.stopHttpPolling();
     this.unbindLifecycle();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

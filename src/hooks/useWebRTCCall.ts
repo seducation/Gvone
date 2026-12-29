@@ -45,6 +45,14 @@ function buildIceServers(): RTCIceServer[] {
 
 const ICE_SERVERS: RTCIceServer[] = buildIceServers();
 
+function toPlainSdp(desc: RTCSessionDescriptionInit | RTCSessionDescription | null | undefined): RTCSessionDescriptionInit {
+  if (!desc) return { type: 'offer', sdp: '' };
+  return {
+    type: desc.type,
+    sdp: desc.sdp || '',
+  };
+}
+
 const RING_TIMEOUT_MS = 45_000;
 
 export interface RemotePeerState {
@@ -164,6 +172,7 @@ export function useWebRTCCall({
   const lastIceRestartRef = useRef<Map<string, number>>(new Map());
   const disconnectTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const isRestartingIceRef = useRef<Set<string>>(new Set());
+  const iceServersRef = useRef<RTCIceServer[]>(ICE_SERVERS);
 
   phaseRef.current = phase;
   callInfoRef.current = callInfo;
@@ -223,21 +232,13 @@ export function useWebRTCCall({
       payload: Record<string, any>,
       opts?: { targetUserIds?: string[]; toUserId?: string; skipRelay?: boolean }
     ) => {
-      // 1) Local WebSocket signaling (instant on same server)
-      signalingRef.current?.send(type, payload);
-
-      // 2) Cross-device / Cloud relay (Appwrite Realtime when available)
-      if (opts?.skipRelay) return;
-      const relay = sendRelaySignalRef.current;
-      const me = currentUserRef.current;
-      if (!relay || !me) return;
-
       const info = callInfoRef.current;
+      const me = currentUserRef.current;
       const toUserId = opts?.toUserId || (typeof payload.toUserId === 'string' ? payload.toUserId : undefined);
       const targetUserIds =
         opts?.targetUserIds ||
         (Array.isArray(payload.targetUserIds) ? payload.targetUserIds.map(String) : undefined) ||
-        (!toUserId && info
+        (!toUserId && info && me
           ? Array.from(
               new Set([
                 ...(info.targetUserIds || []),
@@ -246,6 +247,14 @@ export function useWebRTCCall({
             ).filter((id) => id && id !== me.id)
           : undefined);
 
+      // 1) Local WebSocket signaling with automatic HTTP fallback
+      signalingRef.current?.send(type, payload, { toUserId, targetUserIds });
+
+      // 2) Cross-device / Cloud relay (Appwrite Realtime when available)
+      if (opts?.skipRelay) return;
+      const relay = sendRelaySignalRef.current;
+      if (!relay || !me) return;
+
       if (type === 'call:ice-candidate' && toUserId && payload.candidate) {
         const key = `${String(payload.callId || '')}_${toUserId}`;
         const bucket = iceBatchBufferRef.current.get(key) || {
@@ -253,11 +262,13 @@ export function useWebRTCCall({
           toUserId,
           candidates: [],
         };
-        if (bucket.candidates.length < 25) {
+        if (bucket.candidates.length < 8) {
           bucket.candidates.push(payload.candidate as RTCIceCandidateInit);
         }
         iceBatchBufferRef.current.set(key, bucket);
-        if (!iceBatchTimerRef.current) {
+        if (bucket.candidates.length >= 6) {
+          flushIceBatchRelay();
+        } else if (!iceBatchTimerRef.current) {
           iceBatchTimerRef.current = setTimeout(flushIceBatchRelay, 140);
         }
         return;
@@ -282,7 +293,12 @@ export function useWebRTCCall({
         targetUserIds: toUserId ? undefined : targetUserIds,
         toUserId,
         payload: relayPayload,
-      }).catch(() => {});
+      }).catch(() => {
+        if ((type === 'call:offer' || type === 'call:answer') && !signalingRef.current?.isConnected()) {
+          setCallStatusText('Could not send call setup — check connection.');
+          onNotifyRef.current('Could not relay call setup. Check your connection.');
+        }
+      });
     },
     [flushIceBatchRelay]
   );
@@ -482,7 +498,7 @@ export function useWebRTCCall({
               {
                 callId,
                 toUserId: peerId,
-                sdp: pc.localDescription || offer,
+                sdp: toPlainSdp(pc.localDescription || offer),
               },
               { toUserId: peerId }
             );
@@ -529,7 +545,7 @@ export function useWebRTCCall({
       }
 
       const pc = new RTCPeerConnection({
-        iceServers: ICE_SERVERS,
+        iceServers: iceServersRef.current,
         iceCandidatePoolSize: 10,
       });
       pcsRef.current.set(peerId, pc);
@@ -547,7 +563,7 @@ export function useWebRTCCall({
       }
 
       pc.onicecandidate = (ev) => {
-        if (ev.candidate) {
+        if (ev.candidate && ev.candidate.candidate) {
           emitSignal(
             'call:ice-candidate',
             {
@@ -647,7 +663,7 @@ export function useWebRTCCall({
         {
           callId,
           toUserId: peerId,
-          sdp: pc.localDescription || offer,
+          sdp: toPlainSdp(pc.localDescription || offer),
         },
         { toUserId: peerId }
       );
@@ -897,7 +913,7 @@ export function useWebRTCCall({
         closeSystemCallNotification(curInfo.callId).catch(() => {});
         phaseRef.current = 'connecting';
         setPhase('connecting');
-        setCallStatusText('Connecting...');
+        setCallStatusText('Establishing call...');
         if (msg.payload.connectedAt) {
           const ts = new Date(msg.payload.connectedAt).getTime();
           if (Number.isFinite(ts)) {
@@ -977,12 +993,13 @@ export function useWebRTCCall({
           await flushPendingIce(msg.payload.fromUserId, pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
+          setCallStatusText('Connecting audio/video...');
           emitSignal(
             'call:answer',
             {
               callId: curInfo.callId,
               toUserId: msg.payload.fromUserId,
-              sdp: pc.localDescription || answer,
+              sdp: toPlainSdp(pc.localDescription || answer),
             },
             { toUserId: msg.payload.fromUserId }
           );
@@ -993,6 +1010,7 @@ export function useWebRTCCall({
             screenSharingRef.current
           );
         } catch {
+          setCallStatusText('Failed to answer call handshake.');
           onNotifyRef.current('Failed to answer WebRTC offer.');
         }
         return;
@@ -1003,6 +1021,7 @@ export function useWebRTCCall({
         const pc = pcsRef.current.get(msg.payload.fromUserId);
         if (!pc || pc.signalingState !== 'have-local-offer') return;
         try {
+          setCallStatusText('Connecting audio/video...');
           await pc.setRemoteDescription(new RTCSessionDescription(msg.payload.sdp));
           await flushPendingIce(msg.payload.fromUserId, pc);
         } catch {
@@ -1422,7 +1441,7 @@ export function useWebRTCCall({
     setScreenSharing(false);
     setFacingMode('user');
     setPhase('connecting');
-    setCallStatusText('Connecting...');
+    setCallStatusText('Waiting for caller...');
 
     const acceptTargets = info.callerId ? [info.callerId] : info.targetUserIds;
     emitSignal(
@@ -1681,12 +1700,27 @@ export function useWebRTCCall({
     }
   }, [broadcastMediaState, stopScreenShare]);
 
+  // Fetch optional server-side ICE/TURN configuration once on mount
+  useEffect(() => {
+    let active = true;
+    fetch('/api/calls/ice-servers', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { iceServers?: RTCIceServer[] } | null) => {
+        if (!active || !data || !Array.isArray(data.iceServers) || data.iceServers.length === 0) return;
+        iceServersRef.current = data.iceServers;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Watchdog while stuck in 'connecting' so dropped offers/answers retry automatically
   useEffect(() => {
     if (phase !== 'connecting' || !callInfo?.callId) return;
     const callId = callInfo.callId;
 
-    const retryTimer = setTimeout(() => {
+    const retryHandshake = () => {
       if (phaseRef.current !== 'connecting' || callInfoRef.current?.callId !== callId) return;
       const me = currentUserRef.current;
       const info = callInfoRef.current;
@@ -1716,13 +1750,16 @@ export function useWebRTCCall({
           }
         }
       }
-    }, 3500);
+    };
+
+    const retryTimer1 = setTimeout(retryHandshake, 3000);
+    const retryTimer2 = setTimeout(retryHandshake, 7000);
 
     const checkNetworkTimer = setTimeout(() => {
       if (phaseRef.current !== 'connecting' || callInfoRef.current?.callId !== callId) return;
       const info = callInfoRef.current;
       if (!info) return;
-      // Double-check whether any peer already reached a connected ICE state
+      let hasRemoteDesc = false;
       for (const [peerId, pc] of pcsRef.current.entries()) {
         if (
           pc.connectionState === 'connected' ||
@@ -1732,8 +1769,17 @@ export function useWebRTCCall({
           markPeerConnected(peerId);
           return;
         }
+        if (pc.remoteDescription) hasRemoteDesc = true;
       }
-      setCallStatusText('Still connecting — checking network...');
+      if (!hasRemoteDesc) {
+        setCallStatusText(
+          info.isCaller
+            ? 'Waiting for response from other device...'
+            : 'Waiting for caller to finish connecting...'
+        );
+      } else {
+        setCallStatusText('Network is slow or blocking direct call...');
+      }
       const targets = info.isCaller
         ? info.targetUserIds
         : info.callerId
@@ -1742,15 +1788,21 @@ export function useWebRTCCall({
       for (const peerId of targets) {
         attemptIceRestart(callId, peerId).catch(() => {});
       }
-    }, 10_000);
+    }, 11_000);
 
     const slowTimer = setTimeout(() => {
       if (phaseRef.current !== 'connecting' || callInfoRef.current?.callId !== callId) return;
-      setCallStatusText('Taking longer than usual — check network or try again.');
+      const hasRemoteDesc = Array.from(pcsRef.current.values()).some((pc) => Boolean(pc.remoteDescription));
+      setCallStatusText(
+        hasRemoteDesc
+          ? 'Direct connection blocked — try Wi-Fi or turn on TURN.'
+          : 'No response from the other device — try calling again.'
+      );
     }, 22_000);
 
     return () => {
-      clearTimeout(retryTimer);
+      clearTimeout(retryTimer1);
+      clearTimeout(retryTimer2);
       clearTimeout(checkNetworkTimer);
       clearTimeout(slowTimer);
     };
