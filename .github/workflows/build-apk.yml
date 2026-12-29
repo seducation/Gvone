@@ -383,6 +383,7 @@ jobs:
       - name: Publish GitHub Release with APK and version.json
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build-android.outputs.tag_name }}
           VERSION_CODE: ${{ needs.build-android.outputs.version_code }}
           TARGET_SHA: ${{ github.sha }}
@@ -392,28 +393,39 @@ jobs:
             echo "::error::Resolved release tag is empty."
             exit 1
           fi
-          ls -la release-assets
-          if [ ! -f "release-assets/version.json" ]; then
-            echo "::error::release-assets/version.json is missing."
+          if [ -z "$GH_REPO" ]; then
+            echo "::error::GH_REPO is empty."
             exit 1
           fi
-          if [ -f "release-assets/Gvone-release.apk" ]; then
-            APK_ASSET="release-assets/Gvone-release.apk"
-          elif [ -f "release-assets/Gvone-debug.apk" ]; then
-            APK_ASSET="release-assets/Gvone-debug.apk"
-          else
+          echo "Target repository: $GH_REPO | Tag: $TAG | Build: $VERSION_CODE"
+          find release-assets -maxdepth 3 -ls || true
+
+          VERSION_JSON=$(find release-assets -name "version.json" | head -n 1)
+          if [ -z "$VERSION_JSON" ] || [ ! -f "$VERSION_JSON" ]; then
+            echo "::error::version.json artifact is missing."
+            exit 1
+          fi
+
+          APK_ASSET=$(find release-assets -name "Gvone-release.apk" | head -n 1)
+          if [ -z "$APK_ASSET" ] || [ ! -f "$APK_ASSET" ]; then
+            APK_ASSET=$(find release-assets -name "Gvone-debug.apk" | head -n 1)
+          fi
+          if [ -z "$APK_ASSET" ] || [ ! -f "$APK_ASSET" ]; then
             echo "::error::No APK asset found to publish."
             exit 1
           fi
-          ASSETS=("release-assets/version.json" "$APK_ASSET")
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            if [ -n "$RELEASE_NOTES" ]; then
-              gh release create "$TAG" "${ASSETS[@]}" --title "Gvone $TAG" --target "$TARGET_SHA" --latest --notes "$RELEASE_NOTES"
-            else
-              gh release create "$TAG" "${ASSETS[@]}" --title "Gvone $TAG" --target "$TARGET_SHA" --latest --generate-notes
-            fi
+
+          ASSETS=("$VERSION_JSON" "$APK_ASSET")
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG on $GH_REPO..."
+            gh release upload "$TAG" "${ASSETS[@]}" --repo "$GH_REPO" --clobber
+            gh release edit "$TAG" --repo "$GH_REPO" --latest
           else
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
-            gh release edit "$TAG" --latest
+            echo "Creating release $TAG on $GH_REPO at commit $TARGET_SHA..."
+            if [ -n "$RELEASE_NOTES" ]; then
+              gh release create "$TAG" "${ASSETS[@]}" --repo "$GH_REPO" --title "Gvone $TAG" --target "$TARGET_SHA" --latest --notes "$RELEASE_NOTES"
+            else
+              gh release create "$TAG" "${ASSETS[@]}" --repo "$GH_REPO" --title "Gvone $TAG" --target "$TARGET_SHA" --latest --generate-notes
+            fi
           fi
           echo "Published $TAG (build $VERSION_CODE) with ${ASSETS[*]}"
