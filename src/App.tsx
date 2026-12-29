@@ -264,6 +264,8 @@ export default function App() {
   });
 
   const [syncingRssIds, setSyncingRssIds] = useState<string[]>([]);
+  const [isRefreshingApp, setIsRefreshingApp] = useState(false);
+  const [isReloadingChat, setIsReloadingChat] = useState(false);
   const [botThinkingIds, setBotThinkingIds] = useState<string[]>([]);
   const [botKeyVersion, setBotKeyVersion] = useState(0);
   const [infoInitialTab, setInfoInitialTab] = useState<'grid' | 'settings' | undefined>(undefined);
@@ -2459,6 +2461,8 @@ export default function App() {
         }
 
         let posted = 0;
+        let failed = 0;
+        let lastPostError = '';
         for (const item of unseen) {
           try {
             const confirmed = await adapter.sendMessage({
@@ -2489,13 +2493,26 @@ export default function App() {
               prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
             );
             posted += 1;
-          } catch {
-            // Continue posting remaining feed items
+          } catch (postErr) {
+            failed += 1;
+            if (!lastPostError && postErr instanceof Error && postErr.message) {
+              lastPostError = postErr.message;
+            }
           }
         }
 
-        if (!opts?.silent && posted > 0) {
-          showToast(`Posted ${posted} new ${posted === 1 ? 'article' : 'articles'}.`);
+        if (!opts?.silent) {
+          if (posted > 0 && failed === 0) {
+            showToast(`Posted ${posted} new ${posted === 1 ? 'article' : 'articles'}.`);
+          } else if (posted > 0 && failed > 0) {
+            showToast(`Posted ${posted} ${posted === 1 ? 'article' : 'articles'} (${failed} failed).`);
+          } else if (posted === 0 && failed > 0) {
+            showToast(
+              lastPostError
+                ? `Fetched articles, but failed to post: ${lastPostError}`
+                : 'Fetched RSS articles, but could not post them to this chat.'
+            );
+          }
         }
       } catch (err) {
         if (!opts?.silent) {
@@ -2545,6 +2562,69 @@ export default function App() {
     },
     [showToast]
   );
+
+  const refreshingAppRef = useRef(false);
+  const handleRefreshAll = useCallback(async () => {
+    const adapter = adapterRef.current;
+    if (!adapter || refreshingAppRef.current) return;
+    refreshingAppRef.current = true;
+    setIsRefreshingApp(true);
+    try {
+      await flushOutbox().catch(() => {});
+      const res = await adapter.restoreSession();
+      if (res) {
+        applyBootstrap(res);
+      }
+      await refreshNotificationPermission().catch(() => {});
+      const openConv = activeConvRef.current
+        ? conversationsRef.current.find((c) => c.id === activeConvRef.current)
+        : undefined;
+      if (openConv && isRssConversation(openConv)) {
+        await handleSyncRssFeed(openConv, { silent: true, maxNew: 8 });
+      }
+      showToast('Chats refreshed.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not refresh chats.');
+    } finally {
+      refreshingAppRef.current = false;
+      setIsRefreshingApp(false);
+    }
+  }, [applyBootstrap, flushOutbox, handleSyncRssFeed, showToast]);
+
+  const reloadingChatRef = useRef(false);
+  const handleReloadActiveChat = useCallback(async () => {
+    const adapter = adapterRef.current;
+    const convId = activeConvRef.current;
+    if (!adapter || !convId || reloadingChatRef.current) return;
+    const conv = conversationsRef.current.find((c) => c.id === convId);
+    if (!conv) return;
+
+    reloadingChatRef.current = true;
+    setIsReloadingChat(true);
+    try {
+      if (isRssConversation(conv)) {
+        await handleSyncRssFeed(conv, { maxNew: 8 });
+        return;
+      }
+      const cfg = isBotConversation(conv) ? getBotConfig(conv) : null;
+      if (cfg?.provider === 'mcp') {
+        await handleRefreshMcpTools(conv);
+      }
+      await flushOutbox().catch(() => {});
+      const res = await adapter.restoreSession();
+      if (res) {
+        applyBootstrap(res);
+      }
+      if (cfg?.provider !== 'mcp') {
+        showToast('Conversation refreshed.');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not reload conversation.');
+    } finally {
+      reloadingChatRef.current = false;
+      setIsReloadingChat(false);
+    }
+  }, [applyBootstrap, flushOutbox, handleRefreshMcpTools, handleSyncRssFeed, showToast]);
 
   const handleCreateBot = async (input: CreateBotInput) => {
     const adapter = adapterRef.current;
@@ -3926,6 +4006,8 @@ export default function App() {
                     handleEnableSystemNotificationsFromPrompt().catch(() => {});
                   }}
                   onDismissNotificationPrompt={handleDismissNotificationPrompt}
+                  onRefresh={handleRefreshAll}
+                  isRefreshing={isRefreshingApp}
                   onSignOut={handleSignOut}
                 />
                 {/* Desktop resize handle */}
@@ -4045,11 +4127,11 @@ export default function App() {
                   isRssSyncing={Boolean(activeConversationId && syncingRssIds.includes(activeConversationId))}
                   onSyncRssFeed={
                     activeConversation && isRssConversation(activeConversation)
-                      ? () => {
-                          handleSyncRssFeed(activeConversation, { maxNew: 8 }).catch(() => {});
-                        }
+                      ? () => handleSyncRssFeed(activeConversation, { maxNew: 8 })
                       : undefined
                   }
+                  isReloading={isReloadingChat}
+                  onReloadChat={handleReloadActiveChat}
                   botThinking={Boolean(activeConversationId && botThinkingIds.includes(activeConversationId))}
                   botHasKey={Boolean(
                     activeConversationId && (botKeyVersion >= 0) && loadBotKey(activeConversationId)
@@ -4061,9 +4143,7 @@ export default function App() {
                   }
                   onRefreshMcpTools={
                     activeConversation && isBotConversation(activeConversation)
-                      ? () => {
-                          handleRefreshMcpTools(activeConversation).catch(() => {});
-                        }
+                      ? () => handleRefreshMcpTools(activeConversation)
                       : undefined
                   }
                   onOpenBotSettings={() => {

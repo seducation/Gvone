@@ -1117,7 +1117,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8500);
+    const timer = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(safeUrl.toString(), {
         signal: controller.signal,
@@ -1314,7 +1314,20 @@ async function startServer() {
       apiKey: input.apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
-    const history = input.messages.slice(-16).filter((m) => m.content.trim());
+    const rawHistory = input.messages.filter((m) => m.content.trim());
+    // Drop leading assistant welcome messages so Gemini always starts with a user_input turn
+    while (rawHistory.length > 0 && rawHistory[0].role === 'assistant') {
+      rawHistory.shift();
+    }
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (const turn of rawHistory.slice(-16)) {
+      const prev = history[history.length - 1];
+      if (prev && prev.role === turn.role) {
+        prev.content = `${prev.content}\n\n${turn.content}`;
+      } else {
+        history.push({ role: turn.role, content: turn.content });
+      }
+    }
     if (history.length === 0) throw new Error('Message cannot be empty.');
     const interactionInput =
       history.length === 1 && history[0].role === 'user'
@@ -1330,7 +1343,18 @@ async function startServer() {
       system_instruction: input.systemPrompt || undefined,
       store: false,
     });
-    const text = (interaction.output_text || '').trim();
+    let text = (interaction.output_text || '').trim();
+    if (!text && Array.isArray((interaction as any).steps)) {
+      const parts: string[] = [];
+      for (const step of (interaction as any).steps) {
+        if (step?.type === 'model_output' && Array.isArray(step.content)) {
+          for (const block of step.content) {
+            if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+          }
+        }
+      }
+      text = parts.join('').trim();
+    }
     if (!text) {
       throw new Error('Gemini returned an empty response.');
     }

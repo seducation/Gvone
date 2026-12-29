@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -11,6 +11,7 @@ import {
   Hash,
   MessageSquarePlus,
   Pin,
+  RefreshCw,
   Rss,
   Search,
   Star,
@@ -40,8 +41,10 @@ import type { SavedProfileEntry } from '../lib/savedProfiles';
 import type { ThemeId } from '../lib/themes';
 import { Avatar } from './Avatar';
 import { ProfileDrawer } from './ProfileDrawer';
+import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 import { ThemePickerButton } from './ThemePicker';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 
 interface SidebarProps {
   currentUser: ChatUser;
@@ -77,6 +80,8 @@ interface SidebarProps {
   showNotificationPrompt?: boolean;
   onEnableSystemNotifications?: () => void;
   onDismissNotificationPrompt?: () => void;
+  onRefresh?: () => Promise<void> | void;
+  isRefreshing?: boolean;
   onSignOut: () => Promise<void>;
 }
 
@@ -166,13 +171,21 @@ export function Sidebar({
   showNotificationPrompt = false,
   onEnableSystemNotifications,
   onDismissNotificationPrompt,
+  onRefresh,
+  isRefreshing = false,
   onSignOut,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<ChatFilterTab>('all');
   const [drawer, setDrawer] = useState<'none' | 'profile' | 'starred'>('none');
   const [expandedUnfollowed, setExpandedUnfollowed] = useState<Set<string>>(() => new Set());
+  const listScrollRef = useRef<HTMLDivElement>(null);
   const followedSet = followedThreadIds || new Set<string>();
+  const pull = usePullToRefresh({
+    scrollRef: listScrollRef,
+    onRefresh,
+    disabled: isRefreshing,
+  });
 
   useRegisterBackHandler(
     'sidebar-drawer',
@@ -365,6 +378,23 @@ export function Sidebar({
         </button>
 
         <div className="flex items-center gap-1 shrink-0">
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={() => {
+                void Promise.resolve(onRefresh());
+              }}
+              disabled={isRefreshing || pull.refreshing}
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.06] active:scale-95 transition-all disabled:opacity-60"
+              title="Reload chats"
+              aria-label="Reload chats"
+            >
+              <RefreshCw
+                className={`h-[16px] w-[16px] ${isRefreshing || pull.refreshing ? 'animate-spin' : ''}`}
+                strokeWidth={1.8}
+              />
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenNewChat}
@@ -514,7 +544,17 @@ export function Sidebar({
       )}
 
       {/* Conversation List */}
-      <div className="flex-1 overflow-y-auto relay-scroll pt-1.5 pb-24 md:pb-2 px-2 space-y-0.5">
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        <PullToRefreshIndicator
+          pullDistance={pull.pullDistance}
+          refreshing={pull.refreshing}
+          threshold={pull.threshold}
+        />
+        <div
+          ref={listScrollRef}
+          {...pull.touchHandlers}
+          className="h-full overflow-y-auto relay-scroll pt-1.5 pb-24 md:pb-2 px-2 space-y-0.5"
+        >
         {filteredConversations.length === 0 ? (
           <div className="px-6 py-16 text-center space-y-3">
             <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
@@ -923,6 +963,7 @@ export function Sidebar({
             );
           })
         )}
+        </div>
       </div>
 
       {/* Quiet Workspace Footer */}

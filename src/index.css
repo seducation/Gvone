@@ -179,6 +179,10 @@
 }
 
 /* Crisp low-profile scrollbars synced to active theme */
+.relay-scroll {
+  overscroll-behavior-y: contain;
+}
+
 .relay-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

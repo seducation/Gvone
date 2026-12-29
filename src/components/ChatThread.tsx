@@ -10,6 +10,7 @@ import {
   type TouchEvent,
 } from 'react';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
+import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import {
   ArrowDown,
   ArrowLeft,
@@ -72,6 +73,7 @@ import type {
 import { Avatar } from './Avatar';
 import { MessageBubble } from './MessageBubble';
 import { MessageComposer, type ComposerEntryKind, type ComposerMode, type WikiLinkOption } from './MessageComposer';
+import { PullToRefreshIndicator } from './PullToRefreshIndicator';
 
 const EMPTY_ITEM_ORDER: string[] = [];
 
@@ -125,11 +127,13 @@ interface ChatThreadProps {
   onToggleDeleteAfterViewing?: () => void;
   onSetDeleteAfterViewing?: (shouldDelete: boolean) => void;
   isRssSyncing?: boolean;
-  onSyncRssFeed?: () => void;
+  onSyncRssFeed?: () => Promise<void> | void;
+  isReloading?: boolean;
+  onReloadChat?: () => Promise<void> | void;
   botThinking?: boolean;
   botHasKey?: boolean;
   mcpTools?: McpToolSummary[];
-  onRefreshMcpTools?: () => void;
+  onRefreshMcpTools?: () => Promise<void> | void;
   onOpenBotSettings?: () => void;
   onPinMessage?: (message: ChatMessage) => Promise<void>;
   onVotePoll?: (messageId: string, optionId: string) => Promise<void>;
@@ -193,6 +197,8 @@ export function ChatThread({
   onSetDeleteAfterViewing,
   isRssSyncing = false,
   onSyncRssFeed,
+  isReloading = false,
+  onReloadChat,
   botThinking = false,
   botHasKey = true,
   mcpTools = [],
@@ -481,6 +487,38 @@ export function ChatThread({
     setSearchIndex(wrapped);
     onJumpToMessage(searchMatches[wrapped].id);
   };
+
+  const handleSmartReload = async () => {
+    if (!conversation) return;
+    if (isRssConversation(conversation) && onSyncRssFeed) {
+      await Promise.resolve(onSyncRssFeed());
+      return;
+    }
+    const convBot = isBotConversation(conversation) ? getBotConfig(conversation) : null;
+    if (convBot?.provider === 'mcp' && onRefreshMcpTools) {
+      await Promise.all([
+        Promise.resolve(onRefreshMcpTools()),
+        Promise.resolve(onReloadChat?.()),
+      ]);
+      return;
+    }
+    if (onReloadChat) {
+      await Promise.resolve(onReloadChat());
+    }
+  };
+
+  const canReload = Boolean(
+    conversation &&
+      (onReloadChat ||
+        (isRssConversation(conversation) && onSyncRssFeed) ||
+        (isBotConversation(conversation) && onRefreshMcpTools))
+  );
+  const isSpinningReload = Boolean(isRssSyncing || isReloading);
+  const pull = usePullToRefresh({
+    scrollRef,
+    onRefresh: canReload ? handleSmartReload : undefined,
+    disabled: isSpinningReload,
+  });
 
   if (!conversation) {
     return (
@@ -949,6 +987,38 @@ export function ChatThread({
               <Search className="h-[16px] w-[16px]" strokeWidth={1.85} />
             </button>
 
+            {canReload && (
+              <>
+                <span
+                  className="h-4 w-px bg-black/[0.1] dark:bg-white/[0.12] shrink-0"
+                  aria-hidden="true"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleSmartReload();
+                  }}
+                  disabled={isSpinningReload || pull.refreshing}
+                  className="h-8 w-8 rounded-full flex items-center justify-center text-[#0f0f0f] hover:bg-black/[0.07] dark:text-white dark:hover:bg-white/[0.08] transition-all active:scale-95 disabled:opacity-60"
+                  title={
+                    isRss
+                      ? 'Reload RSS feed'
+                      : isBot && botConfig?.provider === 'mcp'
+                        ? 'Reload MCP tools & messages'
+                        : 'Reload conversation'
+                  }
+                  aria-label={isRss ? 'Reload RSS feed' : 'Reload conversation'}
+                >
+                  <RefreshCw
+                    className={`h-[15.5px] w-[15.5px] ${
+                      isSpinningReload || pull.refreshing ? 'animate-spin' : ''
+                    }`}
+                    strokeWidth={1.85}
+                  />
+                </button>
+              </>
+            )}
+
             {!isRss && !isBot && (
               <>
                 <span
@@ -1363,8 +1433,14 @@ export function ChatThread({
 
       {/* Messages Canvas */}
       <div className="relative z-10 flex-1 min-h-0 overflow-hidden bg-transparent">
+        <PullToRefreshIndicator
+          pullDistance={pull.pullDistance}
+          refreshing={pull.refreshing}
+          threshold={pull.threshold}
+        />
         <div
           ref={scrollRef}
+          {...pull.touchHandlers}
           onScroll={(e) => {
             const el = e.currentTarget;
             setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 260);
