@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
+import { cleanApiKey, readClipboardText } from '../lib/clipboard';
 import {
   Archive,
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   Bot,
   Check,
   CheckSquare,
+  ClipboardPaste,
   Clock,
   CornerUpLeft,
   Download,
@@ -223,6 +225,9 @@ export function InfoDrawer({
   const [botKeyDraft, setBotKeyDraft] = useState(botApiKeyValue);
   const [botRememberDraft, setBotRememberDraft] = useState(botKeyRemembered);
   const [showBotKey, setShowBotKey] = useState(false);
+  const [botKeyFocused, setBotKeyFocused] = useState(false);
+  const [botKeyHint, setBotKeyHint] = useState<string | null>(null);
+  const botKeyInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setActiveTab(initialTab || 'grid');
@@ -231,6 +236,7 @@ export function InfoDrawer({
     setBotKeyDraft(botApiKeyValue);
     setBotRememberDraft(botKeyRemembered);
     setShowBotKey(false);
+    setBotKeyHint(null);
   }, [conversation?.id, open, initialTab, botApiKeyValue, botKeyRemembered]);
 
   useEffect(() => {
@@ -1634,28 +1640,78 @@ export function InfoDrawer({
                   <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                     Your key stays on this device and proxies through Gvone when you chat. Other group members never see it.
                   </p>
-                  <div className="relative">
+                  <div
+                    className={`flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border px-2 py-1 transition-all ${
+                      botKeyDraft.trim()
+                        ? 'border-[#10B981]/60 ring-2 ring-[#10B981]/15'
+                        : 'border-[var(--border-subtle)] dark:border-white/[0.08] focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/20'
+                    }`}
+                  >
                     <input
-                      type={showBotKey ? 'text' : 'password'}
+                      ref={botKeyInputRef}
+                      type={showBotKey || !botKeyDraft || botKeyFocused ? 'text' : 'password'}
                       value={botKeyDraft}
-                      onChange={(e) => setBotKeyDraft(e.target.value)}
+                      onFocus={() => setBotKeyFocused(true)}
+                      onBlur={() => setBotKeyFocused(false)}
+                      onChange={(e) => {
+                        setBotKeyDraft(e.target.value);
+                        if (botKeyHint) setBotKeyHint(null);
+                      }}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.getData('text');
+                        if (pasted) {
+                          e.preventDefault();
+                          setBotKeyDraft(cleanApiKey(pasted));
+                          setBotKeyHint(null);
+                        }
+                      }}
                       autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       placeholder={
                         botConfig.provider === 'mcp'
                           ? 'Optional Bearer token / API key'
                           : 'Paste your API key'
                       }
-                      className="w-full pl-3 pr-9 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] text-[var(--text-primary)] dark:text-[var(--text-primary)] border border-[var(--border-subtle)] dark:border-white/[0.08] outline-none font-mono"
+                      className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowBotKey((v) => !v)}
-                      aria-label={showBotKey ? 'Hide key' : 'Show key'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]"
-                    >
-                      {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setBotKeyHint(null);
+                          const text = await readClipboardText();
+                          if (text && text.trim()) {
+                            setBotKeyDraft(cleanApiKey(text));
+                            return;
+                          }
+                          botKeyInputRef.current?.focus();
+                          setBotKeyHint(
+                            text === ''
+                              ? 'Clipboard is empty.'
+                              : 'Long-press inside the highlighted field and tap Paste.'
+                          );
+                        }}
+                        className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 active:scale-95 transition-all"
+                        aria-label="Paste API key"
+                      >
+                        <ClipboardPaste className="h-3 w-3" />
+                        <span>Paste</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowBotKey((v) => !v)}
+                        aria-label={showBotKey ? 'Hide key' : 'Show key'}
+                        className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                      >
+                        {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
                   </div>
+                  {botKeyHint && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400">{botKeyHint}</p>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] dark:text-[var(--text-secondary)] cursor-pointer select-none">
                       <input
@@ -1673,6 +1729,7 @@ export function InfoDrawer({
                           onClick={() => {
                             onRemoveBotKey();
                             setBotKeyDraft('');
+                            setBotKeyHint(null);
                           }}
                           className="h-8 px-3 rounded-lg text-xs font-medium text-rose-500 hover:bg-rose-500/10 transition-colors"
                         >
@@ -1682,8 +1739,15 @@ export function InfoDrawer({
                       {onSaveBotKey && (
                         <button
                           type="button"
-                          onClick={() => onSaveBotKey(botKeyDraft, botRememberDraft)}
-                          className="h-8 px-3.5 rounded-lg bg-[var(--accent-primary)] dark:bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold hover:opacity-90 transition-opacity"
+                          onClick={() => {
+                            onSaveBotKey(cleanApiKey(botKeyDraft), botRememberDraft);
+                            setBotKeyHint(null);
+                          }}
+                          className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-all ${
+                            botKeyDraft.trim() && botKeyDraft.trim() !== botApiKeyValue.trim()
+                              ? 'bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/25'
+                              : 'bg-[var(--accent-primary)]/80 text-white dark:text-[var(--accent-primary-ink)] hover:opacity-90'
+                          }`}
                         >
                           Save key
                         </button>

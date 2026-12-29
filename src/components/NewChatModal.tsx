@@ -20,6 +20,7 @@ import {
   RSS_PRESETS,
 } from '../lib/appwriteConfig';
 import { fetchMcpTools } from '../lib/botClient';
+import { cleanApiKey, normalizeFeedUrl, readClipboardText } from '../lib/clipboard';
 import { fetchRssFeed } from '../lib/rssClient';
 import type { BotConversationConfig, BotProvider, ChatUser, McpToolSummary } from '../types/chat';
 import { Avatar } from './Avatar';
@@ -82,47 +83,30 @@ export function NewChatModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rssFetchFailedUrl, setRssFetchFailedUrl] = useState<string | null>(null);
+  const [botKeyFocused, setBotKeyFocused] = useState(false);
   const pointerDownOnBackdropRef = useRef(false);
+  const rssInputRef = useRef<HTMLInputElement>(null);
+  const mcpInputRef = useRef<HTMLInputElement>(null);
+  const botKeyInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
-  const normalizeFeedUrl = (raw: string): string => {
-    const cleaned = raw.trim().replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, '');
-    if (!cleaned) return '';
-    if (/^feed:\/\//i.test(cleaned)) {
-      return `https://${cleaned.slice(7)}`;
-    }
-    if (/^https?:\/\//i.test(cleaned)) return cleaned;
-    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$|\?|:)/i.test(cleaned)) {
-      return `https://${cleaned}`;
-    }
-    return cleaned;
-  };
-
-  const cleanApiKey = (raw: string): string => {
-    return raw
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, '')
-      .replace(/^Bearer\s+/i, '')
-      .trim();
-  };
-
-  const readClipboardInto = async (onValue: (text: string) => void) => {
+  const readClipboardInto = async (
+    onValue: (text: string) => void,
+    inputRef: { current: HTMLInputElement | null }
+  ) => {
     setError(null);
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
-      try {
-        const text = await navigator.clipboard.readText();
-        if (text && text.trim()) {
-          onValue(text);
-          return;
-        }
-        setError('Clipboard is empty.');
-        return;
-      } catch {
-        // Fall through to helpful hint
-      }
+    const text = await readClipboardText();
+    if (text && text.trim()) {
+      onValue(text);
+      return;
     }
-    setError('Long-press inside the field and tap Paste.');
+    inputRef.current?.focus();
+    if (text === '') {
+      setError('Clipboard is empty.');
+    } else {
+      setError('Long-press inside the highlighted field and tap Paste.');
+    }
   };
 
   const others = profiles.filter((p) => p.id !== currentUserId);
@@ -490,7 +474,11 @@ export function NewChatModal({
               <button
                 type="submit"
                 disabled={submitting || !groupTitle.trim()}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] disabled:opacity-50 inline-flex items-center gap-1.5"
+                className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                  submitting || !groupTitle.trim()
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
+                    : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/25'
+                }`}
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Create group
@@ -505,8 +493,15 @@ export function NewChatModal({
               <div className="h-10 w-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Rss className="h-5 w-5" />
               </div>
-              <div className="relative flex-1 min-w-0">
+              <div
+                className={`flex items-center gap-1.5 flex-1 min-w-0 rounded-lg bg-[var(--bg-elevated)] border px-2 py-1 transition-all ${
+                  rssUrl.trim()
+                    ? 'border-amber-500/60 ring-2 ring-amber-500/15'
+                    : 'border-[var(--border-subtle)] focus-within:border-amber-500 focus-within:ring-2 focus-within:ring-amber-500/20'
+                }`}
+              >
                 <input
+                  ref={rssInputRef}
                   type="text"
                   inputMode="url"
                   autoCapitalize="none"
@@ -517,18 +512,30 @@ export function NewChatModal({
                     setRssUrl(e.target.value);
                     setRssFetchFailedUrl(null);
                   }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text');
+                    if (pasted) {
+                      e.preventDefault();
+                      setRssUrl(normalizeFeedUrl(pasted));
+                      setRssFetchFailedUrl(null);
+                      setError(null);
+                    }
+                  }}
                   placeholder="https://example.com/rss.xml"
-                  className="w-full pl-3 pr-16 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-amber-500"
+                  className="flex-1 min-w-0 bg-transparent px-1 py-1 text-sm text-[var(--text-primary)] outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
-                    void readClipboardInto((text) => {
-                      setRssUrl(normalizeFeedUrl(text));
-                      setRssFetchFailedUrl(null);
-                    });
+                    void readClipboardInto(
+                      (text) => {
+                        setRssUrl(normalizeFeedUrl(text));
+                        setRssFetchFailedUrl(null);
+                      },
+                      rssInputRef
+                    );
                   }}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
+                  className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0 active:scale-95 transition-all"
                   aria-label="Paste RSS URL"
                 >
                   <ClipboardPaste className="h-3 w-3" />
@@ -541,7 +548,7 @@ export function NewChatModal({
               value={rssTitle}
               onChange={(e) => setRssTitle(e.target.value)}
               placeholder="Optional feed name (auto-detected from RSS)"
-              className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-amber-500"
+              className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
             />
             <div className="flex flex-wrap gap-1.5">
               {RSS_PRESETS.map((preset) => (
@@ -582,7 +589,11 @@ export function NewChatModal({
                 <button
                   type="submit"
                   disabled={submitting || !rssUrl.trim()}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 inline-flex items-center gap-1.5"
+                  className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                    submitting || !rssUrl.trim()
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
+                      : 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm ring-2 ring-amber-500/30'
+                  }`}
                 >
                   {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   {submitting ? 'Fetching...' : 'Create RSS feed'}
@@ -611,10 +622,10 @@ export function NewChatModal({
                   key={opt.id}
                   type="button"
                   onClick={() => handleSelectBotProvider(opt.id)}
-                  className={`h-8 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`h-8 rounded-lg text-xs font-semibold transition-all ${
                     botProvider === opt.id
-                      ? 'bg-[var(--bg-elevated)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] shadow-sm'
-                      : 'text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-sm ring-1 ring-[var(--accent-primary)]/25'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {opt.label}
@@ -645,8 +656,15 @@ export function NewChatModal({
             {botProvider === 'mcp' && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <div className="relative flex-1 min-w-0">
+                  <div
+                    className={`flex items-center gap-1.5 flex-1 min-w-0 rounded-lg bg-[var(--bg-elevated)] border px-2 py-1 transition-all ${
+                      botEndpoint.trim()
+                        ? 'border-[#10B981]/60 ring-2 ring-[#10B981]/15'
+                        : 'border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/20'
+                    }`}
+                  >
                     <input
+                      ref={mcpInputRef}
                       type="text"
                       inputMode="url"
                       autoCapitalize="none"
@@ -657,18 +675,30 @@ export function NewChatModal({
                         setBotEndpoint(e.target.value);
                         setMcpTestMsg(null);
                       }}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.getData('text');
+                        if (pasted) {
+                          e.preventDefault();
+                          setBotEndpoint(normalizeFeedUrl(pasted));
+                          setMcpTestMsg(null);
+                          setError(null);
+                        }
+                      }}
                       placeholder="https://your-mcp-server.example.com/mcp"
-                      className="w-full pl-3 pr-14 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
+                      className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        void readClipboardInto((text) => {
-                          setBotEndpoint(normalizeFeedUrl(text));
-                          setMcpTestMsg(null);
-                        });
+                        void readClipboardInto(
+                          (text) => {
+                            setBotEndpoint(normalizeFeedUrl(text));
+                            setMcpTestMsg(null);
+                          },
+                          mcpInputRef
+                        );
                       }}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-6 px-1.5 rounded bg-black/[0.06] dark:bg-white/[0.08] text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="h-6 px-2 rounded bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[10.5px] font-medium text-[var(--text-primary)] shrink-0 active:scale-95 transition-all"
                       aria-label="Paste MCP URL"
                     >
                       Paste
@@ -678,7 +708,11 @@ export function NewChatModal({
                     type="button"
                     onClick={handleTestMcp}
                     disabled={testingMcp || !botEndpoint.trim()}
-                    className="h-9 px-3 rounded-lg bg-[#1F2937] dark:bg-white/[0.08] hover:bg-[#374151] dark:hover:bg-white/[0.14] text-white text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                    className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-all ${
+                      testingMcp || !botEndpoint.trim()
+                        ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
+                        : 'bg-[#1F2937] dark:bg-white/[0.12] hover:bg-[#374151] dark:hover:bg-white/[0.18] text-white'
+                    }`}
                   >
                     {testingMcp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wrench className="h-3.5 w-3.5" />}
                     Test
@@ -709,11 +743,31 @@ export function NewChatModal({
 
             {/* API Key / Token */}
             <div className="space-y-1.5">
-              <div className="relative">
+              <div
+                className={`flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] border px-2 py-1 transition-all ${
+                  botApiKey.trim()
+                    ? 'border-[#10B981]/60 ring-2 ring-[#10B981]/15'
+                    : 'border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/20'
+                }`}
+              >
                 <input
-                  type={showBotKey ? 'text' : 'password'}
+                  ref={botKeyInputRef}
+                  type={showBotKey || !botApiKey || botKeyFocused ? 'text' : 'password'}
                   value={botApiKey}
-                  onChange={(e) => setBotApiKey(e.target.value)}
+                  onFocus={() => setBotKeyFocused(true)}
+                  onBlur={() => setBotKeyFocused(false)}
+                  onChange={(e) => {
+                    setBotApiKey(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text');
+                    if (pasted) {
+                      e.preventDefault();
+                      setBotApiKey(cleanApiKey(pasted));
+                      setError(null);
+                    }
+                  }}
                   autoComplete="off"
                   autoCapitalize="none"
                   autoCorrect="off"
@@ -725,24 +779,30 @@ export function NewChatModal({
                         ? 'OpenAI / ChatGPT API key (sk-...)'
                         : 'Optional Bearer token / API key'
                   }
-                  className="w-full pl-3 pr-22 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
+                  className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
                 />
-                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
-                      void readClipboardInto((text) => setBotApiKey(cleanApiKey(text)));
+                      void readClipboardInto(
+                        (text) => {
+                          setBotApiKey(cleanApiKey(text));
+                        },
+                        botKeyInputRef
+                      );
                     }}
-                    className="h-6 px-1.5 rounded bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 active:scale-95 transition-all"
                     aria-label="Paste API key"
                   >
-                    Paste
+                    <ClipboardPaste className="h-3 w-3" />
+                    <span>Paste</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowBotKey((v) => !v)}
                     aria-label={showBotKey ? 'Hide key' : 'Show key'}
-                    className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]"
+                    className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                   >
                     {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                   </button>
@@ -751,7 +811,9 @@ export function NewChatModal({
               <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="h-3.5 w-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
-                  Device-only key, never saved in chat DB
+                  {botApiKey.trim()
+                    ? `Key ready (••••${botApiKey.trim().slice(-4)})`
+                    : 'Device-only key, never saved in chat DB'}
                 </span>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
                   <input
@@ -861,7 +923,11 @@ export function NewChatModal({
                   submitting ||
                   (botProvider === 'mcp' ? !botEndpoint.trim() : !botApiKey.trim())
                 }
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] disabled:opacity-50 inline-flex items-center gap-1.5"
+                className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                  submitting || (botProvider === 'mcp' ? !botEndpoint.trim() : !botApiKey.trim())
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
+                    : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/25'
+                }`}
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {submitting ? 'Creating...' : 'Create AI bot'}
