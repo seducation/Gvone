@@ -586,11 +586,18 @@ interface ActiveCallSession {
 }
 
 const activeCalls = new Map<string, ActiveCallSession>();
+const recentlyEndedCalls = new Map<string, number>();
 const RING_SESSION_TTL_MS = 55_000;
+const ENDED_CALL_TTL_MS = 60_000;
 
 // Clean up stale ringing sessions that never resolved (e.g. caller closed tab abruptly)
 const callCleanupTimer = setInterval(() => {
   const now = Date.now();
+  for (const [id, endedAt] of recentlyEndedCalls.entries()) {
+    if (now - endedAt >= ENDED_CALL_TTL_MS) {
+      recentlyEndedCalls.delete(id);
+    }
+  }
   for (const [callId, session] of activeCalls.entries()) {
     if (session.status !== 'ringing') continue;
     const ageMs = now - new Date(session.createdAt).getTime();
@@ -599,6 +606,7 @@ const callCleanupTimer = setInterval(() => {
         (id) => id !== session.callerId && !session.acceptedIds.has(id) && !session.rejectedIds.has(id)
       );
       activeCalls.delete(callId);
+      recentlyEndedCalls.set(callId, now);
       broadcastCallSignal(session.participantIds, {
         type: 'call:ended',
         payload: { callId: session.callId, reason: 'missed', durationSeconds: 0 },
@@ -1959,7 +1967,9 @@ async function startServer() {
           const callId = sanitizeText(payload.callId, 100);
           const session = activeCalls.get(callId);
           if (!session || !session.participantIds.includes(actorId)) {
-            reply('call:ended', { callId, reason: 'ended', durationSeconds: 0 });
+            if (recentlyEndedCalls.has(callId)) {
+              reply('call:ended', { callId, reason: 'ended', durationSeconds: 0 });
+            }
             return;
           }
           const userName = sanitizeText(payload.userName, 80) || 'Participant';
@@ -2022,9 +2032,10 @@ async function startServer() {
             tag: `gvone_call_${session.callId}`,
             ttl: 30,
           }).catch(() => {});
-          if (!session.isGroup || remainingInvitees.length === 0) {
+          if (!session || !session.isGroup || remainingInvitees.length === 0) {
             const durationSeconds = computeCallDurationSeconds(session);
             activeCalls.delete(callId);
+            recentlyEndedCalls.set(callId, Date.now());
             broadcastCallSignal(session.participantIds, {
               type: 'call:ended',
               payload: {
@@ -2042,14 +2053,19 @@ async function startServer() {
         if (msg.type === 'call:offer' || msg.type === 'call:answer' || msg.type === 'call:ice-candidate') {
           const callId = sanitizeText(payload.callId, 100);
           const toUserId = sanitizeText(payload.toUserId, 120);
+          if (!callId || !toUserId || toUserId === actorId) return;
           const session = activeCalls.get(callId);
-          if (!session || !toUserId || !session.participantIds.includes(actorId) || !session.participantIds.includes(toUserId)) {
+          if (session) {
+            if (!session.participantIds.includes(actorId) || !session.participantIds.includes(toUserId)) {
+              return;
+            }
+          } else if (recentlyEndedCalls.has(callId)) {
             return;
           }
           broadcastCallSignal([toUserId], {
             type: msg.type,
             payload: {
-              callId: session.callId,
+              callId: session ? session.callId : callId,
               fromUserId: actorId,
               sdp: payload.sdp,
               candidate: payload.candidate,
@@ -2098,6 +2114,7 @@ async function startServer() {
           if (shouldEndAll) {
             const hadNeverConnected = !session.connectedAt;
             activeCalls.delete(callId);
+            recentlyEndedCalls.set(callId, Date.now());
             broadcastCallSignal(session.participantIds, {
               type: 'call:ended',
               payload: {

@@ -19,11 +19,31 @@ import type {
   RelayCallSignalEnvelope,
 } from '../types/chat';
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-];
+function buildIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ];
+  const turnUrl = String(import.meta.env?.VITE_TURN_URL || '').trim();
+  if (turnUrl) {
+    const turnUrls = turnUrl
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (turnUrls.length > 0) {
+      const turnEntry: RTCIceServer = { urls: turnUrls };
+      const username = String(import.meta.env?.VITE_TURN_USERNAME || '').trim();
+      const credential = String(import.meta.env?.VITE_TURN_CREDENTIAL || '').trim();
+      if (username) turnEntry.username = username;
+      if (credential) turnEntry.credential = credential;
+      servers.push(turnEntry);
+    }
+  }
+  return servers;
+}
+
+const ICE_SERVERS: RTCIceServer[] = buildIceServers();
 
 const RING_TIMEOUT_MS = 45_000;
 
@@ -141,6 +161,9 @@ export function useWebRTCCall({
   const iceBatchBufferRef = useRef<Map<string, { callId: string; toUserId: string; candidates: RTCIceCandidateInit[] }>>(new Map());
   const iceBatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleSignalRef = useRef<((msg: CallSignalMessage) => Promise<void>) | null>(null);
+  const lastIceRestartRef = useRef<Map<string, number>>(new Map());
+  const disconnectTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const isRestartingIceRef = useRef<Set<string>>(new Set());
 
   phaseRef.current = phase;
   callInfoRef.current = callInfo;
@@ -285,10 +308,17 @@ export function useWebRTCCall({
 
   const cleanupMediaAndPeers = useCallback(() => {
     stopRingTone();
+    for (const timer of disconnectTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    disconnectTimersRef.current.clear();
+    lastIceRestartRef.current.clear();
+    isRestartingIceRef.current.clear();
     for (const pc of pcsRef.current.values()) {
       pc.onicecandidate = null;
       pc.ontrack = null;
       pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
       pc.close();
     }
     pcsRef.current.clear();
@@ -403,12 +433,105 @@ export function useWebRTCCall({
     }
   }, []);
 
+  const markPeerConnected = useCallback(
+    (peerId: string) => {
+      const pendingDisconnect = disconnectTimersRef.current.get(peerId);
+      if (pendingDisconnect) {
+        clearTimeout(pendingDisconnect);
+        disconnectTimersRef.current.delete(peerId);
+      }
+      upsertRemotePeer(peerId, { connectionState: 'connected' });
+      stopRingTone();
+      if (phaseRef.current === 'connecting' || phaseRef.current === 'outgoing') {
+        phaseRef.current = 'active';
+      }
+      setPhase((cur) => (cur === 'connecting' || cur === 'outgoing' ? 'active' : cur));
+      setCallInfo((prev) =>
+        prev && !prev.connectedAt ? { ...prev, connectedAt: Date.now() } : prev
+      );
+      setCallStatusText('');
+    },
+    [stopRingTone, upsertRemotePeer]
+  );
+
+  const attemptIceRestart = useCallback(
+    async (callId: string, peerId: string) => {
+      const info = callInfoRef.current;
+      const me = currentUserRef.current;
+      if (!info || info.callId !== callId || !me) return;
+      const now = Date.now();
+      const last = lastIceRestartRef.current.get(peerId) || 0;
+      if (now - last < 4000 || isRestartingIceRef.current.has(peerId)) return;
+      lastIceRestartRef.current.set(peerId, now);
+      isRestartingIceRef.current.add(peerId);
+      try {
+        const pc = pcsRef.current.get(peerId);
+        if (info.isCaller) {
+          if (pc && pc.signalingState !== 'closed' && pc.connectionState !== 'closed') {
+            if (typeof pc.restartIce === 'function') {
+              try {
+                pc.restartIce();
+              } catch {
+                // Ignore if unsupported
+              }
+            }
+            const offer = await pc.createOffer({ iceRestart: true });
+            await pc.setLocalDescription(offer);
+            emitSignal(
+              'call:offer',
+              {
+                callId,
+                toUserId: peerId,
+                sdp: pc.localDescription || offer,
+              },
+              { toUserId: peerId }
+            );
+          }
+        } else {
+          // Callee requests a fresh offer from the caller
+          const targetId = info.callerId || peerId;
+          emitSignal(
+            'call:accept',
+            {
+              callId,
+              userName: me.name,
+              userAvatarUrl: me.avatarUrl || '',
+            },
+            { targetUserIds: [targetId] }
+          );
+        }
+      } catch {
+        // Ignore transient ICE restart failure
+      } finally {
+        isRestartingIceRef.current.delete(peerId);
+      }
+    },
+    [emitSignal]
+  );
+
   const getOrCreatePeerConnection = useCallback(
     (callId: string, peerId: string, peerName?: string, peerAvatarUrl?: string): RTCPeerConnection => {
       const existing = pcsRef.current.get(peerId);
-      if (existing) return existing;
+      if (existing && existing.connectionState !== 'closed' && existing.signalingState !== 'closed') {
+        return existing;
+      }
+      if (existing) {
+        existing.onicecandidate = null;
+        existing.ontrack = null;
+        existing.onconnectionstatechange = null;
+        existing.oniceconnectionstatechange = null;
+        try {
+          existing.close();
+        } catch {
+          // Ignore close error
+        }
+        pcsRef.current.delete(peerId);
+      }
 
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const pc = new RTCPeerConnection({
+        iceServers: ICE_SERVERS,
+        iceCandidatePoolSize: 10,
+      });
       pcsRef.current.set(peerId, pc);
       upsertRemotePeer(peerId, {
         name: peerName,
@@ -443,31 +566,81 @@ export function useWebRTCCall({
           stream: remoteStream,
           videoEnabled: remoteStream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live'),
         });
+        const onTrackLive = () => {
+          if (
+            pc.iceConnectionState === 'connected' ||
+            pc.iceConnectionState === 'completed' ||
+            pc.connectionState === 'connected' ||
+            phaseRef.current === 'connecting'
+          ) {
+            markPeerConnected(peerId);
+          }
+        };
+        if (
+          ev.track.readyState === 'live' &&
+          !ev.track.muted &&
+          (pc.iceConnectionState === 'connected' ||
+            pc.iceConnectionState === 'completed' ||
+            pc.connectionState === 'connected')
+        ) {
+          markPeerConnected(peerId);
+        } else {
+          ev.track.addEventListener('unmute', onTrackLive, { once: true });
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const state = pc.iceConnectionState;
+        if (state === 'connected' || state === 'completed') {
+          markPeerConnected(peerId);
+        } else if (state === 'failed') {
+          upsertRemotePeer(peerId, { connectionState: 'failed' });
+          setCallStatusText('Reconnecting...');
+          attemptIceRestart(callId, peerId).catch(() => {});
+        } else if (state === 'disconnected') {
+          setCallStatusText('Reconnecting...');
+          if (!disconnectTimersRef.current.has(peerId)) {
+            const t = setTimeout(() => {
+              disconnectTimersRef.current.delete(peerId);
+              if (
+                pc.iceConnectionState === 'disconnected' ||
+                pc.iceConnectionState === 'failed'
+              ) {
+                attemptIceRestart(callId, peerId).catch(() => {});
+              }
+            }, 3000);
+            disconnectTimersRef.current.set(peerId, t);
+          }
+        }
       };
 
       pc.onconnectionstatechange = () => {
         upsertRemotePeer(peerId, { connectionState: pc.connectionState });
         if (pc.connectionState === 'connected') {
-          stopRingTone();
-          setPhase((cur) => (cur === 'connecting' || cur === 'outgoing' ? 'active' : cur));
-          setCallInfo((prev) =>
-            prev && !prev.connectedAt ? { ...prev, connectedAt: Date.now() } : prev
-          );
-          setCallStatusText('');
+          markPeerConnected(peerId);
         } else if (pc.connectionState === 'failed') {
-          setCallStatusText('Connection interrupted');
+          setCallStatusText('Reconnecting...');
+          attemptIceRestart(callId, peerId).catch(() => {});
+        } else if (pc.connectionState === 'disconnected') {
+          setCallStatusText('Reconnecting...');
         }
       };
 
       return pc;
     },
-    [emitSignal, stopRingTone, upsertRemotePeer]
+    [attemptIceRestart, emitSignal, markPeerConnected, upsertRemotePeer]
   );
 
   const sendOfferToPeer = useCallback(
-    async (callId: string, peerId: string, peerName?: string, peerAvatarUrl?: string) => {
+    async (
+      callId: string,
+      peerId: string,
+      peerName?: string,
+      peerAvatarUrl?: string,
+      opts?: { iceRestart?: boolean }
+    ) => {
       const pc = getOrCreatePeerConnection(callId, peerId, peerName, peerAvatarUrl);
-      const offer = await pc.createOffer();
+      const offer = await pc.createOffer(opts?.iceRestart ? { iceRestart: true } : undefined);
       await pc.setLocalDescription(offer);
       emitSignal(
         'call:offer',
@@ -739,13 +912,27 @@ export function useWebRTCCall({
           ? msg.payload.existingPeerIds.includes(me.id)
           : curInfo.isCaller;
         const existingPc = pcsRef.current.get(msg.payload.userId);
-        if (shouldSendOffer && (!existingPc || existingPc.signalingState === 'stable' && !existingPc.localDescription)) {
+        const needsFreshOffer =
+          !existingPc ||
+          existingPc.connectionState === 'failed' ||
+          existingPc.connectionState === 'closed' ||
+          existingPc.iceConnectionState === 'failed' ||
+          (existingPc.signalingState === 'stable' && !existingPc.localDescription) ||
+          (existingPc.signalingState === 'have-local-offer' && !existingPc.remoteDescription);
+        if (shouldSendOffer && needsFreshOffer) {
+          const useIceRestart = Boolean(
+            existingPc &&
+              existingPc.signalingState !== 'closed' &&
+              existingPc.connectionState !== 'closed' &&
+              existingPc.localDescription
+          );
           try {
             await sendOfferToPeer(
               curInfo.callId,
               msg.payload.userId,
               msg.payload.userName,
-              msg.payload.userAvatarUrl
+              msg.payload.userAvatarUrl,
+              useIceRestart ? { iceRestart: true } : undefined
             );
             broadcastMediaState(
               curInfo.callId,
@@ -775,9 +962,17 @@ export function useWebRTCCall({
       }
 
       if (msg.type === 'call:offer') {
-        if (!curInfo || msg.payload.callId !== curInfo.callId) return;
+        if (!curInfo || msg.payload.callId !== curInfo.callId || !msg.payload.sdp) return;
         try {
           const pc = getOrCreatePeerConnection(curInfo.callId, msg.payload.fromUserId);
+          // Avoid glare deadlock if a previous local offer is still pending
+          if (pc.signalingState !== 'stable') {
+            try {
+              await pc.setLocalDescription({ type: 'rollback' });
+            } catch {
+              // Browser may not require or support rollback in this state
+            }
+          }
           await pc.setRemoteDescription(new RTCSessionDescription(msg.payload.sdp));
           await flushPendingIce(msg.payload.fromUserId, pc);
           const answer = await pc.createAnswer();
@@ -804,9 +999,9 @@ export function useWebRTCCall({
       }
 
       if (msg.type === 'call:answer') {
-        if (!curInfo || msg.payload.callId !== curInfo.callId) return;
+        if (!curInfo || msg.payload.callId !== curInfo.callId || !msg.payload.sdp) return;
         const pc = pcsRef.current.get(msg.payload.fromUserId);
-        if (!pc) return;
+        if (!pc || pc.signalingState !== 'have-local-offer') return;
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(msg.payload.sdp));
           await flushPendingIce(msg.payload.fromUserId, pc);
@@ -818,16 +1013,18 @@ export function useWebRTCCall({
 
       if (msg.type === 'call:ice-candidate') {
         if (!curInfo || msg.payload.callId !== curInfo.callId) return;
+        const cand = msg.payload.candidate;
+        if (!cand || typeof cand !== 'object' || cand.candidate === undefined) return;
         const pc = pcsRef.current.get(msg.payload.fromUserId);
         if (pc && pc.remoteDescription) {
           try {
-            await pc.addIceCandidate(new RTCIceCandidate(msg.payload.candidate));
+            await pc.addIceCandidate(new RTCIceCandidate(cand));
           } catch {
             // Ignore candidate mismatch
           }
         } else {
           const list = pendingIceRef.current.get(msg.payload.fromUserId) || [];
-          list.push(msg.payload.candidate);
+          list.push(cand);
           pendingIceRef.current.set(msg.payload.fromUserId, list);
         }
         return;
@@ -857,6 +1054,16 @@ export function useWebRTCCall({
 
       if (msg.type === 'call:ended') {
         if (!curInfo || msg.payload.callId !== curInfo.callId) return;
+        // Ignore spurious local WS missing-session replies when cross-device relay is active
+        if (
+          !msg.payload.endedBy &&
+          msg.payload.reason === 'ended' &&
+          !msg.payload.durationSeconds &&
+          curPhase === 'connecting' &&
+          Boolean(sendRelaySignalRef.current)
+        ) {
+          return;
+        }
         const dur = msg.payload.durationSeconds || 0;
         let status: CallLogStatus = 'completed';
         if (msg.payload.reason === 'missed') status = 'missed';
@@ -1039,16 +1246,19 @@ export function useWebRTCCall({
     }
 
     if (signal.type === 'call:ice-batch' && Array.isArray(p.candidates)) {
-      for (const cand of p.candidates) {
-        handler({
-          type: 'call:ice-candidate',
-          payload: {
-            callId: String(p.callId || ''),
-            fromUserId: String(p.fromUserId || signal.fromUserId),
-            candidate: cand as RTCIceCandidateInit,
-          },
-        }).catch(() => {});
-      }
+      const candidates = p.candidates;
+      (async () => {
+        for (const cand of candidates) {
+          await handler({
+            type: 'call:ice-candidate',
+            payload: {
+              callId: String(p.callId || ''),
+              fromUserId: String(p.fromUserId || signal.fromUserId),
+              candidate: cand as RTCIceCandidateInit,
+            },
+          }).catch(() => {});
+        }
+      })();
       return;
     }
 
@@ -1180,16 +1390,30 @@ export function useWebRTCCall({
           ? 'Microphone permission denied. Cannot answer call.'
           : 'Could not access microphone/camera.';
       onNotifyRef.current(msg);
-      emitSignal('call:reject', {
-        callId: info.callId,
-        userName: me.name,
-        reason: 'declined',
-      });
+      const rejectTargets = info.callerId ? [info.callerId] : info.targetUserIds;
+      emitSignal(
+        'call:reject',
+        {
+          callId: info.callId,
+          userName: me.name,
+          reason: 'declined',
+        },
+        rejectTargets.length > 0 ? { targetUserIds: rejectTargets } : undefined
+      );
       resetToIdle(info, 'declined', 0);
       return;
     }
 
     localStreamRef.current = media.stream;
+    // Attach tracks if any peer connection was created before media resolved
+    for (const pc of pcsRef.current.values()) {
+      const existingTrackIds = new Set(pc.getSenders().map((s) => s.track?.id).filter(Boolean));
+      for (const track of media.stream.getTracks()) {
+        if (!existingTrackIds.has(track.id)) {
+          pc.addTrack(track, media.stream);
+        }
+      }
+    }
     phaseRef.current = 'connecting';
     closeSystemCallNotification(info.callId).catch(() => {});
     setLocalStream(media.stream);
@@ -1200,11 +1424,16 @@ export function useWebRTCCall({
     setPhase('connecting');
     setCallStatusText('Connecting...');
 
-    emitSignal('call:accept', {
-      callId: info.callId,
-      userName: me.name,
-      userAvatarUrl: me.avatarUrl || '',
-    });
+    const acceptTargets = info.callerId ? [info.callerId] : info.targetUserIds;
+    emitSignal(
+      'call:accept',
+      {
+        callId: info.callId,
+        userName: me.name,
+        userAvatarUrl: me.avatarUrl || '',
+      },
+      acceptTargets.length > 0 ? { targetUserIds: acceptTargets } : undefined
+    );
   }, [acquireLocalMedia, emitSignal, resetToIdle, stopRingTone]);
 
   const declineCall = useCallback(() => {
@@ -1451,6 +1680,81 @@ export function useWebRTCCall({
       // User canceled screen share picker
     }
   }, [broadcastMediaState, stopScreenShare]);
+
+  // Watchdog while stuck in 'connecting' so dropped offers/answers retry automatically
+  useEffect(() => {
+    if (phase !== 'connecting' || !callInfo?.callId) return;
+    const callId = callInfo.callId;
+
+    const retryTimer = setTimeout(() => {
+      if (phaseRef.current !== 'connecting' || callInfoRef.current?.callId !== callId) return;
+      const me = currentUserRef.current;
+      const info = callInfoRef.current;
+      if (!me || !info) return;
+
+      if (!info.isCaller) {
+        const hasRemoteDesc = Array.from(pcsRef.current.values()).some((pc) => Boolean(pc.remoteDescription));
+        if (!hasRemoteDesc) {
+          const targets = info.callerId ? [info.callerId] : info.targetUserIds;
+          emitSignal(
+            'call:accept',
+            {
+              callId,
+              userName: me.name,
+              userAvatarUrl: me.avatarUrl || '',
+            },
+            targets.length > 0 ? { targetUserIds: targets } : undefined
+          );
+        }
+      } else {
+        for (const peerId of info.targetUserIds) {
+          const pc = pcsRef.current.get(peerId);
+          if (!pc || !pc.remoteDescription) {
+            sendOfferToPeer(callId, peerId, undefined, undefined, { iceRestart: Boolean(pc?.localDescription) }).catch(
+              () => {}
+            );
+          }
+        }
+      }
+    }, 3500);
+
+    const checkNetworkTimer = setTimeout(() => {
+      if (phaseRef.current !== 'connecting' || callInfoRef.current?.callId !== callId) return;
+      const info = callInfoRef.current;
+      if (!info) return;
+      // Double-check whether any peer already reached a connected ICE state
+      for (const [peerId, pc] of pcsRef.current.entries()) {
+        if (
+          pc.connectionState === 'connected' ||
+          pc.iceConnectionState === 'connected' ||
+          pc.iceConnectionState === 'completed'
+        ) {
+          markPeerConnected(peerId);
+          return;
+        }
+      }
+      setCallStatusText('Still connecting — checking network...');
+      const targets = info.isCaller
+        ? info.targetUserIds
+        : info.callerId
+          ? [info.callerId]
+          : info.targetUserIds;
+      for (const peerId of targets) {
+        attemptIceRestart(callId, peerId).catch(() => {});
+      }
+    }, 10_000);
+
+    const slowTimer = setTimeout(() => {
+      if (phaseRef.current !== 'connecting' || callInfoRef.current?.callId !== callId) return;
+      setCallStatusText('Taking longer than usual — check network or try again.');
+    }, 22_000);
+
+    return () => {
+      clearTimeout(retryTimer);
+      clearTimeout(checkNetworkTimer);
+      clearTimeout(slowTimer);
+    };
+  }, [phase, callInfo?.callId, attemptIceRestart, emitSignal, markPeerConnected, sendOfferToPeer]);
 
   useEffect(() => {
     return () => {

@@ -438,24 +438,36 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       ]);
       if (isDisposed || !activeCallbacks) return;
       const now = Date.now();
-      const closedCallIds = new Set<string>();
-      const invites: Array<{ row: AnyRecord; env: any }> = [];
-      for (const row of rows) {
+      const orderedRows = [...rows].reverse();
+      const endedCallIds = new Set<string>();
+      const handledInviteCallIds = new Set<string>();
+      for (const row of orderedRows) {
         if (row.deleted) continue;
         const env = safeParseJson<any>(row.attachmentJson || row.text, null);
         if (!env || typeof env.type !== 'string') continue;
         const createdMs = new Date(String(env.createdAt || row.createdAt || row.$createdAt || '')).getTime();
         if (!Number.isFinite(createdMs) || now - createdMs > CALL_SIGNAL_TTL_MS) continue;
         const callId = String(env.payload?.callId || '');
+        if (!callId) continue;
         if (
-          callId &&
-          (env.type === 'call:ended' ||
-            env.type === 'call:hangup' ||
-            (env.type === 'call:reject' && env.fromUserId === meId) ||
-            (env.type === 'call:accept' && env.fromUserId === meId))
+          env.type === 'call:ended' ||
+          env.type === 'call:hangup' ||
+          (env.type === 'call:reject' && env.fromUserId === meId)
         ) {
-          closedCallIds.add(callId);
+          endedCallIds.add(callId);
+          handledInviteCallIds.add(callId);
+        } else if (env.type === 'call:accept' && env.fromUserId === meId) {
+          handledInviteCallIds.add(callId);
         }
+      }
+      const invites: Array<{ row: AnyRecord; env: any }> = [];
+      for (const row of orderedRows) {
+        if (row.deleted) continue;
+        const env = safeParseJson<any>(row.attachmentJson || row.text, null);
+        if (!env || typeof env.type !== 'string') continue;
+        const createdMs = new Date(String(env.createdAt || row.createdAt || row.$createdAt || '')).getTime();
+        if (!Number.isFinite(createdMs) || now - createdMs > CALL_SIGNAL_TTL_MS) continue;
+        const callId = String(env.payload?.callId || '');
         const sigId = String(env.signalId || row.$id);
         if (env.fromUserId === meId) continue;
         const targetedToMe =
@@ -466,6 +478,14 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         if (env.type === 'call:invite') {
           invites.push({ row, env });
         } else if (!seenRelaySignals.has(sigId)) {
+          if (
+            callId &&
+            endedCallIds.has(callId) &&
+            env.type !== 'call:ended' &&
+            env.type !== 'call:hangup'
+          ) {
+            continue;
+          }
           seenRelaySignals.add(sigId);
           activeCallbacks?.onCallSignal?.({
             signalId: sigId,
@@ -482,7 +502,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         const { env, row } = item;
         const callId = String(env.payload?.callId || '');
         const sigId = String(env.signalId || row.$id);
-        if (callId && closedCallIds.has(callId)) continue;
+        if (callId && handledInviteCallIds.has(callId)) continue;
         if (seenRelaySignals.has(sigId)) continue;
         seenRelaySignals.add(sigId);
         activeCallbacks?.onCallSignal?.({
@@ -629,7 +649,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
             if (env.fromUserId === currentUser.id) return;
             const targetedToMe =
               (typeof env.toUserId === 'string' && env.toUserId === currentUser.id) ||
-              (Array.isArray(env.targetUserIds) && env.targetUserIds.includes(currentUser.id));
+              (Array.isArray(env.targetUserIds) && env.targetUserIds.map(String).includes(currentUser.id));
             if (targetedToMe) {
               cbs.onCallSignal?.({
                 signalId: String(env.signalId),
@@ -2227,6 +2247,21 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           deleted: false,
           createdAt: nowIso,
         });
+        // Follow up quickly via REST in case a realtime WebSocket event was dropped mid-handshake
+        if (
+          signal.type === 'call:invite' ||
+          signal.type === 'call:accept' ||
+          signal.type === 'call:offer' ||
+          signal.type === 'call:answer' ||
+          signal.type === 'call:ice-batch'
+        ) {
+          setTimeout(() => {
+            pollRecentCallSignals().catch(() => {});
+          }, 1100);
+          setTimeout(() => {
+            pollRecentCallSignals().catch(() => {});
+          }, 2600);
+        }
         // Best-effort cleanup so ephemeral WebRTC signals do not accumulate in Appwrite
         setTimeout(() => {
           deleteRow(config.messagesCollectionId, rowId).catch(() => {});
