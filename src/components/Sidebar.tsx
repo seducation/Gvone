@@ -69,6 +69,8 @@ interface SidebarProps {
   onSelectTheme: (themeId: ThemeId) => void;
   onOpenSetup: () => void;
   onUpdateProfile: (name: string, about: string) => Promise<void>;
+  onUploadAvatar: (file: File) => Promise<void>;
+  onRemoveAvatar: () => Promise<void>;
   onSwitchProfile: (profile: SavedProfileEntry) => Promise<void>;
   onAddAccount: () => Promise<void>;
   onRemoveSavedProfile: (profileId: string) => void;
@@ -160,6 +162,8 @@ export function Sidebar({
   onSelectTheme,
   onOpenSetup,
   onUpdateProfile,
+  onUploadAvatar,
+  onRemoveAvatar,
   onSwitchProfile,
   onAddAccount,
   onRemoveSavedProfile,
@@ -998,6 +1002,8 @@ export function Sidebar({
         switchingProfileId={switchingProfileId}
         onClose={() => setDrawer('none')}
         onUpdateProfile={onUpdateProfile}
+        onUploadAvatar={onUploadAvatar}
+        onRemoveAvatar={onRemoveAvatar}
         onSwitchProfile={onSwitchProfile}
         onAddAccount={onAddAccount}
         onRemoveSavedProfile={onRemoveSavedProfile}

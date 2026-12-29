@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { getAvatarColorClass, getInitials } from '../lib/appwriteConfig';
 
@@ -36,16 +37,24 @@ export function Avatar({
   isOnline = false,
   className = '',
 }: AvatarProps) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
+
   const colorClass = getAvatarColorClass(seed || name);
   const sizeClass = SIZE_CLASSES[size];
+  const showImage = Boolean(src) && !imgError;
 
   return (
     <div className={`relative shrink-0 select-none ${className}`}>
-      {src ? (
+      {showImage ? (
         <img
           src={src}
           alt={name}
           referrerPolicy="no-referrer"
+          onError={() => setImgError(true)}
           className={`${sizeClass} rounded-full object-cover bg-[#E9EDEF] dark:bg-[#202C33]`}
         />
       ) : (

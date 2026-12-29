@@ -1404,23 +1404,34 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       currentUser = null;
     },
 
-    async updateProfile(name, about) {
+    async updateProfile(name, about, avatarUrl) {
       if (!currentUser) throw new Error('Not signed in.');
       const cleanName = name.trim() || currentUser.name;
       const cleanAbout = about.trim() || 'Available on Gvone';
-      await account.updateName(cleanName);
+      const hasAvatarUpdate = avatarUrl !== undefined;
+      const cleanAvatarUrl = hasAvatarUpdate ? avatarUrl.trim() : undefined;
+      if (cleanName !== currentUser.name) {
+        await account.updateName(cleanName);
+      }
       const docId = currentUser.profileDocId || currentUser.id;
+      const patch: Record<string, any> = {
+        name: cleanName,
+        about: cleanAbout,
+        lastSeen: new Date().toISOString(),
+      };
+      if (hasAvatarUpdate) {
+        patch.avatarUrl = cleanAvatarUrl;
+      }
       try {
-        const updated = await updateRow(config.profilesCollectionId, docId, {
-          name: cleanName,
-          about: cleanAbout,
-          lastSeen: new Date().toISOString(),
-        });
+        const updated = await updateRow(config.profilesCollectionId, docId, patch);
         const mapped = mapProfile(updated);
         currentUser = mapped;
         profilesCache.set(mapped.id, mapped);
         return mapped;
-      } catch {
+      } catch (err) {
+        if (hasAvatarUpdate) {
+          throw friendlyAppwriteError(err, 'Profile photo update');
+        }
         const localUpdated = { ...currentUser, name: cleanName, about: cleanAbout };
         currentUser = localUpdated;
         profilesCache.set(localUpdated.id, localUpdated);

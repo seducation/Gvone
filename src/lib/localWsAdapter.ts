@@ -302,8 +302,10 @@ export function createLocalWsAdapter(): ChatAdapter {
       }
     },
 
-    async updateProfile(name, about) {
-      const updated = await request<ChatUser>('profile:update', { name, about });
+    async updateProfile(name, about, avatarUrl) {
+      const payload: Record<string, any> = { name, about };
+      if (avatarUrl !== undefined) payload.avatarUrl = avatarUrl;
+      const updated = await request<ChatUser>('profile:update', payload);
       activeCred = {
         email: updated.email || undefined,
         phone: updated.phone || undefined,

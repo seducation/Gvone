@@ -38,6 +38,7 @@ import { WorkspaceHubModal } from './components/WorkspaceHubModal';
 import { UpdateModal, UpdateNotificationBanner } from './components/UpdateModal';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import { createAppwriteAdapter } from './lib/appwriteAdapter';
+import { prepareAvatarFile } from './lib/avatarImage';
 import {
   buildPageExcerpt,
   buildWikiIndex,
@@ -1162,6 +1163,7 @@ export default function App() {
           });
           if (currentUserRef.current?.id === profile.id) {
             setCurrentUser(profile);
+            setSavedProfiles(rememberProfile(profile, mode));
           }
         },
         onConversationUpsert: (conv) => {
@@ -2204,12 +2206,32 @@ export default function App() {
     seenMessageIdsRef.current.clear();
   };
 
-  const handleUpdateProfile = async (name: string, about: string) => {
+  const handleUpdateProfile = async (name: string, about: string, avatarUrl?: string) => {
     if (!adapterRef.current) return;
-    const updated = await adapterRef.current.updateProfile(name, about);
+    const updated = await adapterRef.current.updateProfile(name, about, avatarUrl);
     setCurrentUser(updated);
     setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     setSavedProfiles(rememberProfile(updated, mode));
+  };
+
+  const handleUploadAvatar = async (file: File) => {
+    if (!adapterRef.current || !currentUserRef.current) {
+      throw new Error('Sign in to update your profile photo.');
+    }
+    const prepared = await prepareAvatarFile(file);
+    const uploaded = await adapterRef.current.uploadAttachment(prepared);
+    const me = currentUserRef.current;
+    await handleUpdateProfile(me.name, me.about, uploaded.url);
+    showToast('Profile photo updated.');
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!adapterRef.current || !currentUserRef.current) {
+      throw new Error('Sign in to update your profile photo.');
+    }
+    const me = currentUserRef.current;
+    await handleUpdateProfile(me.name, me.about, '');
+    showToast('Profile photo removed.');
   };
 
   const handleCreatePost = async (caption: string, file?: File) => {
@@ -3939,6 +3961,8 @@ export default function App() {
               switchingProfileId={switchingProfileId}
               onSelectTheme={setThemeId}
               onUpdateProfile={handleUpdateProfile}
+              onUploadAvatar={handleUploadAvatar}
+              onRemoveAvatar={handleRemoveAvatar}
               onCreatePost={handleCreatePost}
               onOpenPost={(post) => setActivePostModalId(post.id)}
               onToggleLikePost={handleToggleLikePost}
@@ -3999,6 +4023,8 @@ export default function App() {
                   onSelectTheme={setThemeId}
                   onOpenSetup={() => setSetupOpen(true)}
                   onUpdateProfile={handleUpdateProfile}
+                  onUploadAvatar={handleUploadAvatar}
+                  onRemoveAvatar={handleRemoveAvatar}
                   onSwitchProfile={handleSwitchProfile}
                   onAddAccount={handleAddAccount}
                   onRemoveSavedProfile={handleRemoveSavedProfile}

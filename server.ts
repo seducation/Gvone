@@ -2447,6 +2447,30 @@ async function startServer() {
         const nextAbout = sanitizeText(payload.about, 200);
         if (nextName) currentUser.name = nextName;
         if (typeof payload.about === 'string') currentUser.about = nextAbout || 'Available on Relay';
+        if (typeof payload.avatarUrl === 'string') {
+          const rawAvatar = payload.avatarUrl.trim();
+          if (rawAvatar === '') {
+            currentUser.avatarUrl = '';
+          } else if (/^\/api\/uploads\/[0-9a-f-]{36}\.[a-z0-9]{1,6}$/i.test(rawAvatar)) {
+            currentUser.avatarUrl = rawAvatar;
+          } else if (rawAvatar.length <= 2048) {
+            try {
+              const parsed = new URL(rawAvatar);
+              if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                currentUser.avatarUrl = parsed.toString();
+              } else {
+                reply('error', { message: 'Invalid profile photo URL.' });
+                return;
+              }
+            } catch {
+              reply('error', { message: 'Invalid profile photo URL.' });
+              return;
+            }
+          } else {
+            reply('error', { message: 'Profile photo URL is too long.' });
+            return;
+          }
+        }
         currentUser.lastSeen = new Date().toISOString();
         scheduleSave();
         const pub = publicUser(currentUser);

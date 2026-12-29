@@ -4,6 +4,7 @@ import { formatSidebarTimestamp } from '../lib/appwriteConfig';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
 import type { ChatMessage, ChatUser, TransportMode } from '../types/chat';
 import { Avatar } from './Avatar';
+import { ProfilePhotoAvatar } from './ProfilePhotoPicker';
 
 interface ProfileDrawerProps {
   open: boolean;
@@ -16,6 +17,8 @@ interface ProfileDrawerProps {
   switchingProfileId?: string | null;
   onClose: () => void;
   onUpdateProfile: (name: string, about: string) => Promise<void>;
+  onUploadAvatar: (file: File) => Promise<void>;
+  onRemoveAvatar: () => Promise<void>;
   onSwitchProfile: (profile: SavedProfileEntry) => Promise<void>;
   onAddAccount: () => Promise<void>;
   onRemoveSavedProfile: (profileId: string) => void;
@@ -35,6 +38,8 @@ export function ProfileDrawer({
   switchingProfileId = null,
   onClose,
   onUpdateProfile,
+  onUploadAvatar,
+  onRemoveAvatar,
   onSwitchProfile,
   onAddAccount,
   onRemoveSavedProfile,
@@ -123,7 +128,13 @@ export function ProfileDrawer({
       ) : (
         <div className="flex-1 overflow-y-auto relay-scroll p-6 space-y-6">
           <div className="flex flex-col items-center py-2">
-            <Avatar name={user.name} seed={user.id} src={user.avatarUrl} size="xl" />
+            <ProfilePhotoAvatar
+              user={user}
+              onUploadAvatar={onUploadAvatar}
+              onRemoveAvatar={onRemoveAvatar}
+              size="xl"
+              menuAlign="center"
+            />
             <p className="mt-3 text-xs font-mono text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
               {[user.phone, user.email].filter(Boolean).join(' · ')}
             </p>

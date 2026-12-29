@@ -24,6 +24,7 @@ import { getThemePreset, type ThemeId } from '../lib/themes';
 import type { ChatUser, ProfilePost, TransportMode } from '../types/chat';
 import { Avatar } from './Avatar';
 import { PostCard } from './PostCard';
+import { ProfilePhotoAvatar, ProfilePhotoRow } from './ProfilePhotoPicker';
 import { ThemeGrid } from './ThemePicker';
 import { toHandle } from './commentText';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
@@ -47,6 +48,8 @@ interface ProfileViewProps {
   switchingProfileId?: string | null;
   onSelectTheme: (themeId: ThemeId) => void;
   onUpdateProfile: (name: string, about: string) => Promise<void>;
+  onUploadAvatar: (file: File) => Promise<void>;
+  onRemoveAvatar: () => Promise<void>;
   onCreatePost: (caption: string, file?: File) => Promise<void>;
   onOpenPost: (post: ProfilePost) => void;
   onToggleLikePost: (postId: string) => void;
@@ -78,6 +81,8 @@ export function ProfileView({
   switchingProfileId = null,
   onSelectTheme,
   onUpdateProfile,
+  onUploadAvatar,
+  onRemoveAvatar,
   onCreatePost,
   onOpenPost,
   onToggleLikePost,
@@ -216,7 +221,12 @@ export function ProfileView({
         <header className="space-y-5">
           <div className="flex items-start sm:items-center gap-5 sm:gap-8">
             <div className="shrink-0">
-              <Avatar name={user.name} seed={user.id} src={user.avatarUrl} size="xl" />
+              <ProfilePhotoAvatar
+                user={user}
+                onUploadAvatar={onUploadAvatar}
+                onRemoveAvatar={onRemoveAvatar}
+                size="xl"
+              />
             </div>
 
             <div className="flex-1 min-w-0 space-y-3">
@@ -555,6 +565,11 @@ export function ProfileView({
             onSubmit={handleSubmitProfile}
             className="rounded-2xl bg-[var(--bg-surface)] border border-black/[0.08] dark:border-white/[0.08] p-6 space-y-4"
           >
+            <ProfilePhotoRow
+              user={user}
+              onUploadAvatar={onUploadAvatar}
+              onRemoveAvatar={onRemoveAvatar}
+            />
             <div>
               <label className="block text-xs font-medium text-[var(--text-secondary)] dark:text-[var(--text-secondary)] mb-1.5">
                 Display name

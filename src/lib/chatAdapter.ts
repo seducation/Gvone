@@ -45,7 +45,7 @@ export interface ChatAdapter {
   signIn: (email: string, password: string) => Promise<AuthBootstrapResult>;
   signUp: (name: string, email: string, password: string) => Promise<AuthBootstrapResult>;
   signOut: () => Promise<void>;
-  updateProfile: (name: string, about: string) => Promise<ChatUser>;
+  updateProfile: (name: string, about: string, avatarUrl?: string) => Promise<ChatUser>;
   ensureDirectConversation: (targetUserId: string) => Promise<ChatConversation>;
   createGroupConversation: (title: string, description: string, participantIds: string[]) => Promise<ChatConversation>;
   createThreadConversation: (
