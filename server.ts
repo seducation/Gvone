@@ -2190,7 +2190,7 @@ async function startServer() {
             tag: `gvone_call_${session.callId}`,
             ttl: 30,
           }).catch(() => {});
-          if (!session.isGroup || remainingInvitees.length === 0) {
+          if (!session || !session.isGroup || remainingInvitees.length === 0) {
             const durationSeconds = computeCallDurationSeconds(session);
             activeCalls.delete(callId);
             recentlyEndedCalls.set(callId, Date.now());
