@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import { Check, Copy, Loader2, ThumbsUp, Trash2, X } from 'lucide-react';
 import { formatTimeShort } from '../lib/appwriteConfig';
 import type { ChatUser, ProfilePost } from '../types/chat';
@@ -30,6 +31,13 @@ export function PostModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useRegisterBackHandler(
+    'post-modal-confirm-delete',
+    Boolean(post) && confirmDelete,
+    () => setConfirmDelete(false),
+    BACK_PRIORITY.POST_MODAL + 1
+  );
 
   useEffect(() => {
     setConfirmDelete(false);

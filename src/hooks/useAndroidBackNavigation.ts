@@ -113,13 +113,46 @@ export function useRegisterBackHandler(
   }, [id, active, priority]);
 }
 
+interface CapacitorAppHandle {
+  remove?: () => void;
+}
+
+interface CapacitorAppPlugin {
+  addListener?: (
+    eventName: string,
+    cb: () => void
+  ) => Promise<CapacitorAppHandle> | CapacitorAppHandle;
+  minimizeApp?: () => Promise<void> | void;
+  exitApp?: () => Promise<void> | void;
+}
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    App?: CapacitorAppPlugin;
+  };
+}
+
+function getCapacitorAppPlugin(): CapacitorAppPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  return cap.Plugins?.App?.addListener ? cap.Plugins.App : null;
+}
+
+function isCapacitorAndroidRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
 /**
- * Syncs the active navigation layer count with the browser History API so Android's
- * hardware/gesture back button steps cleanly back through modals, drawers, threads,
- * conversations, and tabs instead of immediately exiting the app.
- *
- * Uses real pushState entries triggered on user navigation (rather than pushing inside
- * popstate) to stay immune to Chrome's history manipulation intervention.
+ * Syncs the active navigation layer stack with either:
+ * - Capacitor's native Android `App.addListener('backButton')` inside the APK
+ *   (skipping `window.history` mutations so WebView history and hardware back
+ *   can never double-pop or fall out of sync), OR
+ * - The browser History API on Android Chrome / PWA / desktop web, using real
+ *   `pushState` entries triggered on user navigation (never inside `popstate`).
  */
 export function useAndroidBackNavigation(enabled: boolean) {
   const [layerCount, setLayerCount] = useState(() => registry.size);
@@ -127,7 +160,12 @@ export function useAndroidBackNavigation(enabled: boolean) {
   const syncedDepthRef = useRef(0);
   const desiredDepthRef = useRef(0);
   const initializedRef = useRef(false);
-  const pendingPopRef = useRef<{ targetDepth: number; timeoutId: ReturnType<typeof setTimeout> } | null>(null);
+  const nativeModeRef = useRef(false);
+  const pendingPopRef = useRef<{
+    targetDepth: number;
+    timeoutId: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const reconcileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconcileRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -148,11 +186,84 @@ export function useAndroidBackNavigation(enabled: boolean) {
     }
   };
 
+  const clearReconcileTimer = () => {
+    if (reconcileTimerRef.current) {
+      clearTimeout(reconcileTimerRef.current);
+      reconcileTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
 
+    const appPlugin = getCapacitorAppPlugin();
+    const isNative = Boolean(appPlugin) || isCapacitorAndroidRuntime();
+    nativeModeRef.current = isNative;
+
+    // Inside the native Capacitor APK, handle Android hardware/gesture back
+    // solely through the native App plugin so WebView history never fights it.
+    if (isNative) {
+      clearPendingPop();
+      clearReconcileTimer();
+
+      if (!appPlugin?.addListener) {
+        return;
+      }
+
+      let disposed = false;
+      let removeNativeBack: (() => void) | null = null;
+
+      try {
+        const result = appPlugin.addListener('backButton', () => {
+          const top = getSortedEntries()[0];
+          if (top) {
+            top.getOnBack()();
+          } else if (typeof appPlugin.minimizeApp === 'function') {
+            Promise.resolve(appPlugin.minimizeApp()).catch(() => {});
+          } else if (typeof appPlugin.exitApp === 'function') {
+            Promise.resolve(appPlugin.exitApp()).catch(() => {});
+          }
+        });
+
+        Promise.resolve(result)
+          .then((handle) => {
+            if (disposed) {
+              try {
+                handle?.remove?.();
+              } catch {
+                // Ignore
+              }
+            } else if (handle && typeof handle.remove === 'function') {
+              removeNativeBack = () => {
+                try {
+                  handle.remove?.();
+                } catch {
+                  // Ignore
+                }
+              };
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Ignore if listener registration fails
+      }
+
+      return () => {
+        disposed = true;
+        removeNativeBack?.();
+      };
+    }
+
+    const scheduleReconcile = () => {
+      clearReconcileTimer();
+      reconcileTimerRef.current = setTimeout(() => {
+        reconcileTimerRef.current = null;
+        reconcileRef.current();
+      }, 0);
+    };
+
     const reconcile = () => {
-      if (pendingPopRef.current) return;
+      if (nativeModeRef.current || pendingPopRef.current) return;
 
       const targetDepth = desiredDepthRef.current;
       const syncedDepth = syncedDepthRef.current;
@@ -172,7 +283,10 @@ export function useAndroidBackNavigation(enabled: boolean) {
           pendingPopRef.current = null;
           const actual = getCurrentHistoryDepth();
           syncedDepthRef.current = actual !== null ? actual : targetDepth;
-        }, 250);
+          if (desiredDepthRef.current !== syncedDepthRef.current) {
+            scheduleReconcile();
+          }
+        }, 300);
         pendingPopRef.current = { targetDepth, timeoutId };
         try {
           window.history.go(delta);
@@ -203,103 +317,47 @@ export function useAndroidBackNavigation(enabled: boolean) {
         clearPendingPop();
         syncedDepthRef.current = incomingDepth !== null ? incomingDepth : desiredDepthRef.current;
         if (desiredDepthRef.current !== syncedDepthRef.current) {
-          queueMicrotask(() => reconcileRef.current());
+          scheduleReconcile();
         }
         return;
       }
 
       if (incomingDepth === null) {
         syncedDepthRef.current = 0;
+        if (prevSynced === 0) {
+          return;
+        }
       } else if (incomingDepth >= prevSynced) {
         // Forward navigation or duplicate state: never close an active view
         syncedDepthRef.current = incomingDepth;
         if (desiredDepthRef.current !== syncedDepthRef.current) {
-          queueMicrotask(() => reconcileRef.current());
+          scheduleReconcile();
         }
         return;
       } else {
         syncedDepthRef.current = incomingDepth;
       }
 
-      const sorted = getSortedEntries();
-      const top = sorted[0];
+      const top = getSortedEntries()[0];
       if (top) {
         top.getOnBack()();
+      } else if (desiredDepthRef.current !== syncedDepthRef.current) {
+        scheduleReconcile();
       }
     };
 
     window.addEventListener('popstate', handlePopState);
-
-    let removeNativeBack: (() => void) | null = null;
-    try {
-      const cap = (window as unknown as {
-        Capacitor?: {
-          isNativePlatform?: () => boolean;
-          Plugins?: {
-            App?: {
-              addListener?: (
-                eventName: string,
-                cb: () => void
-              ) => Promise<{ remove: () => void }> | { remove: () => void };
-              minimizeApp?: () => Promise<void> | void;
-              exitApp?: () => Promise<void> | void;
-            };
-          };
-        };
-      }).Capacitor;
-      const appPlugin = cap?.Plugins?.App;
-      if (cap?.isNativePlatform?.() && appPlugin?.addListener) {
-        let disposed = false;
-        const result = appPlugin.addListener('backButton', () => {
-          const sorted = getSortedEntries();
-          const top = sorted[0];
-          if (top) {
-            top.getOnBack()();
-          } else if (typeof appPlugin.minimizeApp === 'function') {
-            Promise.resolve(appPlugin.minimizeApp()).catch(() => {});
-          } else if (typeof appPlugin.exitApp === 'function') {
-            Promise.resolve(appPlugin.exitApp()).catch(() => {});
-          }
-        });
-        Promise.resolve(result)
-          .then((handle) => {
-            if (disposed) {
-              try {
-                handle?.remove?.();
-              } catch {
-                // Ignore
-              }
-            } else if (handle && typeof handle.remove === 'function') {
-              removeNativeBack = () => {
-                try {
-                  handle.remove();
-                } catch {
-                  // Ignore
-                }
-              };
-            }
-          })
-          .catch(() => {});
-        return () => {
-          disposed = true;
-          removeNativeBack?.();
-          window.removeEventListener('popstate', handlePopState);
-          clearPendingPop();
-        };
-      }
-    } catch {
-      // Ignore if Capacitor App plugin is unavailable
-    }
+    scheduleReconcile();
 
     return () => {
-      removeNativeBack?.();
       window.removeEventListener('popstate', handlePopState);
       clearPendingPop();
+      clearReconcileTimer();
     };
   }, [enabled]);
 
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return;
+    if (!enabled || typeof window === 'undefined' || nativeModeRef.current) return;
     desiredDepthRef.current = layerCount;
     const timer = setTimeout(() => {
       reconcileRef.current();

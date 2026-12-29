@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import {
   ChevronLeft,
   ChevronRight,
@@ -77,6 +78,19 @@ export function StatusViewerModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [likePop, setLikePop] = useState(false);
+
+  useRegisterBackHandler(
+    'status-viewer-sheet',
+    Boolean(initialAuthorId) && viewersOpen,
+    () => setViewersOpen(false),
+    BACK_PRIORITY.STATUS_VIEWER + 1
+  );
+  useRegisterBackHandler(
+    'status-viewer-confirm-delete',
+    Boolean(initialAuthorId) && confirmDelete,
+    () => setConfirmDelete(false),
+    BACK_PRIORITY.STATUS_VIEWER + 2
+  );
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const replyInputRef = useRef<HTMLInputElement>(null);

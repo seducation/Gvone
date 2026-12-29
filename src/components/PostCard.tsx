@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import {
   Check,
   Copy,
@@ -73,6 +74,13 @@ export function PostCard({
 }: PostCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  useRegisterBackHandler(
+    `post-card-menu-${post.id}`,
+    menuOpen,
+    () => setMenuOpen(false),
+    BACK_PRIORITY.MENU
+  );
   const [localCopied, setLocalCopied] = useState(false);
   const [localBurst, setLocalBurst] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);

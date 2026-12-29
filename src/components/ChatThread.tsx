@@ -754,6 +754,10 @@ export function ChatThread({
       return;
     }
     const touch = e.touches[0];
+    if (touch.clientX < 28 || touch.clientX > window.innerWidth - 28) {
+      swipeStartRef.current = null;
+      return;
+    }
     swipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
   };
 

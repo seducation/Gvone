@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import {
   Archive,
   ArrowLeft,
@@ -212,6 +213,13 @@ export function InfoDrawer({
   const [activeTab, setActiveTab] = useState<InfoTab>(initialTab || 'grid');
   const [memberQuery, setMemberQuery] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+
+  useRegisterBackHandler(
+    'info-drawer-confirm-clear',
+    open && confirmClear,
+    () => setConfirmClear(false),
+    BACK_PRIORITY.INFO_DRAWER + 1
+  );
   const [botKeyDraft, setBotKeyDraft] = useState(botApiKeyValue);
   const [botRememberDraft, setBotRememberDraft] = useState(botKeyRemembered);
   const [showBotKey, setShowBotKey] = useState(false);

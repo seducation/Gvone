@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import {
   ArrowUp,
   BarChart3,
@@ -156,6 +157,18 @@ export function MessageComposer({
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+
+  useRegisterBackHandler(
+    'composer-popover-menu',
+    plusMenuOpen || modeMenuOpen || mediaMenuOpen || templateMenuOpen,
+    () => {
+      setPlusMenuOpen(false);
+      setModeMenuOpen(false);
+      setMediaMenuOpen(false);
+      setTemplateMenuOpen(false);
+    },
+    BACK_PRIORITY.MENU
+  );
   const [isFocused, setIsFocused] = useState(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [cursorPos, setCursorPos] = useState(0);

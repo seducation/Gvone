@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import { CalendarDays, Trash2, X } from 'lucide-react';
 import { getConversationDisplay, isRssConversation } from '../lib/appwriteConfig';
 import { toIsoDateKey } from '../lib/productivity';
@@ -49,6 +50,13 @@ export function CalendarEventModal({
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useRegisterBackHandler(
+    'calendar-event-confirm-delete',
+    open && confirmDelete,
+    () => setConfirmDelete(false),
+    BACK_PRIORITY.MODAL + 1
+  );
 
   useEffect(() => {
     if (!open) return;

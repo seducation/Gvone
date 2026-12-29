@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 import {
   AlertCircle,
   Ban,
@@ -242,6 +243,16 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const [reactOpen, setReactOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  useRegisterBackHandler(
+    `msg-bubble-overlay-${message.id}`,
+    reactOpen || menuOpen,
+    () => {
+      setMenuOpen(false);
+      setReactOpen(false);
+    },
+    BACK_PRIORITY.MENU
+  );
   const [expanded, setExpanded] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Palette } from 'lucide-react';
 import { THEME_PRESETS, type ThemeId, type ThemePreset } from '../lib/themes';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 
 function ThemeSwatchPreview({ preset }: { preset: ThemePreset }) {
   const { canvas, surface, elevated, text, accent } = preset.swatches;
@@ -111,6 +112,13 @@ export function ThemePickerButton({
 }: ThemePickerButtonProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useRegisterBackHandler(
+    'theme-picker-popover',
+    open,
+    () => setOpen(false),
+    BACK_PRIORITY.MENU
+  );
 
   useEffect(() => {
     if (!open) return;

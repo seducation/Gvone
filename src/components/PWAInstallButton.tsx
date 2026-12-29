@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { isCapacitorNative } from '../lib/notifications';
+import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
 
 interface PWAInstallButtonProps {
   className?: string;
@@ -14,7 +16,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  useRegisterBackHandler(
+    'pwa-ios-guide-modal',
+    showIOSGuide,
+    () => setShowIOSGuide(false),
+    BACK_PRIORITY.MODAL
+  );
+
+  if (isInstalled || isCapacitorNative()) {
     return null;
   }
 

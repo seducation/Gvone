@@ -649,6 +649,7 @@ export default function App() {
   useEffect(() => {
     return registerNativeNotificationListeners({
       onOpenConversation: (conversationId, messageId) => {
+        setChatOriginTab(null);
         setActiveConversationId(conversationId);
         setInfoOpen(false);
         setThreadsOpen(false);
@@ -668,6 +669,7 @@ export default function App() {
       },
       onCallAction: (action, conversationId, callId, callType) => {
         if (conversationId) {
+          setChatOriginTab(null);
           setActiveConversationId(conversationId);
           setInfoOpen(false);
           setThreadsOpen(false);
@@ -711,6 +713,7 @@ export default function App() {
 
       if (data.type === 'GVONE_CALL_ACTION') {
         if (data.conversationId) {
+          setChatOriginTab(null);
           setActiveConversationId(data.conversationId);
           setInfoOpen(false);
           setThreadsOpen(false);
@@ -730,6 +733,7 @@ export default function App() {
       }
 
       if (data.type !== 'GVONE_OPEN_CONVERSATION' || !data.conversationId) return;
+      setChatOriginTab(null);
       setActiveConversationId(data.conversationId);
       setInfoOpen(false);
       setThreadsOpen(false);
@@ -760,6 +764,7 @@ export default function App() {
       const callTypeParam = params.get('callType') === 'video' ? 'video' : 'audio';
       let mutated = false;
       if (chatParam) {
+        setChatOriginTab(null);
         setActiveConversationId(chatParam);
         setActiveTab('chat');
         if (msgParam) setHighlightedMsgId(msgParam);
@@ -1201,6 +1206,7 @@ export default function App() {
                     messageId: msg.id,
                     prefs,
                     onClick: () => {
+                      setChatOriginTab(null);
                       setActiveConversationId(msg.conversationId);
                       setInfoOpen(false);
                       setThreadsOpen(false);
@@ -2345,7 +2351,10 @@ export default function App() {
     if (!adapterRef.current) return;
     const conv = await adapterRef.current.ensureDirectConversation(targetUserId);
     setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+    setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
     setActiveConversationId(conv.id);
+    setInfoOpen(false);
+    setThreadsOpen(false);
     setActiveTab('chat');
   };
 
@@ -2353,7 +2362,10 @@ export default function App() {
     if (!adapterRef.current) return;
     const conv = await adapterRef.current.createGroupConversation(title, description, participantIds);
     setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+    setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
     setActiveConversationId(conv.id);
+    setInfoOpen(false);
+    setThreadsOpen(false);
     setActiveTab('chat');
   };
 
@@ -2458,7 +2470,10 @@ export default function App() {
       ? await adapterRef.current.createRssConversation(title, feedUrl, participantIds)
       : await adapterRef.current.createGroupConversation(title, feedUrl, participantIds);
     setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+    setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
     setActiveConversationId(conv.id);
+    setInfoOpen(false);
+    setThreadsOpen(false);
     setActiveTab('chat');
     showToast(`RSS bot "${conv.title}" created.`);
     handleSyncRssFeed(conv, { maxNew: 5, prefetchedItems }).catch(() => {});
@@ -2501,8 +2516,10 @@ export default function App() {
     }
     setBotKeyVersion((v) => v + 1);
     setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+    setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
     setActiveConversationId(conv.id);
     setInfoOpen(false);
+    setThreadsOpen(false);
     setActiveTab('chat');
     showToast(`AI Bot "${conv.title}" created.`);
 
@@ -4327,8 +4344,10 @@ export default function App() {
         profilesMap={profilesMap}
         onClose={() => setGlobalSearchOpen(false)}
         onSelectConversation={(convId) => {
+          setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
           setActiveConversationId(convId);
           setInfoOpen(false);
+          setThreadsOpen(false);
           setActiveTab('chat');
         }}
         onJumpToMessage={(convId, msgId) => handleJumpToMessage(convId, msgId)}
@@ -4443,6 +4462,7 @@ export default function App() {
           if (alert.conversationId) {
             const conv = conversations.find((c) => c.id === alert.conversationId) || null;
             if (conv) {
+              setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
               setActiveConversationId(conv.id);
               setInfoOpen(false);
               setThreadsOpen(false);
@@ -4458,6 +4478,7 @@ export default function App() {
             if (alert.messageId) {
               handleJumpToMessage(alert.conversationId, alert.messageId);
             } else {
+              setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
               setActiveConversationId(alert.conversationId);
               setInfoOpen(false);
               setThreadsOpen(false);
