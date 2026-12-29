@@ -144,6 +144,14 @@ const FILTER_TABS: { id: ChatFilterTab; label: string }[] = [
   { id: 'archived', label: 'Archived' },
 ];
 
+const EMPTY_ORDER: string[] = [];
+
+function toTimestampMs(iso?: string): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 export function Sidebar({
   currentUser,
   mode,
@@ -196,6 +204,9 @@ export function Sidebar({
   useEffect(() => {
     setCustomOrders(loadChatOrders(mode, currentUser.id));
     setSortModes(loadChatSortModes(mode, currentUser.id));
+    setReorderUnlocked(false);
+    setDraggingConvId(null);
+    setDragOverConvId(null);
   }, [mode, currentUser.id]);
 
   useRegisterBackHandler(
@@ -307,10 +318,18 @@ export function Sidebar({
   const normalizedQuery = search.trim().toLowerCase();
 
   const activeSortMode: ChatSortMode = sortModes[filter] || 'timestamp';
-  const activeOrderList = customOrders[filter] || [];
+  const activeOrderList = customOrders[filter] ?? EMPTY_ORDER;
   const hasCustomOrderForTab = activeOrderList.length > 0;
   const isCustomSortActive = activeSortMode === 'arranged';
   const isDragActive = isCustomSortActive && reorderUnlocked;
+
+  const handleSelectFilter = (nextFilter: ChatFilterTab) => {
+    if (nextFilter === filter) return;
+    setFilter(nextFilter);
+    setReorderUnlocked(false);
+    setDraggingConvId(null);
+    setDragOverConvId(null);
+  };
 
   const setActiveSortMode = (nextMode: ChatSortMode) => {
     setSortModes((prev) => {
@@ -325,7 +344,7 @@ export function Sidebar({
     }
   };
 
-  const filteredConversations = useMemo(() => {
+  const tabConversations = useMemo(() => {
     const orderIndex =
       isCustomSortActive && activeOrderList.length > 0
         ? new Map(activeOrderList.map((id, idx) => [id, idx]))
@@ -346,17 +365,7 @@ export function Sidebar({
           if (!parentUnread && !threadUnread) return false;
         }
         if (filter === 'groups' && conv.type !== 'group') return false;
-        if (!normalizedQuery) return true;
-        const display = getConversationDisplay(conv, currentUser.id, profilesMap);
-        const parentMatch =
-          display.title.toLowerCase().includes(normalizedQuery) ||
-          conv.lastMessageText.toLowerCase().includes(normalizedQuery);
-        const childMatch = childThreads.some(
-          (t) =>
-            t.title.toLowerCase().includes(normalizedQuery) ||
-            t.lastMessageText.toLowerCase().includes(normalizedQuery)
-        );
-        return parentMatch || childMatch;
+        return true;
       })
       .sort((a, b) => {
         if (orderIndex && orderIndex.size > 0) {
@@ -367,19 +376,37 @@ export function Sidebar({
         const aPinned = a.pinnedBy.includes(currentUser.id) ? 1 : 0;
         const bPinned = b.pinnedBy.includes(currentUser.id) ? 1 : 0;
         if (aPinned !== bPinned) return bPinned - aPinned;
-        return (b.lastMessageAt || b.createdAt).localeCompare(a.lastMessageAt || a.createdAt);
+        return (
+          toTimestampMs(b.lastMessageAt || b.createdAt) -
+          toTimestampMs(a.lastMessageAt || a.createdAt)
+        );
       });
   }, [
     conversations,
     currentUser.id,
     filter,
-    profilesMap,
-    normalizedQuery,
     threadsByParent,
     unreadByConv,
     activeOrderList,
     isCustomSortActive,
   ]);
+
+  const filteredConversations = useMemo(() => {
+    if (!normalizedQuery) return tabConversations;
+    return tabConversations.filter((conv) => {
+      const childThreads = threadsByParent.get(conv.id) || [];
+      const display = getConversationDisplay(conv, currentUser.id, profilesMap);
+      const parentMatch =
+        display.title.toLowerCase().includes(normalizedQuery) ||
+        conv.lastMessageText.toLowerCase().includes(normalizedQuery);
+      const childMatch = childThreads.some(
+        (t) =>
+          t.title.toLowerCase().includes(normalizedQuery) ||
+          t.lastMessageText.toLowerCase().includes(normalizedQuery)
+      );
+      return parentMatch || childMatch;
+    });
+  }, [tabConversations, normalizedQuery, threadsByParent, currentUser.id, profilesMap]);
 
   const persistTabOrder = (nextIds: string[]) => {
     setCustomOrders((prev) => {
@@ -396,11 +423,14 @@ export function Sidebar({
       saveChatOrders(mode, currentUser.id, updated);
       return updated;
     });
+    setDraggingConvId(null);
+    setDragOverConvId(null);
   };
 
   const moveConversationById = (fromId: string, toId: string) => {
     if (fromId === toId) return;
-    const ids = filteredConversations.map((c) => c.id);
+    // Always reorder across the full tab list so active search filters never drop hidden conversations
+    const ids = tabConversations.map((c) => c.id);
     const fromIdx = ids.indexOf(fromId);
     const toIdx = ids.indexOf(toId);
     if (fromIdx === -1 || toIdx === -1) return;
@@ -411,13 +441,10 @@ export function Sidebar({
   };
 
   const nudgeConversation = (convId: string, delta: -1 | 1) => {
-    const ids = filteredConversations.map((c) => c.id);
-    const idx = ids.indexOf(convId);
-    const targetIdx = idx + delta;
-    if (idx === -1 || targetIdx < 0 || targetIdx >= ids.length) return;
-    const next = [...ids];
-    [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
-    persistTabOrder(next);
+    const visibleIdx = filteredConversations.findIndex((c) => c.id === convId);
+    const neighbor = filteredConversations[visibleIdx + delta];
+    if (visibleIdx === -1 || !neighbor) return;
+    moveConversationById(convId, neighbor.id);
   };
 
   const totalUnread = useMemo(() => {
@@ -552,7 +579,7 @@ export function Sidebar({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFilter(tab.id)}
+                onClick={() => handleSelectFilter(tab.id)}
                 className={`flex-1 py-1 px-1.5 rounded-md text-[11px] font-medium transition-all whitespace-nowrap ${
                   active
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
@@ -566,8 +593,8 @@ export function Sidebar({
           })}
         </div>
 
-        {/* Secondary Sort Filter: Timestamp vs Custom Arrangement */}
-        <div className="flex items-center justify-between gap-1.5">
+        {/* Secondary Sort Filter: Timestamp vs Custom Arrangement (Conversation List) */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border border-black/[0.04] dark:border-white/[0.05]">
             <button
               type="button"
@@ -578,7 +605,7 @@ export function Sidebar({
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
-              title="Sort chats by latest timestamp"
+              title="Sort conversations by latest timestamp"
             >
               <Clock className="h-3 w-3" strokeWidth={1.9} />
               <span>Timestamp</span>
@@ -592,7 +619,7 @@ export function Sidebar({
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
-              title={`Use your custom arrangement for ${filter} chats`}
+              title={`Use your custom arrangement for ${filter} conversations`}
             >
               <ListOrdered className="h-3 w-3" strokeWidth={1.9} />
               <span>Arranged</span>
@@ -605,7 +632,7 @@ export function Sidebar({
                 type="button"
                 onClick={resetTabOrder}
                 className="h-6 px-1.5 rounded-md text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center gap-1 font-medium transition-colors"
-                title="Reset arrangement to timestamp order"
+                title="Reset conversation arrangement to timestamp order"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset</span>
@@ -626,10 +653,10 @@ export function Sidebar({
               aria-pressed={isDragActive}
               title={
                 isDragActive
-                  ? 'Lock chat arrangement'
-                  : `Unlock to rearrange ${filter} chats`
+                  ? 'Lock conversation arrangement'
+                  : `Unlock to arrange ${filter} conversations`
               }
-              aria-label={isDragActive ? 'Lock chat arrangement' : 'Unlock to rearrange chats'}
+              aria-label={isDragActive ? 'Lock conversation arrangement' : 'Unlock to arrange conversations'}
               className={`h-6 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-medium shrink-0 transition-colors ${
                 isDragActive
                   ? 'bg-[var(--accent-soft)] border-[var(--accent-primary)]/40 text-[var(--accent-primary)]'
@@ -654,7 +681,7 @@ export function Sidebar({
         {isDragActive && (
           <div className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)]/70 border border-[var(--accent-primary)]/20 flex items-center justify-between gap-2 text-[11px]">
             <span className="text-[var(--text-primary)] font-medium truncate">
-              Drag or use arrows for <span className="capitalize">{filter}</span> chats
+              Drag or use arrows to arrange <span className="capitalize">{filter}</span> conversations
             </span>
             <span className="text-[10px] text-[var(--text-secondary)] shrink-0">
               Saved per tab
@@ -700,7 +727,7 @@ export function Sidebar({
             <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
               {filter === 'all' && !search
                 ? 'No conversations yet'
-                : 'No chats match this view'}
+                : 'No conversations match this view'}
             </p>
             <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] leading-relaxed">
               {filter === 'all' && !search
