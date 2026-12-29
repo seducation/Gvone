@@ -285,20 +285,42 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release-keystore.jks
+            CLEAN_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')
+            CLEAN_B64=$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')
+            if ! printf '%s' "$CLEAN_B64" | base64 -d > android/app/release-keystore.jks 2>/dev/null; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 could not be decoded as valid Base64. Re-copy the full single-line output from: base64 -w 0 gvone-release.jks"
+              exit 1
+            fi
+            KS_BYTES=$(wc -c < android/app/release-keystore.jks)
+            if [ "$KS_BYTES" -lt 100 ]; then
+              echo "::error::Decoded keystore is too small ($KS_BYTES bytes). Check ANDROID_KEYSTORE_BASE64."
+              exit 1
+            fi
+            echo "Decoded release-keystore.jks ($KS_BYTES bytes)."
+            if ! keytool -list -keystore android/app/release-keystore.jks -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+              echo "::error::Could not open keystore with ANDROID_KEYSTORE_PASSWORD. Make sure the password matches the one used with keytool (check for extra spaces from phone keyboard)."
+              exit 1
+            fi
+            if ! keytool -list -keystore android/app/release-keystore.jks -alias "$CLEAN_ALIAS" -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+              AVAILABLE_ALIASES=$(keytool -list -keystore android/app/release-keystore.jks -storepass "$KEYSTORE_PASSWORD" | grep -i "PrivateKeyEntry" | cut -d',' -f1 | tr '\n' ' ')
+              echo "::error::ANDROID_KEY_ALIAS ('$CLEAN_ALIAS') was not found in the keystore. Available alias(es): $AVAILABLE_ALIASES"
+              exit 1
+            fi
             echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing secrets detected — printing certificate SHA-256 fingerprint:"
-            keytool -list -v -keystore android/app/release-keystore.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA256:|Owner:|Valid from:" || true
+            echo "alias=$CLEAN_ALIAS" >> "$GITHUB_OUTPUT"
+            echo "Release signing verified — certificate SHA-256 fingerprint:"
+            keytool -list -v -keystore android/app/release-keystore.jks -alias "$CLEAN_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA256:|Owner:|Valid from:" || true
           else
-            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not set. Debug APKs use an ephemeral keystore generated per CI run, so future updates will fail signing certificate verification until consistent keystore secrets are configured."
+            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not all set. Debug APKs use an ephemeral keystore generated per CI run."
             echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "alias=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build Play Store AAB and release APK
         working-directory: android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ steps.signing.outputs.alias }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           IS_SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
