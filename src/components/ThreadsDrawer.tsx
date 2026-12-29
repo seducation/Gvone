@@ -475,7 +475,7 @@ export function ThreadsDrawer({
               </div>
             </div>
 
-            {isDragActive ? (
+            {isDragActive && (
               <div className="px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)]/70 border border-[var(--accent-primary)]/20 flex items-center justify-between gap-2 text-[11px]">
                 <span className="text-[var(--text-primary)] font-medium truncate">
                   Drag or use arrows to arrange conversations
@@ -484,11 +484,7 @@ export function ThreadsDrawer({
                   Saved
                 </span>
               </div>
-            ) : isCustomSortActive && !hasCustomOrder ? (
-              <div className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)]/80 border border-black/[0.04] dark:border-white/[0.05] text-[10.5px] text-[var(--text-secondary)]">
-                Using timestamp order until you click <span className="font-medium text-[var(--text-primary)]">Arrange</span> to set your order.
-              </div>
-            ) : null}
+            )}
           </div>
         )}
 
