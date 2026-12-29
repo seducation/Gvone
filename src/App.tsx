@@ -3401,6 +3401,7 @@ export default function App() {
               {/* Chat Thread + Optional Info / Threads Drawer */}
               <div className={`${activeConversationId ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 h-full relative`}>
                 <ChatThread
+                  mode={mode}
                   conversation={activeConversation}
                   parentConversation={activeThreadParent}
                   childThreads={childThreads}
