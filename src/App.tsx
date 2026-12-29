@@ -2543,7 +2543,9 @@ export default function App() {
     setThreadsOpen(false);
     setActiveTab('chat');
     showToast(`RSS bot "${conv.title}" created.`);
-    handleSyncRssFeed(conv, { maxNew: 5, prefetchedItems }).catch(() => {});
+    if (!prefetchedItems || prefetchedItems.length > 0) {
+      handleSyncRssFeed(conv, { maxNew: 5, prefetchedItems }).catch(() => {});
+    }
   };
 
   const handleRefreshMcpTools = useCallback(
@@ -4260,9 +4262,14 @@ export default function App() {
                   }
                   onSaveBotKey={(key, remember) => {
                     if (!activeConversationId) return;
-                    saveBotKey(activeConversationId, key, remember);
+                    const cleaned = key
+                      .trim()
+                      .replace(/^["'`]+|["'`]+$/g, '')
+                      .replace(/^Bearer\s+/i, '')
+                      .trim();
+                    saveBotKey(activeConversationId, cleaned, remember);
                     setBotKeyVersion((v) => v + 1);
-                    showToast(key.trim() ? 'Bot API key saved on this device.' : 'Bot API key cleared.');
+                    showToast(cleaned ? 'Bot API key saved on this device.' : 'Bot API key cleared.');
                   }}
                   onRemoveBotKey={() => {
                     if (!activeConversationId) return;

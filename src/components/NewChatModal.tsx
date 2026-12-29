@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   Bot,
   Check,
+  ClipboardPaste,
   Eye,
   EyeOff,
   Loader2,
@@ -64,7 +66,7 @@ export function NewChatModal({
   const [botName, setBotName] = useState('');
   const [botApiKey, setBotApiKey] = useState('');
   const [showBotKey, setShowBotKey] = useState(false);
-  const [rememberBotKey, setRememberBotKey] = useState(false);
+  const [rememberBotKey, setRememberBotKey] = useState(true);
   const [botModel, setBotModel] = useState('gemini-helium');
   const [customModel, setCustomModel] = useState('');
   const [botEndpoint, setBotEndpoint] = useState('');
@@ -79,8 +81,49 @@ export function NewChatModal({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rssFetchFailedUrl, setRssFetchFailedUrl] = useState<string | null>(null);
+  const pointerDownOnBackdropRef = useRef(false);
 
   if (!open) return null;
+
+  const normalizeFeedUrl = (raw: string): string => {
+    const cleaned = raw.trim().replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, '');
+    if (!cleaned) return '';
+    if (/^feed:\/\//i.test(cleaned)) {
+      return `https://${cleaned.slice(7)}`;
+    }
+    if (/^https?:\/\//i.test(cleaned)) return cleaned;
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$|\?|:)/i.test(cleaned)) {
+      return `https://${cleaned}`;
+    }
+    return cleaned;
+  };
+
+  const cleanApiKey = (raw: string): string => {
+    return raw
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/^Bearer\s+/i, '')
+      .trim();
+  };
+
+  const readClipboardInto = async (onValue: (text: string) => void) => {
+    setError(null);
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          onValue(text);
+          return;
+        }
+        setError('Clipboard is empty.');
+        return;
+      } catch {
+        // Fall through to helpful hint
+      }
+    }
+    setError('Long-press inside the field and tap Paste.');
+  };
 
   const others = profiles.filter((p) => p.id !== currentUserId);
   const q = query.trim().toLowerCase();
@@ -131,22 +174,44 @@ export function NewChatModal({
     }
   };
 
-  const handleRssSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const createRssWithUrl = async (normalizedUrl: string, skipFetch: boolean) => {
     if (!onCreateRss) return;
     setError(null);
-    const trimmedUrl = rssUrl.trim();
-    if (!/^https?:\/\/.+/i.test(trimmedUrl)) {
-      setError('Enter a valid http:// or https:// RSS feed URL.');
+    if (!/^https?:\/\/.+/i.test(normalizedUrl)) {
+      setError('Enter a valid RSS feed URL (for example https://hnrss.org/frontpage).');
       return;
     }
     setSubmitting(true);
     try {
-      const feed = await fetchRssFeed(trimmedUrl);
-      const finalTitle = rssTitle.trim() || feed.feedTitle || 'RSS Feed';
-      await onCreateRss(finalTitle, feed.feedUrl, selectedIds, feed.items);
+      if (skipFetch) {
+        let fallbackName = rssTitle.trim();
+        if (!fallbackName) {
+          try {
+            fallbackName = new URL(normalizedUrl).hostname.replace(/^www\./i, '');
+          } catch {
+            fallbackName = 'RSS Feed';
+          }
+        }
+        await onCreateRss(fallbackName, normalizedUrl, selectedIds, []);
+      } else {
+        let feed;
+        try {
+          feed = await fetchRssFeed(normalizedUrl);
+        } catch (fetchErr) {
+          setRssFetchFailedUrl(normalizedUrl);
+          setError(
+            fetchErr instanceof Error
+              ? `${fetchErr.message} You can still tap "Create anyway" and reload later.`
+              : 'Could not reach that RSS feed right now. You can tap "Create anyway" and reload later.'
+          );
+          return;
+        }
+        const finalTitle = rssTitle.trim() || feed.feedTitle || 'RSS Feed';
+        await onCreateRss(finalTitle, feed.feedUrl, selectedIds, feed.items);
+      }
       setRssUrl('');
       setRssTitle('');
+      setRssFetchFailedUrl(null);
       setSelectedIds([]);
       onClose();
     } catch (err) {
@@ -154,6 +219,13 @@ export function NewChatModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleRssSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const normalizedUrl = normalizeFeedUrl(rssUrl);
+    if (normalizedUrl !== rssUrl) setRssUrl(normalizedUrl);
+    await createRssWithUrl(normalizedUrl, false);
   };
 
   const handleSelectBotProvider = (next: BotProvider) => {
@@ -167,7 +239,8 @@ export function NewChatModal({
   };
 
   const handleTestMcp = async () => {
-    const trimmed = botEndpoint.trim();
+    const trimmed = normalizeFeedUrl(botEndpoint);
+    if (trimmed !== botEndpoint) setBotEndpoint(trimmed);
     if (!/^https?:\/\/.+/i.test(trimmed)) {
       setError('Enter a valid http:// or https:// MCP server URL.');
       return;
@@ -178,7 +251,7 @@ export function NewChatModal({
     try {
       const res = await fetchMcpTools({
         endpoint: trimmed,
-        apiKey: botApiKey.trim() || undefined,
+        apiKey: cleanApiKey(botApiKey) || undefined,
       });
       setMcpTools(res.tools);
       if (!botName.trim() && res.serverName) setBotName(res.serverName);
@@ -199,14 +272,17 @@ export function NewChatModal({
     e.preventDefault();
     if (!onCreateBot) return;
     setError(null);
-    const trimmedKey = botApiKey.trim();
-    const trimmedEndpoint = botEndpoint.trim();
+    const trimmedKey = cleanApiKey(botApiKey);
+    const trimmedEndpoint = normalizeFeedUrl(botEndpoint);
+    if (trimmedKey !== botApiKey) setBotApiKey(trimmedKey);
+    if (trimmedEndpoint !== botEndpoint) setBotEndpoint(trimmedEndpoint);
+    const trimmedRouterKey = cleanApiKey(mcpRouterApiKey);
     if (botProvider === 'gemini' && !trimmedKey) {
-      setError('Enter your Gemini API key.');
+      setError('Enter or paste your Gemini API key.');
       return;
     }
     if (botProvider === 'openai' && !trimmedKey) {
-      setError('Enter your OpenAI / ChatGPT API key.');
+      setError('Enter or paste your OpenAI / ChatGPT API key.');
       return;
     }
     if (botProvider === 'mcp' && !/^https?:\/\/.+/i.test(trimmedEndpoint)) {
@@ -239,11 +315,11 @@ export function NewChatModal({
           endpoint: trimmedEndpoint || undefined,
           systemPrompt: botSystemPrompt.trim() || undefined,
           mcpRouterProvider:
-            botProvider === 'mcp' && mcpRouterProvider && mcpRouterApiKey.trim()
+            botProvider === 'mcp' && mcpRouterProvider && trimmedRouterKey
               ? mcpRouterProvider
               : undefined,
           mcpRouterModel:
-            botProvider === 'mcp' && mcpRouterProvider && mcpRouterApiKey.trim()
+            botProvider === 'mcp' && mcpRouterProvider && trimmedRouterKey
               ? mcpRouterProvider === 'openai'
                 ? 'gpt-4o-mini'
                 : 'gemini-helium'
@@ -254,8 +330,8 @@ export function NewChatModal({
         participantIds: selectedIds,
         mcpTools: botProvider === 'mcp' ? mcpTools : undefined,
         mcpRouterApiKey:
-          botProvider === 'mcp' && mcpRouterProvider && mcpRouterApiKey.trim()
-            ? mcpRouterApiKey.trim()
+          botProvider === 'mcp' && mcpRouterProvider && trimmedRouterKey
+            ? trimmedRouterKey
             : undefined,
       });
       setBotName('');
@@ -278,11 +354,19 @@ export function NewChatModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Start new chat"
-      onClick={onClose}
+      onPointerDown={(e) => {
+        pointerDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (pointerDownOnBackdropRef.current && e.target === e.currentTarget) {
+          onClose();
+        }
+        pointerDownOnBackdropRef.current = false;
+      }}
     >
       <div
         className="modal-enter w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] shadow-2xl overflow-hidden"
@@ -367,6 +451,16 @@ export function NewChatModal({
           )}
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="mx-5 mt-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/25 flex items-start gap-2 text-xs text-red-600 dark:text-red-400 shrink-0"
+          >
+            <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+            <span className="leading-snug break-words flex-1">{error}</span>
+          </div>
+        )}
+
         {tab === 'group' && (
           <form onSubmit={handleGroupSubmit} className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3">
             <div className="flex items-center gap-3">
@@ -406,19 +500,41 @@ export function NewChatModal({
         )}
 
         {tab === 'rss' && onCreateRss && (
-          <form onSubmit={handleRssSubmit} className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="h-11 w-11 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+          <form onSubmit={handleRssSubmit} noValidate className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="h-10 w-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Rss className="h-5 w-5" />
               </div>
-              <input
-                type="url"
-                required
-                value={rssUrl}
-                onChange={(e) => setRssUrl(e.target.value)}
-                placeholder="https://example.com/rss.xml"
-                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-amber-500"
-              />
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={rssUrl}
+                  onChange={(e) => {
+                    setRssUrl(e.target.value);
+                    setRssFetchFailedUrl(null);
+                  }}
+                  placeholder="https://example.com/rss.xml"
+                  className="w-full pl-3 pr-16 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-amber-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void readClipboardInto((text) => {
+                      setRssUrl(normalizeFeedUrl(text));
+                      setRssFetchFailedUrl(null);
+                    });
+                  }}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1"
+                  aria-label="Paste RSS URL"
+                >
+                  <ClipboardPaste className="h-3 w-3" />
+                  <span>Paste</span>
+                </button>
+              </div>
             </div>
             <input
               type="text"
@@ -435,6 +551,7 @@ export function NewChatModal({
                   onClick={() => {
                     setRssUrl(preset.url);
                     setRssTitle(preset.name);
+                    setRssFetchFailedUrl(null);
                     setError(null);
                   }}
                   className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 transition-colors"
@@ -443,20 +560,34 @@ export function NewChatModal({
                 </button>
               ))}
             </div>
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
                 {selectedIds.length === 0
                   ? 'Solo RSS bot chat'
                   : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
               </span>
-              <button
-                type="submit"
-                disabled={submitting || !rssUrl.trim()}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 inline-flex items-center gap-1.5"
-              >
-                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {submitting ? 'Fetching...' : 'Create RSS feed'}
-              </button>
+              <div className="flex items-center gap-2">
+                {rssFetchFailedUrl && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      void createRssWithUrl(rssFetchFailedUrl, true);
+                    }}
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
+                  >
+                    Create anyway
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting || !rssUrl.trim()}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {submitting ? 'Fetching...' : 'Create RSS feed'}
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -464,6 +595,7 @@ export function NewChatModal({
         {tab === 'bot' && onCreateBot && (
           <form
             onSubmit={handleBotSubmit}
+            noValidate
             className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 overflow-y-auto max-h-[54vh] relay-scroll shrink-0"
           >
             {/* Provider Selector */}
@@ -513,17 +645,35 @@ export function NewChatModal({
             {botProvider === 'mcp' && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <input
-                    type="url"
-                    required
-                    value={botEndpoint}
-                    onChange={(e) => {
-                      setBotEndpoint(e.target.value);
-                      setMcpTestMsg(null);
-                    }}
-                    placeholder="https://your-mcp-server.example.com/mcp"
-                    className="flex-1 px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
-                  />
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      type="text"
+                      inputMode="url"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={botEndpoint}
+                      onChange={(e) => {
+                        setBotEndpoint(e.target.value);
+                        setMcpTestMsg(null);
+                      }}
+                      placeholder="https://your-mcp-server.example.com/mcp"
+                      className="w-full pl-3 pr-14 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void readClipboardInto((text) => {
+                          setBotEndpoint(normalizeFeedUrl(text));
+                          setMcpTestMsg(null);
+                        });
+                      }}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 h-6 px-1.5 rounded bg-black/[0.06] dark:bg-white/[0.08] text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      aria-label="Paste MCP URL"
+                    >
+                      Paste
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={handleTestMcp}
@@ -562,10 +712,12 @@ export function NewChatModal({
               <div className="relative">
                 <input
                   type={showBotKey ? 'text' : 'password'}
-                  required={botProvider !== 'mcp'}
                   value={botApiKey}
                   onChange={(e) => setBotApiKey(e.target.value)}
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   placeholder={
                     botProvider === 'gemini'
                       ? 'Gemini API key'
@@ -573,16 +725,28 @@ export function NewChatModal({
                         ? 'OpenAI / ChatGPT API key (sk-...)'
                         : 'Optional Bearer token / API key'
                   }
-                  className="w-full pl-3 pr-9 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
+                  className="w-full pl-3 pr-22 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40 font-mono"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowBotKey((v) => !v)}
-                  aria-label={showBotKey ? 'Hide key' : 'Show key'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]"
-                >
-                  {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void readClipboardInto((text) => setBotApiKey(cleanApiKey(text)));
+                    }}
+                    className="h-6 px-1.5 rounded bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] text-[10.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    aria-label="Paste API key"
+                  >
+                    Paste
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBotKey((v) => !v)}
+                    aria-label={showBotKey ? 'Hide key' : 'Show key'}
+                    className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] dark:hover:text-[var(--text-primary)]"
+                  >
+                    {showBotKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1">
@@ -718,10 +882,6 @@ export function NewChatModal({
             />
           </div>
         </div>
-
-        {error && (
-          <div className="px-5 pt-3 text-xs text-red-600 dark:text-red-400">{error}</div>
-        )}
 
         <div className="flex-1 overflow-y-auto relay-scroll divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06]">
           {filtered.length === 0 ? (

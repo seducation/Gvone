@@ -1567,23 +1567,29 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       const cleanTitle = title.trim() || 'RSS Feed';
       const members = Array.from(new Set([currentUser.id, ...participantIds]));
       const now = new Date().toISOString();
-      const created = await writeRowResilient('create', config.conversationsCollectionId, ID.unique(), {
-        type: 'group',
-        title: cleanTitle,
-        description: cleanUrl,
-        avatarUrl: '',
-        participantIds: members,
-        directKey: 'rss',
-        createdBy: currentUser.id,
-        lastMessageText: 'RSS Bot connected',
-        lastMessageSenderId: currentUser.id,
-        lastMessageAt: now,
-        lastMessageStatus: 'sent',
-        pinnedBy: [],
-        mutedBy: [],
-        archivedBy: [],
-        typingJson: '{}',
-      });
+      const rowId = ID.unique();
+      let created: AnyRecord;
+      try {
+        created = await writeRowResilient('create', config.conversationsCollectionId, rowId, {
+          type: 'group',
+          title: cleanTitle,
+          description: cleanUrl,
+          avatarUrl: '',
+          participantIds: members,
+          directKey: `rss:${rowId}`,
+          createdBy: currentUser.id,
+          lastMessageText: 'RSS Bot connected',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          typingJson: '{}',
+        });
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Creating RSS feed');
+      }
       const mapped = mapConversation(created);
       conversationsCache.set(mapped.id, mapped);
       return mapped;
@@ -1600,23 +1606,29 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       const cleanTitle = title.trim() || 'AI Bot';
       const members = Array.from(new Set([currentUser.id, ...participantIds]));
       const now = new Date().toISOString();
-      const created = await writeRowResilient('create', config.conversationsCollectionId, ID.unique(), {
-        type: 'group',
-        title: cleanTitle,
-        description: configJson.slice(0, 2000),
-        avatarUrl: '',
-        participantIds: members,
-        directKey: 'bot',
-        createdBy: currentUser.id,
-        lastMessageText: 'AI Bot connected',
-        lastMessageSenderId: currentUser.id,
-        lastMessageAt: now,
-        lastMessageStatus: 'sent',
-        pinnedBy: [],
-        mutedBy: [],
-        archivedBy: [],
-        typingJson: '{}',
-      });
+      const rowId = ID.unique();
+      let created: AnyRecord;
+      try {
+        created = await writeRowResilient('create', config.conversationsCollectionId, rowId, {
+          type: 'group',
+          title: cleanTitle,
+          description: configJson.slice(0, 2000),
+          avatarUrl: '',
+          participantIds: members,
+          directKey: `bot:${rowId}`,
+          createdBy: currentUser.id,
+          lastMessageText: 'AI Bot connected',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          typingJson: '{}',
+        });
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Creating AI bot');
+      }
       const mapped = mapConversation(created);
       conversationsCache.set(mapped.id, mapped);
       return mapped;
