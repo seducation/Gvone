@@ -181,6 +181,14 @@ export function MessageComposer({
   const modeContainerRef = useRef<HTMLDivElement>(null);
   const mediaContainerRef = useRef<HTMLDivElement>(null);
   const templateContainerRef = useRef<HTMLDivElement>(null);
+  const pasteTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      pasteTimersRef.current.forEach((id) => window.clearTimeout(id));
+      pasteTimersRef.current = [];
+    };
+  }, []);
 
   const entryKind: ComposerEntryKind = entryKindProp ?? internalEntryKind;
   const setEntryKind = (next: ComposerEntryKind) => {
@@ -716,8 +724,38 @@ export function MessageComposer({
                     setWikiDismissedAt(null);
                   }
                 }}
+                onInput={(e) => {
+                  const val = e.currentTarget.value;
+                  if (val !== draft) {
+                    onDraftChange(val);
+                  }
+                  setCursorPos(e.currentTarget.selectionStart ?? val.length);
+                }}
+                onCompositionEnd={(e) => {
+                  const val = e.currentTarget.value;
+                  if (val !== draft) {
+                    onDraftChange(val);
+                  }
+                  setCursorPos(e.currentTarget.selectionStart ?? val.length);
+                }}
+                onPaste={() => {
+                  const sync = () => {
+                    const el = textareaRef.current;
+                    if (!el) return;
+                    onDraftChange(el.value);
+                    setCursorPos(el.selectionStart ?? el.value.length);
+                  };
+                  window.requestAnimationFrame(sync);
+                  for (const delay of [0, 60, 150]) {
+                    pasteTimersRef.current.push(window.setTimeout(sync, delay));
+                  }
+                }}
                 onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? draft.length)}
-                onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? draft.length)}
+                onKeyUp={(e) => {
+                  const val = e.currentTarget.value;
+                  if (val !== draft) onDraftChange(val);
+                  setCursorPos(e.currentTarget.selectionStart ?? val.length);
+                }}
                 onKeyDown={handleComposerKeyDown}
                 onFocus={(e) => {
                   setIsFocused(true);

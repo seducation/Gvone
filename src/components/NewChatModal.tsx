@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -88,8 +88,33 @@ export function NewChatModal({
   const rssInputRef = useRef<HTMLInputElement>(null);
   const mcpInputRef = useRef<HTMLInputElement>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
+  const pasteTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      pasteTimersRef.current.forEach((id) => window.clearTimeout(id));
+      pasteTimersRef.current = [];
+    };
+  }, [open]);
 
   if (!open) return null;
+
+  const scheduleInputSync = (
+    inputRef: { current: HTMLInputElement | null },
+    apply: (value: string) => void
+  ) => {
+    const syncOnce = () => {
+      const val = inputRef.current?.value;
+      if (typeof val === 'string') {
+        apply(val);
+      }
+    };
+    window.requestAnimationFrame(syncOnce);
+    for (const delay of [0, 60, 150]) {
+      const id = window.setTimeout(syncOnce, delay);
+      pasteTimersRef.current.push(id);
+    }
+  };
 
   const readClipboardInto = async (
     onValue: (text: string) => void,
@@ -205,10 +230,16 @@ export function NewChatModal({
     }
   };
 
-  const handleRssSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const normalizedUrl = normalizeFeedUrl(rssUrl);
+  const handleRssSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const rawUrl = rssInputRef.current?.value || rssUrl;
+    const normalizedUrl = normalizeFeedUrl(rawUrl);
     if (normalizedUrl !== rssUrl) setRssUrl(normalizedUrl);
+    if (!normalizedUrl) {
+      setError('Enter or paste an RSS feed URL.');
+      rssInputRef.current?.focus();
+      return;
+    }
     await createRssWithUrl(normalizedUrl, false);
   };
 
@@ -252,25 +283,30 @@ export function NewChatModal({
     }
   };
 
-  const handleBotSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleBotSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
     if (!onCreateBot) return;
     setError(null);
-    const trimmedKey = cleanApiKey(botApiKey);
-    const trimmedEndpoint = normalizeFeedUrl(botEndpoint);
+    const liveKey = botKeyInputRef.current?.value || botApiKey;
+    const liveEndpoint = mcpInputRef.current?.value || botEndpoint;
+    const trimmedKey = cleanApiKey(liveKey);
+    const trimmedEndpoint = normalizeFeedUrl(liveEndpoint);
     if (trimmedKey !== botApiKey) setBotApiKey(trimmedKey);
     if (trimmedEndpoint !== botEndpoint) setBotEndpoint(trimmedEndpoint);
     const trimmedRouterKey = cleanApiKey(mcpRouterApiKey);
     if (botProvider === 'gemini' && !trimmedKey) {
       setError('Enter or paste your Gemini API key.');
+      botKeyInputRef.current?.focus();
       return;
     }
     if (botProvider === 'openai' && !trimmedKey) {
       setError('Enter or paste your OpenAI / ChatGPT API key.');
+      botKeyInputRef.current?.focus();
       return;
     }
     if (botProvider === 'mcp' && !/^https?:\/\/.+/i.test(trimmedEndpoint)) {
       setError('Enter a valid http:// or https:// MCP server URL.');
+      mcpInputRef.current?.focus();
       return;
     }
     if (botProvider === 'openai' && trimmedEndpoint && !/^https?:\/\/.+/i.test(trimmedEndpoint)) {
@@ -338,7 +374,7 @@ export function NewChatModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/65 backdrop-blur-[2px] px-3 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:py-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Start new chat"
@@ -353,10 +389,10 @@ export function NewChatModal({
       }}
     >
       <div
-        className="modal-enter w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] shadow-2xl overflow-hidden"
+        className="modal-enter w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[86dvh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] shadow-2xl overflow-hidden my-0 sm:my-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] dark:border-white/[0.08]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] shrink-0">
           <h2 className="font-display font-semibold text-base text-[var(--text-primary)] dark:text-[var(--text-primary)]">
             New conversation
           </h2>
@@ -445,8 +481,9 @@ export function NewChatModal({
           </div>
         )}
 
+        <div className="flex-1 min-h-0 flex flex-col overflow-y-auto relay-scroll">
         {tab === 'group' && (
-          <form onSubmit={handleGroupSubmit} className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3">
+          <form id="new-chat-group-form" onSubmit={handleGroupSubmit} className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0">
             <div className="flex items-center gap-3">
               <div className="h-11 w-11 rounded-full bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
                 <Users className="h-5 w-5" />
@@ -467,28 +504,11 @@ export function NewChatModal({
               placeholder="Optional description"
               className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40 dark:focus:ring-[var(--accent-primary)]/40"
             />
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
-                {selectedIds.length} member{selectedIds.length === 1 ? '' : 's'} selected
-              </span>
-              <button
-                type="submit"
-                disabled={submitting || !groupTitle.trim()}
-                className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
-                  submitting || !groupTitle.trim()
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
-                    : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/25'
-                }`}
-              >
-                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Create group
-              </button>
-            </div>
           </form>
         )}
 
         {tab === 'rss' && onCreateRss && (
-          <form onSubmit={handleRssSubmit} noValidate className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0">
+          <form id="new-chat-rss-form" onSubmit={handleRssSubmit} noValidate className="p-4 sm:p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0">
             <div className="flex items-center gap-2.5">
               <div className="h-10 w-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                 <Rss className="h-5 w-5" />
@@ -504,6 +524,7 @@ export function NewChatModal({
                   ref={rssInputRef}
                   type="text"
                   inputMode="url"
+                  enterKeyHint="go"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -511,15 +532,30 @@ export function NewChatModal({
                   onChange={(e) => {
                     setRssUrl(e.target.value);
                     setRssFetchFailedUrl(null);
+                    if (error) setError(null);
                   }}
-                  onPaste={(e) => {
-                    const pasted = e.clipboardData?.getData('text');
-                    if (pasted) {
-                      e.preventDefault();
-                      setRssUrl(normalizeFeedUrl(pasted));
+                  onInput={(e) => {
+                    setRssUrl(e.currentTarget.value);
+                    setRssFetchFailedUrl(null);
+                    if (error) setError(null);
+                  }}
+                  onCompositionEnd={(e) => {
+                    setRssUrl(normalizeFeedUrl(e.currentTarget.value));
+                    setRssFetchFailedUrl(null);
+                  }}
+                  onKeyUp={(e) => {
+                    const val = e.currentTarget.value;
+                    if (val !== rssUrl) {
+                      setRssUrl(val);
+                      setRssFetchFailedUrl(null);
+                    }
+                  }}
+                  onPaste={() => {
+                    scheduleInputSync(rssInputRef, (val) => {
+                      setRssUrl(normalizeFeedUrl(val));
                       setRssFetchFailedUrl(null);
                       setError(null);
-                    }
+                    });
                   }}
                   placeholder="https://example.com/rss.xml"
                   className="flex-1 min-w-0 bg-transparent px-1 py-1 text-sm text-[var(--text-primary)] outline-none"
@@ -567,47 +603,15 @@ export function NewChatModal({
                 </button>
               ))}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
-                {selectedIds.length === 0
-                  ? 'Solo RSS bot chat'
-                  : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
-              </span>
-              <div className="flex items-center gap-2">
-                {rssFetchFailedUrl && (
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => {
-                      void createRssWithUrl(rssFetchFailedUrl, true);
-                    }}
-                    className="px-3 py-2 text-xs font-medium rounded-lg border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
-                  >
-                    Create anyway
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  disabled={submitting || !rssUrl.trim()}
-                  className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
-                    submitting || !rssUrl.trim()
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
-                      : 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm ring-2 ring-amber-500/30'
-                  }`}
-                >
-                  {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {submitting ? 'Fetching...' : 'Create RSS feed'}
-                </button>
-              </div>
-            </div>
           </form>
         )}
 
         {tab === 'bot' && onCreateBot && (
           <form
+            id="new-chat-bot-form"
             onSubmit={handleBotSubmit}
             noValidate
-            className="p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 overflow-y-auto max-h-[54vh] relay-scroll shrink-0"
+            className="p-4 sm:p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0"
           >
             {/* Provider Selector */}
             <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border border-[var(--border-subtle)]/70 dark:border-white/[0.06]">
@@ -667,6 +671,7 @@ export function NewChatModal({
                       ref={mcpInputRef}
                       type="text"
                       inputMode="url"
+                      enterKeyHint="go"
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -675,14 +680,28 @@ export function NewChatModal({
                         setBotEndpoint(e.target.value);
                         setMcpTestMsg(null);
                       }}
-                      onPaste={(e) => {
-                        const pasted = e.clipboardData?.getData('text');
-                        if (pasted) {
-                          e.preventDefault();
-                          setBotEndpoint(normalizeFeedUrl(pasted));
+                      onInput={(e) => {
+                        setBotEndpoint(e.currentTarget.value);
+                        setMcpTestMsg(null);
+                        if (error) setError(null);
+                      }}
+                      onCompositionEnd={(e) => {
+                        setBotEndpoint(normalizeFeedUrl(e.currentTarget.value));
+                        setMcpTestMsg(null);
+                      }}
+                      onKeyUp={(e) => {
+                        const val = e.currentTarget.value;
+                        if (val !== botEndpoint) {
+                          setBotEndpoint(val);
+                          setMcpTestMsg(null);
+                        }
+                      }}
+                      onPaste={() => {
+                        scheduleInputSync(mcpInputRef, (val) => {
+                          setBotEndpoint(normalizeFeedUrl(val));
                           setMcpTestMsg(null);
                           setError(null);
-                        }
+                        });
                       }}
                       placeholder="https://your-mcp-server.example.com/mcp"
                       className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
@@ -753,6 +772,7 @@ export function NewChatModal({
                 <input
                   ref={botKeyInputRef}
                   type={showBotKey || !botApiKey || botKeyFocused ? 'text' : 'password'}
+                  enterKeyHint="go"
                   value={botApiKey}
                   onFocus={() => setBotKeyFocused(true)}
                   onBlur={() => setBotKeyFocused(false)}
@@ -760,13 +780,26 @@ export function NewChatModal({
                     setBotApiKey(e.target.value);
                     if (error) setError(null);
                   }}
-                  onPaste={(e) => {
-                    const pasted = e.clipboardData?.getData('text');
-                    if (pasted) {
-                      e.preventDefault();
-                      setBotApiKey(cleanApiKey(pasted));
-                      setError(null);
+                  onInput={(e) => {
+                    setBotApiKey(e.currentTarget.value);
+                    if (error) setError(null);
+                  }}
+                  onCompositionEnd={(e) => {
+                    setBotApiKey(cleanApiKey(e.currentTarget.value));
+                    if (error) setError(null);
+                  }}
+                  onKeyUp={(e) => {
+                    const val = e.currentTarget.value;
+                    if (val !== botApiKey) {
+                      setBotApiKey(val);
+                      if (error) setError(null);
                     }
+                  }}
+                  onPaste={() => {
+                    scheduleInputSync(botKeyInputRef, (val) => {
+                      setBotApiKey(cleanApiKey(val));
+                      setError(null);
+                    });
                   }}
                   autoComplete="off"
                   autoCapitalize="none"
@@ -911,45 +944,27 @@ export function NewChatModal({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
-                {selectedIds.length === 0
-                  ? 'Solo AI bot chat'
-                  : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
-              </span>
-              <button
-                type="submit"
-                disabled={
-                  submitting ||
-                  (botProvider === 'mcp' ? !botEndpoint.trim() : !botApiKey.trim())
-                }
-                className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
-                  submitting || (botProvider === 'mcp' ? !botEndpoint.trim() : !botApiKey.trim())
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
-                    : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/25'
-                }`}
-              >
-                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {submitting ? 'Creating...' : 'Create AI bot'}
-              </button>
-            </div>
           </form>
         )}
 
-        <div className="px-5 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08]">
+        <div className="px-5 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08] shrink-0">
           <div className="relative">
             <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-[var(--text-secondary)]" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name, mobile number, or email"
+              placeholder={
+                tab === 'direct'
+                  ? 'Search by name, mobile number, or email'
+                  : 'Invite members (optional)'
+              }
               className="w-full pl-9 pr-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:text-[var(--text-primary)] placeholder-[#6E7781] dark:placeholder-[#6E7681] outline-none"
             />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto relay-scroll divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06]">
+        <div className="divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] shrink-0">
           {filtered.length === 0 ? (
             <div className="p-8 text-center space-y-2">
               <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
@@ -1012,6 +1027,104 @@ export function NewChatModal({
             })
           )}
         </div>
+        </div>
+
+        {tab === 'group' && (
+          <div className="shrink-0 px-5 py-3 border-t border-[var(--border-subtle)] dark:border-white/[0.08] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
+              {selectedIds.length} member{selectedIds.length === 1 ? '' : 's'} selected
+            </span>
+            <button
+              type="submit"
+              form="new-chat-group-form"
+              disabled={submitting}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                !groupTitle.trim()
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                  : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/30'
+              } disabled:opacity-60`}
+            >
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : groupTitle.trim() ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : null}
+              <span>Create group</span>
+            </button>
+          </div>
+        )}
+
+        {tab === 'rss' && onCreateRss && (
+          <div className="shrink-0 px-5 py-3 border-t border-[var(--border-subtle)] dark:border-white/[0.08] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
+              {selectedIds.length === 0
+                ? 'Solo RSS bot chat'
+                : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
+            </span>
+            <div className="flex items-center gap-2">
+              {rssFetchFailedUrl && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    void createRssWithUrl(rssFetchFailedUrl, true);
+                  }}
+                  className="px-3 py-2 text-xs font-medium rounded-lg border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
+                >
+                  Create anyway
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  void handleRssSubmit();
+                }}
+                className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                  !rssUrl.trim()
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                    : 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm ring-2 ring-amber-500/35'
+                } disabled:opacity-60`}
+              >
+                {submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : rssUrl.trim() ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : null}
+                <span>{submitting ? 'Fetching...' : 'Create RSS feed'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'bot' && onCreateBot && (
+          <div className="shrink-0 px-5 py-3 border-t border-[var(--border-subtle)] dark:border-white/[0.08] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
+              {selectedIds.length === 0
+                ? 'Solo AI bot chat'
+                : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
+            </span>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => {
+                void handleBotSubmit();
+              }}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                (botProvider === 'mcp' ? !botEndpoint.trim() : !botApiKey.trim())
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                  : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/35'
+              } disabled:opacity-60`}
+            >
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (botProvider === 'mcp' ? botEndpoint.trim() : botApiKey.trim()) ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : null}
+              <span>{submitting ? 'Creating...' : 'Create AI bot'}</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

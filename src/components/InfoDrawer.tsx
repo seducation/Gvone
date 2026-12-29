@@ -228,6 +228,14 @@ export function InfoDrawer({
   const [botKeyFocused, setBotKeyFocused] = useState(false);
   const [botKeyHint, setBotKeyHint] = useState<string | null>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
+  const pasteTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      pasteTimersRef.current.forEach((id) => window.clearTimeout(id));
+      pasteTimersRef.current = [];
+    };
+  }, [open]);
 
   useEffect(() => {
     setActiveTab(initialTab || 'grid');
@@ -1650,6 +1658,7 @@ export function InfoDrawer({
                     <input
                       ref={botKeyInputRef}
                       type={showBotKey || !botKeyDraft || botKeyFocused ? 'text' : 'password'}
+                      enterKeyHint="done"
                       value={botKeyDraft}
                       onFocus={() => setBotKeyFocused(true)}
                       onBlur={() => setBotKeyFocused(false)}
@@ -1657,12 +1666,32 @@ export function InfoDrawer({
                         setBotKeyDraft(e.target.value);
                         if (botKeyHint) setBotKeyHint(null);
                       }}
-                      onPaste={(e) => {
-                        const pasted = e.clipboardData?.getData('text');
-                        if (pasted) {
-                          e.preventDefault();
-                          setBotKeyDraft(cleanApiKey(pasted));
-                          setBotKeyHint(null);
+                      onInput={(e) => {
+                        setBotKeyDraft(e.currentTarget.value);
+                        if (botKeyHint) setBotKeyHint(null);
+                      }}
+                      onCompositionEnd={(e) => {
+                        setBotKeyDraft(cleanApiKey(e.currentTarget.value));
+                        if (botKeyHint) setBotKeyHint(null);
+                      }}
+                      onKeyUp={(e) => {
+                        const val = e.currentTarget.value;
+                        if (val !== botKeyDraft) {
+                          setBotKeyDraft(val);
+                          if (botKeyHint) setBotKeyHint(null);
+                        }
+                      }}
+                      onPaste={() => {
+                        const sync = () => {
+                          const val = botKeyInputRef.current?.value;
+                          if (typeof val === 'string') {
+                            setBotKeyDraft(cleanApiKey(val));
+                            setBotKeyHint(null);
+                          }
+                        };
+                        window.requestAnimationFrame(sync);
+                        for (const delay of [0, 60, 150]) {
+                          pasteTimersRef.current.push(window.setTimeout(sync, delay));
                         }
                       }}
                       autoComplete="off"
@@ -1740,7 +1769,8 @@ export function InfoDrawer({
                         <button
                           type="button"
                           onClick={() => {
-                            onSaveBotKey(cleanApiKey(botKeyDraft), botRememberDraft);
+                            const live = botKeyInputRef.current?.value ?? botKeyDraft;
+                            onSaveBotKey(cleanApiKey(live), botRememberDraft);
                             setBotKeyHint(null);
                           }}
                           className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition-all ${
