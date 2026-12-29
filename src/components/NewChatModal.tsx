@@ -88,33 +88,129 @@ export function NewChatModal({
   const rssInputRef = useRef<HTMLInputElement>(null);
   const mcpInputRef = useRef<HTMLInputElement>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
-  const pasteTimersRef = useRef<number[]>([]);
+  const rssUrlRef = useRef(rssUrl);
+  const botEndpointRef = useRef(botEndpoint);
+  const botApiKeyRef = useRef(botApiKey);
+  rssUrlRef.current = rssUrl;
+  botEndpointRef.current = botEndpoint;
+  botApiKeyRef.current = botApiKey;
 
-  useEffect(() => {
-    return () => {
-      pasteTimersRef.current.forEach((id) => window.clearTimeout(id));
-      pasteTimersRef.current = [];
-    };
-  }, [open]);
-
-  if (!open) return null;
-
-  const scheduleInputSync = (
-    inputRef: { current: HTMLInputElement | null },
-    apply: (value: string) => void
-  ) => {
-    const syncOnce = () => {
-      const val = inputRef.current?.value;
-      if (typeof val === 'string') {
-        apply(val);
-      }
-    };
-    window.requestAnimationFrame(syncOnce);
-    for (const delay of [0, 60, 150]) {
-      const id = window.setTimeout(syncOnce, delay);
-      pasteTimersRef.current.push(id);
+  const setRssValue = (next: string) => {
+    rssUrlRef.current = next;
+    setRssUrl(next);
+    if (rssInputRef.current && rssInputRef.current.value !== next) {
+      rssInputRef.current.value = next;
     }
   };
+
+  const setEndpointValue = (next: string) => {
+    botEndpointRef.current = next;
+    setBotEndpoint(next);
+    if (mcpInputRef.current && mcpInputRef.current.value !== next) {
+      mcpInputRef.current.value = next;
+    }
+  };
+
+  const setBotKeyValue = (next: string) => {
+    botApiKeyRef.current = next;
+    setBotApiKey(next);
+    if (botKeyInputRef.current && botKeyInputRef.current.value !== next) {
+      botKeyInputRef.current.value = next;
+    }
+  };
+
+  // Native DOM listeners + lightweight 150ms watcher bypass React's valueTracker so
+  // Android keyboard clipboard-strip pastes (Gboard / Samsung Keyboard) always update state.
+  useEffect(() => {
+    if (!open || (tab !== 'rss' && tab !== 'bot')) return;
+
+    const cleanups: (() => void)[] = [];
+    const bindInput = (
+      el: HTMLInputElement | null,
+      valRef: { current: string },
+      onSync: (next: string) => void
+    ) => {
+      if (!el) return;
+      const sync = () => {
+        const live = el.value;
+        if (live !== valRef.current) {
+          valRef.current = live;
+          onSync(live);
+        }
+      };
+      const onPaste = () => {
+        window.requestAnimationFrame(sync);
+        window.setTimeout(sync, 0);
+        window.setTimeout(sync, 80);
+        window.setTimeout(sync, 200);
+      };
+      el.addEventListener('input', sync);
+      el.addEventListener('change', sync);
+      el.addEventListener('compositionend', sync);
+      el.addEventListener('textInput', sync);
+      el.addEventListener('paste', onPaste);
+      sync();
+      cleanups.push(() => {
+        el.removeEventListener('input', sync);
+        el.removeEventListener('change', sync);
+        el.removeEventListener('compositionend', sync);
+        el.removeEventListener('textInput', sync);
+        el.removeEventListener('paste', onPaste);
+      });
+    };
+
+    if (tab === 'rss') {
+      bindInput(rssInputRef.current, rssUrlRef, (live) => {
+        setRssUrl(live);
+        setRssFetchFailedUrl(null);
+        setError(null);
+      });
+    } else if (tab === 'bot') {
+      if (botProvider === 'mcp') {
+        bindInput(mcpInputRef.current, botEndpointRef, (live) => {
+          setBotEndpoint(live);
+          setMcpTestMsg(null);
+          setError(null);
+        });
+      }
+      bindInput(botKeyInputRef.current, botApiKeyRef, (live) => {
+        setBotApiKey(live);
+        setError(null);
+      });
+    }
+
+    const pollId = window.setInterval(() => {
+      if (tab === 'rss' && rssInputRef.current && rssInputRef.current.value !== rssUrlRef.current) {
+        const live = rssInputRef.current.value;
+        rssUrlRef.current = live;
+        setRssUrl(live);
+        setRssFetchFailedUrl(null);
+        setError(null);
+      }
+      if (tab === 'bot') {
+        if (mcpInputRef.current && mcpInputRef.current.value !== botEndpointRef.current) {
+          const live = mcpInputRef.current.value;
+          botEndpointRef.current = live;
+          setBotEndpoint(live);
+          setMcpTestMsg(null);
+          setError(null);
+        }
+        if (botKeyInputRef.current && botKeyInputRef.current.value !== botApiKeyRef.current) {
+          const live = botKeyInputRef.current.value;
+          botApiKeyRef.current = live;
+          setBotApiKey(live);
+          setError(null);
+        }
+      }
+    }, 150);
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+      window.clearInterval(pollId);
+    };
+  }, [open, tab, botProvider]);
+
+  if (!open) return null;
 
   const readClipboardInto = async (
     onValue: (text: string) => void,
@@ -218,7 +314,7 @@ export function NewChatModal({
         const finalTitle = rssTitle.trim() || feed.feedTitle || 'RSS Feed';
         await onCreateRss(finalTitle, feed.feedUrl, selectedIds, feed.items);
       }
-      setRssUrl('');
+      setRssValue('');
       setRssTitle('');
       setRssFetchFailedUrl(null);
       setSelectedIds([]);
@@ -234,7 +330,7 @@ export function NewChatModal({
     e?.preventDefault();
     const rawUrl = rssInputRef.current?.value || rssUrl;
     const normalizedUrl = normalizeFeedUrl(rawUrl);
-    if (normalizedUrl !== rssUrl) setRssUrl(normalizedUrl);
+    if (normalizedUrl !== rssUrl) setRssValue(normalizedUrl);
     if (!normalizedUrl) {
       setError('Enter or paste an RSS feed URL.');
       rssInputRef.current?.focus();
@@ -254,8 +350,9 @@ export function NewChatModal({
   };
 
   const handleTestMcp = async () => {
-    const trimmed = normalizeFeedUrl(botEndpoint);
-    if (trimmed !== botEndpoint) setBotEndpoint(trimmed);
+    const liveEndpoint = mcpInputRef.current?.value || botEndpoint;
+    const trimmed = normalizeFeedUrl(liveEndpoint);
+    if (trimmed !== botEndpoint) setEndpointValue(trimmed);
     if (!/^https?:\/\/.+/i.test(trimmed)) {
       setError('Enter a valid http:// or https:// MCP server URL.');
       return;
@@ -266,7 +363,7 @@ export function NewChatModal({
     try {
       const res = await fetchMcpTools({
         endpoint: trimmed,
-        apiKey: cleanApiKey(botApiKey) || undefined,
+        apiKey: cleanApiKey(botKeyInputRef.current?.value || botApiKey) || undefined,
       });
       setMcpTools(res.tools);
       if (!botName.trim() && res.serverName) setBotName(res.serverName);
@@ -291,8 +388,8 @@ export function NewChatModal({
     const liveEndpoint = mcpInputRef.current?.value || botEndpoint;
     const trimmedKey = cleanApiKey(liveKey);
     const trimmedEndpoint = normalizeFeedUrl(liveEndpoint);
-    if (trimmedKey !== botApiKey) setBotApiKey(trimmedKey);
-    if (trimmedEndpoint !== botEndpoint) setBotEndpoint(trimmedEndpoint);
+    if (trimmedKey !== botApiKey) setBotKeyValue(trimmedKey);
+    if (trimmedEndpoint !== botEndpoint) setEndpointValue(trimmedEndpoint);
     const trimmedRouterKey = cleanApiKey(mcpRouterApiKey);
     if (botProvider === 'gemini' && !trimmedKey) {
       setError('Enter or paste your Gemini API key.');
@@ -355,8 +452,8 @@ export function NewChatModal({
             : undefined,
       });
       setBotName('');
-      setBotApiKey('');
-      setBotEndpoint('');
+      setBotKeyValue('');
+      setEndpointValue('');
       setBotSystemPrompt('');
       setCustomModel('');
       setMcpTools([]);
@@ -528,35 +625,7 @@ export function NewChatModal({
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  value={rssUrl}
-                  onChange={(e) => {
-                    setRssUrl(e.target.value);
-                    setRssFetchFailedUrl(null);
-                    if (error) setError(null);
-                  }}
-                  onInput={(e) => {
-                    setRssUrl(e.currentTarget.value);
-                    setRssFetchFailedUrl(null);
-                    if (error) setError(null);
-                  }}
-                  onCompositionEnd={(e) => {
-                    setRssUrl(normalizeFeedUrl(e.currentTarget.value));
-                    setRssFetchFailedUrl(null);
-                  }}
-                  onKeyUp={(e) => {
-                    const val = e.currentTarget.value;
-                    if (val !== rssUrl) {
-                      setRssUrl(val);
-                      setRssFetchFailedUrl(null);
-                    }
-                  }}
-                  onPaste={() => {
-                    scheduleInputSync(rssInputRef, (val) => {
-                      setRssUrl(normalizeFeedUrl(val));
-                      setRssFetchFailedUrl(null);
-                      setError(null);
-                    });
-                  }}
+                  defaultValue={rssUrl}
                   placeholder="https://example.com/rss.xml"
                   className="flex-1 min-w-0 bg-transparent px-1 py-1 text-sm text-[var(--text-primary)] outline-none"
                 />
@@ -565,7 +634,7 @@ export function NewChatModal({
                   onClick={() => {
                     void readClipboardInto(
                       (text) => {
-                        setRssUrl(normalizeFeedUrl(text));
+                        setRssValue(normalizeFeedUrl(text));
                         setRssFetchFailedUrl(null);
                       },
                       rssInputRef
@@ -592,7 +661,7 @@ export function NewChatModal({
                   key={preset.url}
                   type="button"
                   onClick={() => {
-                    setRssUrl(preset.url);
+                    setRssValue(preset.url);
                     setRssTitle(preset.name);
                     setRssFetchFailedUrl(null);
                     setError(null);
@@ -675,34 +744,7 @@ export function NewChatModal({
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
-                      value={botEndpoint}
-                      onChange={(e) => {
-                        setBotEndpoint(e.target.value);
-                        setMcpTestMsg(null);
-                      }}
-                      onInput={(e) => {
-                        setBotEndpoint(e.currentTarget.value);
-                        setMcpTestMsg(null);
-                        if (error) setError(null);
-                      }}
-                      onCompositionEnd={(e) => {
-                        setBotEndpoint(normalizeFeedUrl(e.currentTarget.value));
-                        setMcpTestMsg(null);
-                      }}
-                      onKeyUp={(e) => {
-                        const val = e.currentTarget.value;
-                        if (val !== botEndpoint) {
-                          setBotEndpoint(val);
-                          setMcpTestMsg(null);
-                        }
-                      }}
-                      onPaste={() => {
-                        scheduleInputSync(mcpInputRef, (val) => {
-                          setBotEndpoint(normalizeFeedUrl(val));
-                          setMcpTestMsg(null);
-                          setError(null);
-                        });
-                      }}
+                      defaultValue={botEndpoint}
                       placeholder="https://your-mcp-server.example.com/mcp"
                       className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
                     />
@@ -711,7 +753,7 @@ export function NewChatModal({
                       onClick={() => {
                         void readClipboardInto(
                           (text) => {
-                            setBotEndpoint(normalizeFeedUrl(text));
+                            setEndpointValue(normalizeFeedUrl(text));
                             setMcpTestMsg(null);
                           },
                           mcpInputRef
@@ -771,36 +813,11 @@ export function NewChatModal({
               >
                 <input
                   ref={botKeyInputRef}
-                  type={showBotKey || !botApiKey || botKeyFocused ? 'text' : 'password'}
+                  type="text"
                   enterKeyHint="go"
-                  value={botApiKey}
+                  defaultValue={botApiKey}
                   onFocus={() => setBotKeyFocused(true)}
                   onBlur={() => setBotKeyFocused(false)}
-                  onChange={(e) => {
-                    setBotApiKey(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  onInput={(e) => {
-                    setBotApiKey(e.currentTarget.value);
-                    if (error) setError(null);
-                  }}
-                  onCompositionEnd={(e) => {
-                    setBotApiKey(cleanApiKey(e.currentTarget.value));
-                    if (error) setError(null);
-                  }}
-                  onKeyUp={(e) => {
-                    const val = e.currentTarget.value;
-                    if (val !== botApiKey) {
-                      setBotApiKey(val);
-                      if (error) setError(null);
-                    }
-                  }}
-                  onPaste={() => {
-                    scheduleInputSync(botKeyInputRef, (val) => {
-                      setBotApiKey(cleanApiKey(val));
-                      setError(null);
-                    });
-                  }}
                   autoComplete="off"
                   autoCapitalize="none"
                   autoCorrect="off"
@@ -812,7 +829,9 @@ export function NewChatModal({
                         ? 'OpenAI / ChatGPT API key (sk-...)'
                         : 'Optional Bearer token / API key'
                   }
-                  className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
+                  className={`flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono ${
+                    !showBotKey && botApiKey.trim() && !botKeyFocused ? 'mask-secret' : ''
+                  }`}
                 />
                 <div className="flex items-center gap-0.5 shrink-0">
                   <button
@@ -820,7 +839,7 @@ export function NewChatModal({
                     onClick={() => {
                       void readClipboardInto(
                         (text) => {
-                          setBotApiKey(cleanApiKey(text));
+                          setBotKeyValue(cleanApiKey(text));
                         },
                         botKeyInputRef
                       );

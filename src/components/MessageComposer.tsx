@@ -182,6 +182,8 @@ export function MessageComposer({
   const mediaContainerRef = useRef<HTMLDivElement>(null);
   const templateContainerRef = useRef<HTMLDivElement>(null);
   const pasteTimersRef = useRef<number[]>([]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   useEffect(() => {
     return () => {
@@ -284,6 +286,40 @@ export function MessageComposer({
       setSlashDismissed(false);
     }
   }, [lastLine]);
+
+  // Ensure Android keyboard clipboard-strip pastes always sync draft & enable Send.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || recording) return;
+    const sync = () => {
+      const live = el.value;
+      if (live !== draftRef.current) {
+        draftRef.current = live;
+        onDraftChange(live);
+        setCursorPos(el.selectionStart ?? live.length);
+      }
+    };
+    const onNativePaste = () => {
+      window.requestAnimationFrame(sync);
+      for (const delay of [0, 80, 200]) {
+        pasteTimersRef.current.push(window.setTimeout(sync, delay));
+      }
+    };
+    el.addEventListener('input', sync);
+    el.addEventListener('change', sync);
+    el.addEventListener('compositionend', sync);
+    el.addEventListener('textInput', sync);
+    el.addEventListener('paste', onNativePaste);
+    const pollId = isFocused ? window.setInterval(sync, 150) : null;
+    return () => {
+      el.removeEventListener('input', sync);
+      el.removeEventListener('change', sync);
+      el.removeEventListener('compositionend', sync);
+      el.removeEventListener('textInput', sync);
+      el.removeEventListener('paste', onNativePaste);
+      if (pollId !== null) window.clearInterval(pollId);
+    };
+  }, [isFocused, recording, onDraftChange, textareaRef]);
 
   // Close popovers on outside click or Escape
   useEffect(() => {

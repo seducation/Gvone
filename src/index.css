@@ -314,6 +314,10 @@
   animation: caretBlink 1.1s step-end infinite;
 }
 
+.mask-secret {
+  -webkit-text-security: disc;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .message-flash,
   .panel-enter,

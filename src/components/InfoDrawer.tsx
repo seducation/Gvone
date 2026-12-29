@@ -228,24 +228,60 @@ export function InfoDrawer({
   const [botKeyFocused, setBotKeyFocused] = useState(false);
   const [botKeyHint, setBotKeyHint] = useState<string | null>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
-  const pasteTimersRef = useRef<number[]>([]);
+  const botKeyDraftRef = useRef(botKeyDraft);
+  botKeyDraftRef.current = botKeyDraft;
 
-  useEffect(() => {
-    return () => {
-      pasteTimersRef.current.forEach((id) => window.clearTimeout(id));
-      pasteTimersRef.current = [];
-    };
-  }, [open]);
+  const setBotKeyDraftValue = (next: string) => {
+    botKeyDraftRef.current = next;
+    setBotKeyDraft(next);
+    if (botKeyInputRef.current && botKeyInputRef.current.value !== next) {
+      botKeyInputRef.current.value = next;
+    }
+  };
 
   useEffect(() => {
     setActiveTab(initialTab || 'grid');
     setMemberQuery('');
     setConfirmClear(false);
-    setBotKeyDraft(botApiKeyValue);
+    setBotKeyDraftValue(botApiKeyValue);
     setBotRememberDraft(botKeyRemembered);
     setShowBotKey(false);
     setBotKeyHint(null);
   }, [conversation?.id, open, initialTab, botApiKeyValue, botKeyRemembered]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'settings') return;
+    const el = botKeyInputRef.current;
+    if (!el) return;
+    const sync = () => {
+      const live = el.value;
+      if (live !== botKeyDraftRef.current) {
+        botKeyDraftRef.current = live;
+        setBotKeyDraft(live);
+        setBotKeyHint(null);
+      }
+    };
+    const onPaste = () => {
+      window.requestAnimationFrame(sync);
+      window.setTimeout(sync, 0);
+      window.setTimeout(sync, 80);
+      window.setTimeout(sync, 200);
+    };
+    el.addEventListener('input', sync);
+    el.addEventListener('change', sync);
+    el.addEventListener('compositionend', sync);
+    el.addEventListener('textInput', sync);
+    el.addEventListener('paste', onPaste);
+    const pollId = window.setInterval(sync, 150);
+    return () => {
+      el.removeEventListener('input', sync);
+      el.removeEventListener('change', sync);
+      el.removeEventListener('compositionend', sync);
+      el.removeEventListener('textInput', sync);
+      el.removeEventListener('paste', onPaste);
+      window.clearInterval(pollId);
+    };
+  }, [open, activeTab, conversation?.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -1657,43 +1693,11 @@ export function InfoDrawer({
                   >
                     <input
                       ref={botKeyInputRef}
-                      type={showBotKey || !botKeyDraft || botKeyFocused ? 'text' : 'password'}
+                      type="text"
                       enterKeyHint="done"
-                      value={botKeyDraft}
+                      defaultValue={botKeyDraft}
                       onFocus={() => setBotKeyFocused(true)}
                       onBlur={() => setBotKeyFocused(false)}
-                      onChange={(e) => {
-                        setBotKeyDraft(e.target.value);
-                        if (botKeyHint) setBotKeyHint(null);
-                      }}
-                      onInput={(e) => {
-                        setBotKeyDraft(e.currentTarget.value);
-                        if (botKeyHint) setBotKeyHint(null);
-                      }}
-                      onCompositionEnd={(e) => {
-                        setBotKeyDraft(cleanApiKey(e.currentTarget.value));
-                        if (botKeyHint) setBotKeyHint(null);
-                      }}
-                      onKeyUp={(e) => {
-                        const val = e.currentTarget.value;
-                        if (val !== botKeyDraft) {
-                          setBotKeyDraft(val);
-                          if (botKeyHint) setBotKeyHint(null);
-                        }
-                      }}
-                      onPaste={() => {
-                        const sync = () => {
-                          const val = botKeyInputRef.current?.value;
-                          if (typeof val === 'string') {
-                            setBotKeyDraft(cleanApiKey(val));
-                            setBotKeyHint(null);
-                          }
-                        };
-                        window.requestAnimationFrame(sync);
-                        for (const delay of [0, 60, 150]) {
-                          pasteTimersRef.current.push(window.setTimeout(sync, delay));
-                        }
-                      }}
                       autoComplete="off"
                       autoCapitalize="none"
                       autoCorrect="off"
@@ -1703,7 +1707,9 @@ export function InfoDrawer({
                           ? 'Optional Bearer token / API key'
                           : 'Paste your API key'
                       }
-                      className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
+                      className={`flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono ${
+                        !showBotKey && botKeyDraft.trim() && !botKeyFocused ? 'mask-secret' : ''
+                      }`}
                     />
                     <div className="flex items-center gap-0.5 shrink-0">
                       <button
@@ -1712,7 +1718,7 @@ export function InfoDrawer({
                           setBotKeyHint(null);
                           const text = await readClipboardText();
                           if (text && text.trim()) {
-                            setBotKeyDraft(cleanApiKey(text));
+                            setBotKeyDraftValue(cleanApiKey(text));
                             return;
                           }
                           botKeyInputRef.current?.focus();
@@ -1757,7 +1763,7 @@ export function InfoDrawer({
                           type="button"
                           onClick={() => {
                             onRemoveBotKey();
-                            setBotKeyDraft('');
+                            setBotKeyDraftValue('');
                             setBotKeyHint(null);
                           }}
                           className="h-8 px-3 rounded-lg text-xs font-medium text-rose-500 hover:bg-rose-500/10 transition-colors"
