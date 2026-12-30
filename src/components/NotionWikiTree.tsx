@@ -238,10 +238,10 @@ export function NotionWikiTree({
     return (
       <div key={page.id}>
         <div
-          className={`group relative flex items-center gap-1 pr-2 min-h-[36px] rounded-[6px] transition-colors duration-150 ${
+          className={`group relative flex items-center gap-1.5 pr-2.5 min-h-[40px] rounded-[6px] transition-colors duration-150 ${
             isActive
-              ? 'bg-white/[0.09] text-[#E3E3E3]'
-              : 'text-[#E3E3E3] hover:bg-white/[0.05]'
+              ? 'bg-white/[0.1] text-[#E3E3E3]'
+              : 'text-[#E3E3E3] hover:bg-white/[0.06]'
           }`}
           style={{ paddingLeft: indentPx }}
         >
@@ -257,10 +257,10 @@ export function NotionWikiTree({
             className="h-6 w-6 rounded-[4px] flex items-center justify-center shrink-0 text-[#8E8E8E] hover:text-[#E3E3E3] hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           >
             <ChevronRight
-              className={`h-3.5 w-3.5 transition-transform duration-150 ${
+              className={`h-4 w-4 transition-transform duration-150 ${
                 isExpanded ? 'rotate-90' : ''
               }`}
-              strokeWidth={2}
+              strokeWidth={2.25}
             />
           </button>
 
@@ -268,22 +268,22 @@ export function NotionWikiTree({
           <button
             type="button"
             onClick={() => onOpenPage?.(page)}
-            className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left rounded-[4px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
+            className="flex-1 min-w-0 flex items-center gap-2.5 py-2 text-left rounded-[4px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30"
           >
             {isEmptyPage ? (
               <File
-                className="h-[17px] w-[17px] text-[#8E8E8E] shrink-0"
-                strokeWidth={1.65}
+                className="h-[18px] w-[18px] text-[#8E8E8E] shrink-0"
+                strokeWidth={2}
                 aria-hidden="true"
               />
             ) : (
               <FileText
-                className="h-[17px] w-[17px] text-[#8E8E8E] shrink-0"
-                strokeWidth={1.65}
+                className="h-[18px] w-[18px] text-[#8E8E8E] shrink-0"
+                strokeWidth={2}
                 aria-hidden="true"
               />
             )}
-            <span className="truncate text-[14px] font-semibold tracking-[-0.01em] text-[#E3E3E3] leading-snug">
+            <span className="truncate font-display text-[15px] font-bold tracking-[0.005em] text-[#E3E3E3] leading-snug">
               {page.title}
             </span>
           </button>
@@ -399,7 +399,7 @@ export function NotionWikiTree({
             ) : (
               creatingParentId !== page.id && (
                 <div
-                  className="py-1.5 pr-3 text-[13px] font-normal text-[#8E8E8E] select-none"
+                  className="py-2 pr-3 text-[13.5px] font-medium text-[#8E8E8E] select-none"
                   style={{ paddingLeft: childEmptyIndentPx }}
                 >
                   No pages inside
@@ -499,9 +499,9 @@ export function NotionWikiTree({
           <button
             type="button"
             onClick={() => handleStartCreate(null)}
-            className="mt-1 w-full min-h-[34px] px-2.5 rounded-[6px] flex items-center gap-2 text-[13px] font-medium text-[#8E8E8E] hover:text-[#E3E3E3] hover:bg-white/[0.05] transition-colors"
+            className="mt-1 w-full min-h-[38px] px-2.5 rounded-[6px] flex items-center gap-2 text-[13.5px] font-semibold text-[#8E8E8E] hover:text-[#E3E3E3] hover:bg-white/[0.06] transition-colors"
           >
-            <Plus className="h-4 w-4 shrink-0" strokeWidth={1.85} />
+            <Plus className="h-4 w-4 shrink-0" strokeWidth={2.15} />
             <span>Add a page</span>
           </button>
         )}

@@ -163,10 +163,10 @@ export function ThreadsView({
         {/* Wiki Section (in place of Active threads) */}
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-[var(--accent-primary)]" strokeWidth={1.7} />
+            <h2 className="font-display text-base font-bold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
+              <BookOpen className="h-[18px] w-[18px] text-[var(--accent-primary)]" strokeWidth={2} />
               <span>Wiki</span>
-              <span className="text-xs font-mono tabular-nums font-normal text-[var(--text-secondary)]">
+              <span className="text-xs font-mono tabular-nums font-medium text-[var(--text-secondary)]">
                 {wikiPages.length}
               </span>
             </h2>
