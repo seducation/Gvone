@@ -269,13 +269,6 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build installable debug APK
-        working-directory: android
-        run: |
-          ./gradlew assembleDebug --no-daemon --stacktrace
-          mkdir -p ../build-artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk ../build-artifacts/Gvone-debug.apk
-
       - name: Check signing secrets
         id: signing
         env:
@@ -311,10 +304,30 @@ jobs:
             echo "Release signing verified — certificate SHA-256 fingerprint:"
             keytool -list -v -keystore android/app/release-keystore.jks -alias "$CLEAN_ALIAS" -storepass "$KEYSTORE_PASSWORD" | grep -E "SHA256:|Owner:|Valid from:" || true
           else
-            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not all set. Debug APKs use an ephemeral keystore generated per CI run."
+            echo "::warning::Signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) are not all set. Debug APKs use an ephemeral keystore generated per CI run, so future in-app updates will fail with a signing certificate mismatch."
             echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "alias=" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Build installable debug APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ steps.signing.outputs.alias }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          if [ "$IS_SIGNED" = "true" ]; then
+            ./gradlew assembleDebug --no-daemon --stacktrace \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+          mkdir -p ../build-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk ../build-artifacts/Gvone-debug.apk
 
       - name: Build Play Store AAB and release APK
         working-directory: android
@@ -355,6 +368,7 @@ jobs:
             GVONE_APK_PATH="build-artifacts/Gvone-release.apk"
             APK_ASSET_NAME="Gvone-release.apk"
           else
+            echo "::warning::Publishing Gvone-debug.apk signed with an ephemeral CI keystore. Users who already installed an older build will hit a signing certificate mismatch until signing secrets are configured."
             GVONE_APK_PATH="build-artifacts/Gvone-debug.apk"
             APK_ASSET_NAME="Gvone-debug.apk"
           fi
