@@ -34,7 +34,6 @@ import { StatusViewerModal, type StatusAuthorGroup } from './components/StatusVi
 import { ThreadsDrawer } from './components/ThreadsDrawer';
 import { ThreadsView } from './components/ThreadsView';
 import { WikiTreeDrawer } from './components/WikiTreeDrawer';
-import { WikiView } from './components/WikiView';
 import { WorkspaceHubModal } from './components/WorkspaceHubModal';
 import { UpdateModal, UpdateNotificationBanner } from './components/UpdateModal';
 import { useAppUpdater } from './hooks/useAppUpdater';
@@ -3912,18 +3911,6 @@ export default function App() {
               onOpenWorkspaceHub={() => setWorkspaceHubOpen(true)}
               onOpenCalendar={handleOpenCalendar}
               openTaskCount={openTaskCount}
-            />
-          )}
-
-          {activeTab === 'wiki' && (
-            <WikiView
-              wikiIndex={wikiIndex}
-              activePageId={
-                activeSidePeekWikiPage?.id ||
-                (sidePeekMessageId ? msgPageId(sidePeekMessageId) : null)
-              }
-              onOpenPage={handleOpenWikiPage}
-              onCreatePage={handleCreateWikiPage}
             />
           )}
 

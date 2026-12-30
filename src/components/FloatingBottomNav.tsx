@@ -1,6 +1,6 @@
-import { BookOpen, Camera, Home, MessageSquare, User } from 'lucide-react';
+import { Camera, Hash, Home, MessageSquare, User } from 'lucide-react';
 
-export type NavTab = 'home' | 'chat' | 'wiki' | 'thread' | 'profile';
+export type NavTab = 'home' | 'chat' | 'thread' | 'profile';
 
 interface FloatingBottomNavProps {
   activeTab: NavTab;
@@ -24,7 +24,7 @@ const RIGHT_ITEMS: {
   label: string;
   Icon: typeof Home;
 }[] = [
-  { id: 'wiki', label: 'Wiki', Icon: BookOpen },
+  { id: 'thread', label: 'Threads', Icon: Hash },
   { id: 'profile', label: 'Profile', Icon: User },
 ];
 
