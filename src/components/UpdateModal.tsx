@@ -89,10 +89,6 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const isInstalling = status.state === 'installing';
   const isUpToDate = status.state === 'up_to_date';
   const isError = status.state === 'error';
-  const isSignatureMismatch =
-    isError &&
-    (status.errorCode === 'SIGNATURE_MISMATCH' ||
-      /signing certificate does not match/i.test(status.error));
   const hasUpdate = status.updateAvailable;
 
   const title = isChecking
@@ -341,11 +337,6 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 <p className="text-[11.5px] text-[var(--text-primary)]/85 leading-relaxed break-words">
                   {status.error || 'An unexpected error occurred while contacting GitHub Releases.'}
                 </p>
-                {isSignatureMismatch && (
-                  <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed pt-1">
-                    Android does not allow in-place updates between APKs signed with different keys. Uninstall this copy of Gvone once, then install the latest release APK below. Future updates signed with the same keystore will install normally.
-                  </p>
-                )}
               </div>
             </div>
           )}
@@ -429,16 +420,6 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               <Smartphone className="h-4 w-4" />
               <span>Allow &amp; Install</span>
             </button>
-          ) : isSignatureMismatch && status.downloadUrl ? (
-            <a
-              href={status.downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="h-10 px-5 rounded-full bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-2"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>Download APK</span>
-            </a>
           ) : hasUpdate && status.nativeBridge ? (
             <button
               type="button"

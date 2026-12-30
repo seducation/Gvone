@@ -1,19 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   Bell,
   BookOpen,
   CalendarDays,
   Check,
-  ChevronRight,
-  FileText,
   Heart,
   Image as ImageIcon,
-  Link2,
   Pin,
-  Plus,
   Rss,
-  Search,
-  X,
 } from 'lucide-react';
 import {
   formatSidebarTimestamp,
@@ -22,7 +16,7 @@ import {
   isThreadConversation,
 } from '../lib/appwriteConfig';
 import { toIsoDateKey } from '../lib/productivity';
-import type { WikiIndex, WikiPageRecord, WikiTreeNode } from '../lib/wikiLinks';
+import type { WikiIndex, WikiPageRecord } from '../lib/wikiLinks';
 import type {
   CalendarEvent,
   ChatConversation,
@@ -31,6 +25,7 @@ import type {
   ScheduledMessage,
 } from '../types/chat';
 import { Avatar } from './Avatar';
+import { NotionWikiTree } from './NotionWikiTree';
 import { ThreadsCalendar } from './ThreadsCalendar';
 
 interface ThreadsViewProps {
@@ -55,39 +50,7 @@ interface ThreadsViewProps {
   onOpenPageMessage?: (messageId: string) => void;
   onOpenWikiPage?: (page: WikiPageRecord) => void;
   onCreateWikiPage?: (title: string, parentId: string | null) => WikiPageRecord;
-}
-
-function collectMatchingWikiIds(
-  nodes: WikiTreeNode[],
-  query: string,
-  filterMode: 'all' | 'linked'
-): Set<string> {
-  const matched = new Set<string>();
-
-  const visit = (node: WikiTreeNode): boolean => {
-    const p = node.page;
-    const textMatch =
-      !query ||
-      p.title.toLowerCase().includes(query) ||
-      p.content.toLowerCase().includes(query) ||
-      (p.conversationTitle || '').toLowerCase().includes(query);
-    const linkMatch = filterMode === 'all' || p.backlinks.length > 0;
-    const selfOk = textMatch && linkMatch;
-
-    let anyChildOk = false;
-    for (const child of node.children) {
-      if (visit(child)) anyChildOk = true;
-    }
-
-    if (selfOk || anyChildOk) {
-      matched.add(p.id);
-      return true;
-    }
-    return false;
-  };
-
-  for (const root of nodes) visit(root);
-  return matched;
+  onDeleteWikiPage?: (pageId: string) => void;
 }
 
 export function ThreadsView({
@@ -112,13 +75,9 @@ export function ThreadsView({
   onOpenPageMessage,
   onOpenWikiPage,
   onCreateWikiPage,
+  onDeleteWikiPage,
 }: ThreadsViewProps) {
   const calendarSectionRef = useRef<HTMLElement>(null);
-  const [wikiSearch, setWikiSearch] = useState('');
-  const [wikiFilter, setWikiFilter] = useState<'all' | 'linked'>('all');
-  const [collapsedWikiIds, setCollapsedWikiIds] = useState<Set<string>>(() => new Set());
-  const [creatingParentId, setCreatingParentId] = useState<string | null | undefined>(undefined);
-  const [newWikiTitle, setNewWikiTitle] = useState('');
 
   useEffect(() => {
     if (!subTabOverride) return;
@@ -140,155 +99,7 @@ export function ThreadsView({
       return acc + m.attachment.database.rows.filter((r) => r.date === todayKey && !r.done).length;
     }, 0);
 
-  const wikiTree = wikiIndex?.tree || [];
   const wikiPages = wikiIndex?.pages || [];
-  const trimmedWikiQuery = wikiSearch.trim().toLowerCase();
-  const visibleWikiIds = useMemo(
-    () => collectMatchingWikiIds(wikiTree, trimmedWikiQuery, wikiFilter),
-    [wikiTree, trimmedWikiQuery, wikiFilter]
-  );
-  const linkedWikiCount = useMemo(
-    () => wikiPages.filter((p) => p.backlinks.length > 0).length,
-    [wikiPages]
-  );
-
-  const toggleWikiCollapse = (id: string) => {
-    setCollapsedWikiIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const handleStartCreateWiki = (parentId: string | null) => {
-    setCreatingParentId(parentId);
-    setNewWikiTitle('');
-    if (parentId) {
-      setCollapsedWikiIds((prev) => {
-        if (!prev.has(parentId)) return prev;
-        const next = new Set(prev);
-        next.delete(parentId);
-        return next;
-      });
-    }
-  };
-
-  const handleCreateWikiSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const clean = newWikiTitle.trim();
-    if (!clean || !onCreateWikiPage) return;
-    const parentId = creatingParentId === undefined ? null : creatingParentId;
-    const created = onCreateWikiPage(clean, parentId);
-    setCreatingParentId(undefined);
-    setNewWikiTitle('');
-    onOpenWikiPage?.(created);
-  };
-
-  const wikiParentLabel =
-    creatingParentId && wikiIndex?.pagesById.has(creatingParentId)
-      ? wikiIndex.pagesById.get(creatingParentId)!.title
-      : null;
-
-  const renderWikiNode = (node: WikiTreeNode) => {
-    const { page, depth, children } = node;
-    if (!visibleWikiIds.has(page.id)) return null;
-
-    const hasChildren = children.length > 0;
-    const isExpanded = Boolean(trimmedWikiQuery) || !collapsedWikiIds.has(page.id);
-    const isActive = activeWikiPageId === page.id;
-    const backlinkTotal = page.backlinks.length;
-
-    return (
-      <div key={page.id}>
-        <div
-          className={`group w-full pr-3 py-2.5 flex items-center gap-2 transition-colors ${
-            isActive
-              ? 'bg-[var(--accent-soft)]/70'
-              : 'hover:bg-[var(--bg-surface)] dark:hover:bg-[var(--bg-elevated)]'
-          }`}
-          style={{ paddingLeft: 12 + Math.min(depth, 5) * 18 }}
-        >
-          <button
-            type="button"
-            onClick={() => hasChildren && toggleWikiCollapse(page.id)}
-            aria-label={hasChildren ? (isExpanded ? 'Collapse sub-pages' : 'Expand sub-pages') : undefined}
-            aria-expanded={hasChildren ? isExpanded : undefined}
-            className={`h-6 w-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-              hasChildren
-                ? 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
-                : 'opacity-0 pointer-events-none'
-            }`}
-          >
-            <ChevronRight
-              className={`h-3.5 w-3.5 transition-transform duration-150 ${
-                isExpanded ? 'rotate-90' : ''
-              }`}
-              strokeWidth={1.9}
-            />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenWikiPage?.(page)}
-            className="flex-1 min-w-0 flex items-center gap-3 text-left"
-          >
-            <div className="h-9 w-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)] flex items-center justify-center shrink-0">
-              <FileText className="h-4 w-4" strokeWidth={1.75} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)] truncate">
-                  {page.title}
-                </span>
-                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] dark:text-[var(--text-secondary)] shrink-0">
-                  {formatSidebarTimestamp(page.updatedAt || page.createdAt)}
-                </span>
-              </div>
-              <div className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] truncate">
-                {page.conversationTitle ? `${page.conversationTitle} · ` : ''}
-                {page.excerpt || (page.source === 'wiki' ? 'Wiki page' : 'Chat note')}
-              </div>
-            </div>
-          </button>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {backlinkTotal > 0 && (
-              <span
-                title={`${backlinkTotal} backlink${backlinkTotal === 1 ? '' : 's'}`}
-                className="inline-flex items-center gap-0.5 text-[11px] font-mono tabular-nums text-[var(--text-secondary)]"
-              >
-                <Link2 className="h-3 w-3" strokeWidth={1.75} />
-                {backlinkTotal}
-              </span>
-            )}
-            {onCreateWikiPage && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleStartCreateWiki(page.id);
-                }}
-                title={`Add sub-page under "${page.title}"`}
-                aria-label={`Add sub-page under ${page.title}`}
-                className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {hasChildren && isExpanded && (
-          <div className="divide-y divide-[var(--border-subtle)]/50 dark:divide-white/[0.04]">
-            {children.map((child) => renderWikiNode(child))}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderedWikiRoots = wikiTree.map((node) => renderWikiNode(node)).filter(Boolean);
 
   const followedConversations = conversations
     .filter((c) => !isThreadConversation(c) && followedThreadIds.has(c.id))
@@ -354,129 +165,20 @@ export function ThreadsView({
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] flex items-center gap-2">
               <BookOpen className="h-4 w-4 text-[var(--accent-primary)]" strokeWidth={1.7} />
-              Wiki
+              <span>Wiki</span>
               <span className="text-xs font-mono tabular-nums font-normal text-[var(--text-secondary)]">
                 {wikiPages.length}
               </span>
             </h2>
-            {onCreateWikiPage && (
-              <button
-                type="button"
-                onClick={() => handleStartCreateWiki(null)}
-                className="h-7 px-2.5 rounded-lg bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-[11.5px] font-semibold inline-flex items-center gap-1 hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
-                <span>New page</span>
-              </button>
-            )}
           </div>
 
-          {creatingParentId !== undefined && onCreateWikiPage && (
-            <form
-              onSubmit={handleCreateWikiSubmit}
-              className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-3 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-                <span className="truncate">
-                  {wikiParentLabel ? `Sub-page inside ${wikiParentLabel}` : 'New top-level page'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreatingParentId(undefined);
-                    setNewWikiTitle('');
-                  }}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
-                >
-                  Cancel
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  autoFocus
-                  value={newWikiTitle}
-                  onChange={(e) => setNewWikiTitle(e.target.value)}
-                  placeholder="Page title"
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={!newWikiTitle.trim()}
-                  className="h-8 px-3 rounded-lg bg-[var(--accent-primary)] text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold disabled:opacity-40 whitespace-nowrap shrink-0"
-                >
-                  Create
-                </button>
-              </div>
-            </form>
-          )}
-
-          {wikiPages.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex-1 min-w-[180px] flex items-center gap-2 px-2.5 h-8 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)]/60">
-                <Search className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
-                <input
-                  type="text"
-                  value={wikiSearch}
-                  onChange={(e) => setWikiSearch(e.target.value)}
-                  placeholder="Filter wiki pages..."
-                  className="flex-1 min-w-0 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
-                />
-                {wikiSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setWikiSearch('')}
-                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    aria-label="Clear filter"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setWikiFilter('all')}
-                  className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                    wikiFilter === 'all'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  All <span className="font-mono tabular-nums opacity-75">{wikiPages.length}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWikiFilter('linked')}
-                  className={`px-2.5 py-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                    wikiFilter === 'linked'
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  Referenced <span className="font-mono tabular-nums opacity-75">{linkedWikiCount}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {wikiPages.length === 0 ? (
-            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-8 text-center space-y-2">
-              <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-                No wiki pages yet. Start a chat note with <code className="font-mono"># Title</code>, link notes with <code className="font-mono">[[Page]]</code>, or create a page here.
-              </p>
-            </div>
-          ) : renderedWikiRoots.length === 0 ? (
-            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] p-6 text-center">
-              <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-                No wiki pages match this filter.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] dark:border-white/[0.08] divide-y divide-[var(--border-subtle)] dark:divide-white/[0.06] overflow-hidden">
-              {renderedWikiRoots}
-            </div>
-          )}
+          <NotionWikiTree
+            wikiIndex={wikiIndex}
+            activePageId={activeWikiPageId}
+            onOpenPage={onOpenWikiPage}
+            onCreatePage={onCreateWikiPage}
+            onDeletePage={onDeleteWikiPage}
+          />
         </section>
 
         {/* Followed Chats, Groups & RSS Feeds */}

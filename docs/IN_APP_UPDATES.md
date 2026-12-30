@@ -41,11 +41,6 @@ Android only allows in-place upgrades when the new APK has:
 
 `UpdateManager` verifies all three plus the SHA-256 checksum before invoking Android Package Installer.
 
-If you see **"Update APK signing certificate does not match the installed app"**:
-- Ensure all four signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) are set in GitHub Actions and never regenerated between releases. (Without them, CI signs debug APKs with a fresh ephemeral keystore every run.)
-- Note that `.github/workflows/build-apk.yml` signs both `Gvone-debug.apk` and `Gvone-release.apk` with your release keystore when those secrets are configured.
-- Because Android blocks upgrading across different certificates, uninstall the differently-signed app once and install the latest signed release APK. Future updates built with the same keystore will upgrade in place.
-
 ## `version.json` Format
 
 See `version.json.example`. Each GitHub Release must include:
