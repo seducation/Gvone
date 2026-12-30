@@ -3952,6 +3952,7 @@ export default function App() {
               }
               onOpenWikiPage={handleOpenWikiPage}
               onCreateWikiPage={handleCreateWikiPage}
+              onDeleteWikiPage={handleDeleteWikiPage}
             />
           )}
 
@@ -4250,6 +4251,7 @@ export default function App() {
                   onClose={() => setWikiOpen(false)}
                   onOpenPage={handleOpenWikiPage}
                   onCreatePage={handleCreateWikiPage}
+                  onDeletePage={handleDeleteWikiPage}
                 />
 
                 <InfoDrawer
