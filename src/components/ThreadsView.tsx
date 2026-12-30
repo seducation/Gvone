@@ -310,7 +310,7 @@ export function ThreadsView({
         <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
-              Threads &amp; Calendar
+              Wiki &amp; Calendar
             </h1>
             <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
               Schedule, events, wiki pages, pinned chats, starred messages, and shared photos in one place.
