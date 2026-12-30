@@ -3945,6 +3945,13 @@ export default function App() {
                 handleToggleDatabaseRowDone(messageId, rowId, done).catch(() => {});
               }}
               onOpenPageMessage={(msgId) => setSidePeekMessageId(msgId)}
+              wikiIndex={wikiIndex}
+              activeWikiPageId={
+                activeSidePeekWikiPage?.id ||
+                (sidePeekMessageId ? msgPageId(sidePeekMessageId) : null)
+              }
+              onOpenWikiPage={handleOpenWikiPage}
+              onCreateWikiPage={handleCreateWikiPage}
             />
           )}
 
