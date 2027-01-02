@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
-import { triggerHaptic } from '../lib/notifications';
 import {
   AlertCircle,
   Ban,
@@ -28,7 +27,6 @@ import {
   PhoneOff,
   Pin,
   Play,
-  Reply,
   RotateCcw,
   Rss,
   SmilePlus,
@@ -257,8 +255,6 @@ export function MessageBubble({
   );
   const [expanded, setExpanded] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
-  const [swipeX, setSwipeX] = useState(0);
-  const swipeTouchRef = useRef<{ x: number; y: number; locked: boolean; buzzed: boolean } | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const reactRef = useRef<HTMLDivElement>(null);
@@ -374,82 +370,15 @@ export function MessageBubble({
     window.setTimeout(() => setCopiedText(false), 1400);
   };
 
-  const canSwipeReply = !message.deleted && !message.attachment?.call?.isCall;
-
-  const handleBubbleTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (!canSwipeReply || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    // Never fight Android's left/right system back gesture
-    if (t.clientX < 28 || t.clientX > window.innerWidth - 28) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, button, a, pre, code, .overflow-x-auto')) return;
-    swipeTouchRef.current = { x: t.clientX, y: t.clientY, locked: false, buzzed: false };
-  };
-
-  const handleBubbleTouchMove = (e: TouchEvent<HTMLElement>) => {
-    const start = swipeTouchRef.current;
-    if (!start || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - start.x;
-    const dy = e.touches[0].clientY - start.y;
-    if (!start.locked) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
-        swipeTouchRef.current = null;
-        return;
-      }
-      if (dx > 12 && dx > Math.abs(dy) * 1.6) {
-        start.locked = true;
-      } else {
-        return;
-      }
-    }
-    const clamped = Math.max(0, Math.min(72, dx));
-    if (clamped >= 56 && !start.buzzed) {
-      start.buzzed = true;
-      triggerHaptic('light');
-    }
-    setSwipeX(clamped);
-  };
-
-  const handleBubbleTouchEnd = () => {
-    const start = swipeTouchRef.current;
-    swipeTouchRef.current = null;
-    if (start?.locked && swipeX >= 56) {
-      onReply(message);
-    }
-    setSwipeX(0);
-  };
-
   return (
     <article
       id={`msg-${message.id}`}
-      data-swipe-reply={canSwipeReply ? 'true' : undefined}
-      onTouchStart={handleBubbleTouchStart}
-      onTouchMove={handleBubbleTouchMove}
-      onTouchEnd={handleBubbleTouchEnd}
-      onTouchCancel={handleBubbleTouchEnd}
-      className={`group relative overflow-x-clip w-full border-b border-black/[0.06] dark:border-white/[0.08] font-['Roboto',system-ui,-apple-system,sans-serif] transition-colors ${
+      className={`group w-full border-b border-black/[0.06] dark:border-white/[0.08] font-['Roboto',system-ui,-apple-system,sans-serif] transition-colors ${
         isHighlighted ? 'message-flash' : ''
       } hover:bg-black/[0.015] dark:hover:bg-white/[0.02]`}
     >
-      {swipeX > 4 && (
-        <div
-          aria-hidden="true"
-          style={{ opacity: Math.min(1, swipeX / 52), transform: `translateY(-50%) scale(${0.7 + Math.min(0.3, swipeX / 180)})` }}
-          className={`pointer-events-none absolute left-3 top-1/2 z-0 h-8 w-8 rounded-full flex items-center justify-center transition-colors ${
-            swipeX >= 56
-              ? 'bg-[var(--accent-primary)] text-[var(--accent-primary-ink)]'
-              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-          }`}
-        >
-          <Reply className="h-4 w-4" strokeWidth={2} />
-        </div>
-      )}
       <div
-        style={{
-          transform: swipeX > 0 ? `translate3d(${swipeX}px, 0, 0)` : undefined,
-          transition: swipeX > 0 ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-        className={`relative z-10 w-full max-w-[720px] mx-auto px-4 sm:px-6 py-3.5 ${
+        className={`w-full max-w-[720px] mx-auto px-4 sm:px-6 py-3.5 ${
           isContentBlock
             ? `grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 ${
                 hasSubjectHeading ? 'items-start' : 'items-center'

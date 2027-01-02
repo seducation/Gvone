@@ -1690,6 +1690,218 @@ async function startServer() {
     }
   });
 
+  const SPACE_GENERATION_SYSTEM_PROMPT = [
+    'You are the GVONE Spaces AI App Builder.',
+    'Generate a complete, working, responsive, self-contained HTML + CSS + JavaScript mini-application.',
+    'CRITICAL SECURITY & RUNTIME RULES:',
+    '- Zero external scripts, CDNs, fonts, stylesheets, or network fetch() calls.',
+    '- Never access window.parent, window.top, document.cookie, indexedDB, Capacitor, or AndroidBridge.',
+    '- Never embed API keys or secrets.',
+    '- Persist ALL user data using the injected async storage bridge: window.gvone.storage.get(key), window.gvone.storage.set(key, value), window.gvone.storage.remove(key), window.gvone.storage.list().',
+    '- Optional toast notification: window.gvone.toast("Saved").',
+    '- Style with CSS theme variables: --bg (#0D1117), --surface (#161B22), --elevated (#1F2937), --text (#F0F6FC), --muted (#8B949E), --border (rgba(240,246,252,0.1)), --accent (#00F2FE), --accent-ink (#0D1117), --success (#10B981).',
+    '- Support both mobile (360px) and desktop viewports cleanly.',
+    '- Ship with helpful starter sample data when storage is empty.',
+    'Return ONLY a single valid JSON object with NO markdown fences:',
+    '{"name":"Short title","description":"One sentence","category":"notes|productivity|finance|study|utility|custom","specSummary":"Brief summary","files":{"manifest.json":"...","index.html":"body markup only","style.css":"...","app.js":"...","data-schema.json":"...","metadata.json":"..."}}',
+  ].join('\n');
+
+  const SPACE_EDIT_SYSTEM_PROMPT = [
+    'You are the GVONE Spaces AI Patch Editor.',
+    'Modify an existing GVONE Space mini-application based on the user request.',
+    'CRITICAL PATCH RULES:',
+    '- Preserve ALL existing features and data keys unless the user explicitly asks to remove them.',
+    '- Return ONLY the files that need changes in "patches" (complete updated file content per patched file).',
+    '- Zero external scripts, CDNs, fonts, stylesheets, or network fetch() calls.',
+    '- Never access window.parent, window.top, document.cookie, indexedDB, Capacitor, or AndroidBridge.',
+    '- Keep using window.gvone.storage and CSS variables (--bg, --surface, --elevated, --text, --muted, --border, --accent, --accent-ink, --success).',
+    'Return ONLY a single valid JSON object with NO markdown fences:',
+    '{"summary":"What changed","versionNote":"Short label","patches":{"index.html":"...","style.css":"...","app.js":"..."}}',
+  ].join('\n');
+
+  async function runSpaceModelCall(input: {
+    provider: 'gemini' | 'openai';
+    apiKey: string;
+    model?: string;
+    endpoint?: string;
+    systemPrompt: string;
+    userPrompt: string;
+  }): Promise<{ raw: string; model: string }> {
+    if (input.provider === 'gemini') {
+      const model = (input.model || 'gemini-4-neon').trim() || 'gemini-4-neon';
+      const ai = new GoogleGenAI({
+        apiKey: input.apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const interaction = await ai.interactions.create({
+        model,
+        input: input.userPrompt,
+        system_instruction: input.systemPrompt,
+        store: false,
+      });
+      let text = (interaction.output_text || '').trim();
+      if (!text && Array.isArray((interaction as any).steps)) {
+        const parts: string[] = [];
+        for (const step of (interaction as any).steps) {
+          if (step?.type === 'model_output' && Array.isArray(step.content)) {
+            for (const block of step.content) {
+              if (block?.type === 'text' && typeof block.text === 'string') parts.push(block.text);
+            }
+          }
+        }
+        text = parts.join('').trim();
+      }
+      if (!text) throw new Error('Gemini returned an empty Space response.');
+      return { raw: text.slice(0, 180_000), model };
+    }
+
+    const model = (input.model || 'gpt-4o-mini').trim() || 'gpt-4o-mini';
+    const baseRaw = (input.endpoint || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    const safeBase = isSafeExternalUrl(baseRaw);
+    if (!safeBase) {
+      throw new Error('Enter a valid public http:// or https:// API base URL.');
+    }
+    const apiUrl = safeBase.pathname.endsWith('/chat/completions')
+      ? safeBase.toString()
+      : `${safeBase.toString().replace(/\/+$/, '')}/chat/completions`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 55_000);
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${input.apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: input.systemPrompt },
+            { role: 'user', content: input.userPrompt },
+          ],
+        }),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const data: any = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const msg =
+          typeof data?.error?.message === 'string'
+            ? data.error.message
+            : `API returned HTTP ${response.status}.`;
+        throw new Error(msg);
+      }
+      const text = String(data?.choices?.[0]?.message?.content || '').trim();
+      if (!text) throw new Error('Model returned an empty Space response.');
+      return { raw: text.slice(0, 180_000), model: String(data?.model || model) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  app.post('/api/spaces/generate', async (req, res) => {
+    const provider: 'gemini' | 'openai' = req.body?.provider === 'openai' ? 'openai' : 'gemini';
+    const prompt = sanitizeText(req.body?.prompt, 4000);
+    const preferredName = sanitizeText(req.body?.preferredName, 64);
+    const model = typeof req.body?.model === 'string' ? req.body.model.trim().slice(0, 80) : undefined;
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim().slice(0, 300) : undefined;
+    const clientKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const apiKey = clientKey || (provider === 'gemini' ? (process.env.GEMINI_API_KEY || '').trim() : '');
+
+    if (!prompt) {
+      res.status(400).json({ error: 'Describe the mini-app you want GVONE AI to build.' });
+      return;
+    }
+    if (!apiKey) {
+      res.status(400).json({
+        error:
+          provider === 'openai'
+            ? 'Add your OpenAI / Omniroute API key to generate this Space.'
+            : 'Add your Gemini API key (or choose a Starter Template).',
+      });
+      return;
+    }
+
+    try {
+      const userPrompt = preferredName ? `App name: ${preferredName}\n\nRequest: ${prompt}` : prompt;
+      const out = await runSpaceModelCall({
+        provider,
+        apiKey,
+        model,
+        endpoint,
+        systemPrompt: SPACE_GENERATION_SYSTEM_PROMPT,
+        userPrompt,
+      });
+      res.json({ ok: true, raw: out.raw, model: out.model });
+    } catch (err) {
+      const rawMsg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'Space generation timed out. Try a simpler prompt.'
+            : err.message
+          : 'Could not generate Space.';
+      res.status(502).json({ error: redactSecret(rawMsg, apiKey, clientKey) });
+    }
+  });
+
+  app.post('/api/spaces/edit', async (req, res) => {
+    const provider: 'gemini' | 'openai' = req.body?.provider === 'openai' ? 'openai' : 'gemini';
+    const instruction = sanitizeText(req.body?.instruction, 3000);
+    const model = typeof req.body?.model === 'string' ? req.body.model.trim().slice(0, 80) : undefined;
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim().slice(0, 300) : undefined;
+    const clientKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const apiKey = clientKey || (provider === 'gemini' ? (process.env.GEMINI_API_KEY || '').trim() : '');
+    const files = req.body?.files && typeof req.body.files === 'object' ? req.body.files : null;
+    const dataKeys: string[] = Array.isArray(req.body?.dataKeys)
+      ? req.body.dataKeys.map((k: unknown) => sanitizeText(k, 80)).filter(Boolean).slice(0, 40)
+      : [];
+
+    if (!instruction || !files) {
+      res.status(400).json({ error: 'Edit instruction and existing Space files are required.' });
+      return;
+    }
+    if (!apiKey) {
+      res.status(400).json({
+        error:
+          provider === 'openai'
+            ? 'Add your OpenAI / Omniroute API key to modify this Space.'
+            : 'Add your Gemini API key to modify this Space with AI.',
+      });
+      return;
+    }
+
+    const userPrompt = [
+      `USER REQUEST:\n${instruction}`,
+      `EXISTING DATA KEYS (preserve compatibility):\n${dataKeys.length ? dataKeys.join(', ') : '(none yet)'}`,
+      '--- CURRENT FILES ---',
+      `[manifest.json]\n${String(files['manifest.json'] || '').slice(0, 10_000)}`,
+      `[data-schema.json]\n${String(files['data-schema.json'] || '').slice(0, 10_000)}`,
+      `[index.html]\n${String(files['index.html'] || '').slice(0, 60_000)}`,
+      `[style.css]\n${String(files['style.css'] || '').slice(0, 60_000)}`,
+      `[app.js]\n${String(files['app.js'] || '').slice(0, 80_000)}`,
+    ].join('\n\n');
+
+    try {
+      const out = await runSpaceModelCall({
+        provider,
+        apiKey,
+        model,
+        endpoint,
+        systemPrompt: SPACE_EDIT_SYSTEM_PROMPT,
+        userPrompt,
+      });
+      res.json({ ok: true, raw: out.raw, model: out.model });
+    } catch (err) {
+      const rawMsg =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'Space edit timed out. Try a smaller change.'
+            : err.message
+          : 'Could not modify Space.';
+      res.status(502).json({ error: redactSecret(rawMsg, apiKey, clientKey) });
+    }
+  });
+
   app.post('/api/uploads', (req, res) => {
     const { name, mimeType, dataBase64, duration } = req.body ?? {};
     const cleanMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
@@ -2683,6 +2895,73 @@ async function startServer() {
         store.conversations.push(conv);
         scheduleSave();
         reply('conversation:upserted', conv);
+        broadcastToParticipants(conv.participantIds, {
+          type: 'conversation:upserted',
+          payload: conv,
+        });
+        return;
+      }
+
+      if (msg.type === 'conversation:space') {
+        const title = sanitizeText(payload.title, 100) || 'GVONE Space';
+        const configJson = sanitizeText(payload.configJson, 2000);
+        if (/sk-[a-zA-Z0-9_-]{16,}|AIza[a-zA-Z0-9_-]{20,}/i.test(configJson)) {
+          reply('error', { message: 'API keys cannot be stored in Space metadata.' });
+          return;
+        }
+        const participantIdsRaw: unknown[] = Array.isArray(payload.participantIds) ? payload.participantIds : [];
+        const validSet = new Set<string>([currentUser.id]);
+        for (const id of participantIdsRaw) {
+          if (typeof id === 'string' && store.users.some((u) => u.id === id)) {
+            validSet.add(id);
+          }
+        }
+        const now = new Date().toISOString();
+        const conv: StoredConversation = {
+          id: crypto.randomUUID(),
+          type: 'group',
+          title,
+          description: configJson,
+          avatarUrl: '',
+          participantIds: Array.from(validSet),
+          directKey: 'space',
+          createdBy: currentUser.id,
+          lastMessageText: 'Space created',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          createdAt: now,
+        };
+        store.conversations.push(conv);
+        scheduleSave();
+        reply('conversation:upserted', conv);
+        broadcastToParticipants(conv.participantIds, {
+          type: 'conversation:upserted',
+          payload: conv,
+        });
+        return;
+      }
+
+      if (msg.type === 'conversation:meta') {
+        const conv = store.conversations.find((c) => c.id === payload.conversationId);
+        if (!conv || !conv.participantIds.includes(currentUser.id)) return;
+        if (typeof payload.title === 'string' && payload.title.trim()) {
+          conv.title = sanitizeText(payload.title, 100);
+        }
+        if (typeof payload.description === 'string') {
+          const desc = sanitizeText(payload.description, 2000);
+          if (!/sk-[a-zA-Z0-9_-]{16,}|AIza[a-zA-Z0-9_-]{20,}/i.test(desc)) {
+            conv.description = desc;
+          }
+        }
+        if (typeof payload.lastMessageText === 'string') {
+          conv.lastMessageText = sanitizeText(payload.lastMessageText, 160);
+          conv.lastMessageAt = new Date().toISOString();
+        }
+        scheduleSave();
         broadcastToParticipants(conv.participantIds, {
           type: 'conversation:upserted',
           payload: conv,

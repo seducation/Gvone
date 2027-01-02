@@ -153,6 +153,121 @@ export function getBotHostLabel(url?: string): string {
   }
 }
 
+export const SPACE_KEY_PREFIX = 'space';
+
+export function isSpaceConversation(conv: Pick<ChatConversation, 'directKey'>): boolean {
+  const key = (conv.directKey || '').trim().toLowerCase();
+  return key === SPACE_KEY_PREFIX || key.startsWith(`${SPACE_KEY_PREFIX}:`);
+}
+
+export function serializeSpaceConfig(config: {
+  kind: 'gvone-space';
+  spaceId: string;
+  name: string;
+  description: string;
+  category: 'notes' | 'productivity' | 'finance' | 'study' | 'utility' | 'custom';
+  version: string;
+  revision: number;
+  cloudFileId?: string;
+  cloudBundleUrl?: string;
+  provider?: 'gemini' | 'openai';
+  model?: string;
+  endpoint?: string;
+  permissions: Array<'storage'>;
+  updatedAt: string;
+}): string {
+  return JSON.stringify({
+    kind: 'gvone-space',
+    spaceId: String(config.spaceId || '').slice(0, 64),
+    name: String(config.name || 'Space').trim().slice(0, 80),
+    description: String(config.description || '').trim().slice(0, 220),
+    category: config.category || 'custom',
+    version: String(config.version || '1.0.0').slice(0, 24),
+    revision: Math.max(1, Number(config.revision) || 1),
+    cloudFileId: config.cloudFileId ? String(config.cloudFileId).slice(0, 120) : undefined,
+    cloudBundleUrl: config.cloudBundleUrl ? String(config.cloudBundleUrl).slice(0, 500) : undefined,
+    provider: config.provider === 'openai' ? 'openai' : config.provider === 'gemini' ? 'gemini' : undefined,
+    model: config.model ? String(config.model).trim().slice(0, 80) : undefined,
+    endpoint: config.endpoint ? String(config.endpoint).trim().slice(0, 300) : undefined,
+    permissions: ['storage'],
+    updatedAt: config.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function getSpaceConfig(
+  conv: Pick<ChatConversation, 'directKey' | 'description' | 'title' | 'id' | 'createdAt'>
+): {
+  kind: 'gvone-space';
+  spaceId: string;
+  name: string;
+  description: string;
+  category: 'notes' | 'productivity' | 'finance' | 'study' | 'utility' | 'custom';
+  version: string;
+  revision: number;
+  cloudFileId?: string;
+  cloudBundleUrl?: string;
+  provider?: 'gemini' | 'openai';
+  model?: string;
+  endpoint?: string;
+  permissions: Array<'storage'>;
+  updatedAt: string;
+} | null {
+  if (!isSpaceConversation(conv)) return null;
+  const raw = (conv.description || '').trim();
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      const validCats = new Set(['notes', 'productivity', 'finance', 'study', 'utility', 'custom']);
+      return {
+        kind: 'gvone-space',
+        spaceId: typeof parsed.spaceId === 'string' && parsed.spaceId.trim() ? parsed.spaceId.trim() : `space_${conv.id.slice(0, 12)}`,
+        name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : conv.title || 'Space',
+        description: typeof parsed.description === 'string' ? parsed.description.trim() : '',
+        category: validCats.has(parsed.category) ? parsed.category : 'custom',
+        version: typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : '1.0.0',
+        revision: Math.max(1, Number(parsed.revision) || 1),
+        cloudFileId: typeof parsed.cloudFileId === 'string' && parsed.cloudFileId.trim() ? parsed.cloudFileId.trim() : undefined,
+        cloudBundleUrl: typeof parsed.cloudBundleUrl === 'string' && parsed.cloudBundleUrl.trim() ? parsed.cloudBundleUrl.trim() : undefined,
+        provider: parsed.provider === 'openai' ? 'openai' : parsed.provider === 'gemini' ? 'gemini' : undefined,
+        model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : undefined,
+        endpoint: typeof parsed.endpoint === 'string' && parsed.endpoint.trim() ? parsed.endpoint.trim() : undefined,
+        permissions: ['storage'],
+        updatedAt: typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim() ? parsed.updatedAt.trim() : conv.createdAt,
+      };
+    } catch {
+      // Fallback below
+    }
+  }
+  return {
+    kind: 'gvone-space',
+    spaceId: `space_${conv.id.slice(0, 12)}`,
+    name: conv.title || 'Space',
+    description: '',
+    category: 'custom',
+    version: '1.0.0',
+    revision: 1,
+    permissions: ['storage'],
+    updatedAt: conv.createdAt,
+  };
+}
+
+export function getSpaceCategoryLabel(category?: string): string {
+  switch (category) {
+    case 'notes':
+      return 'Notes';
+    case 'productivity':
+      return 'Productivity';
+    case 'finance':
+      return 'Finance';
+    case 'study':
+      return 'Study';
+    case 'utility':
+      return 'Utility';
+    default:
+      return 'Mini app';
+  }
+}
+
 export function loadAppwriteConfig(): AppwriteConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);

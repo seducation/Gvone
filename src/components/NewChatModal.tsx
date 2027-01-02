@@ -6,10 +6,12 @@ import {
   ClipboardPaste,
   Eye,
   EyeOff,
+  Layers,
   Loader2,
   Rss,
   Search,
   ShieldCheck,
+  Sparkles,
   Users,
   Wrench,
   X,
@@ -22,6 +24,9 @@ import {
 import { fetchMcpTools } from '../lib/botClient';
 import { cleanApiKey, normalizeFeedUrl, readClipboardText } from '../lib/clipboard';
 import { fetchRssFeed } from '../lib/rssClient';
+import { loadSpaceAiKey, saveSpaceAiKey } from '../lib/spaces/generator';
+import { SPACE_STARTER_TEMPLATES, type SpaceStarterTemplate } from '../lib/spaces/templates';
+import type { SpaceProvider } from '../lib/spaces/types';
 import type { BotConversationConfig, BotProvider, ChatUser, McpToolSummary } from '../types/chat';
 import { Avatar } from './Avatar';
 
@@ -34,33 +39,69 @@ export interface CreateBotInput {
   mcpRouterApiKey?: string;
 }
 
+export interface CreateSpaceInput {
+  mode: 'ai' | 'template';
+  name?: string;
+  prompt?: string;
+  provider?: SpaceProvider;
+  model?: string;
+  endpoint?: string;
+  apiKey?: string;
+  rememberOnDevice?: boolean;
+  templateId?: string;
+  participantIds: string[];
+}
+
 interface NewChatModalProps {
   open: boolean;
   currentUserId: string;
   profiles: ChatUser[];
+  initialTab?: 'direct' | 'group' | 'rss' | 'bot' | 'space';
   onClose: () => void;
   onStartDirect: (userId: string) => Promise<void>;
   onCreateGroup: (title: string, description: string, participantIds: string[]) => Promise<void>;
   onCreateRss?: (title: string, feedUrl: string, participantIds: string[], prefetchedItems?: { guid: string; title: string; link: string; summary: string; imageUrl?: string; pubDate?: string }[]) => Promise<void>;
   onCreateBot?: (input: CreateBotInput) => Promise<void>;
+  onCreateSpace?: (input: CreateSpaceInput) => Promise<void>;
 }
+
+const SPACE_PROMPT_EXAMPLES = [
+  'Create a personal notes app with folders, tags, and search.',
+  'Build a daily habit tracker with streaks and weekly progress.',
+  'Create an expense tracker with categories and monthly totals.',
+  'Build a study flashcard deck with flip animations and quiz score.',
+];
 
 export function NewChatModal({
   open,
   currentUserId,
   profiles,
+  initialTab,
   onClose,
   onStartDirect,
   onCreateGroup,
   onCreateRss,
   onCreateBot,
+  onCreateSpace,
 }: NewChatModalProps) {
-  const [tab, setTab] = useState<'direct' | 'group' | 'rss' | 'bot'>('direct');
+  const [tab, setTab] = useState<'direct' | 'group' | 'rss' | 'bot' | 'space'>('direct');
   const [query, setQuery] = useState('');
   const [groupTitle, setGroupTitle] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
   const [rssUrl, setRssUrl] = useState('');
   const [rssTitle, setRssTitle] = useState('');
+
+  // Space Creator state
+  const [spaceMode, setSpaceMode] = useState<'ai' | 'template'>('ai');
+  const [spaceName, setSpaceName] = useState('');
+  const [spacePrompt, setSpacePrompt] = useState('');
+  const [spaceProvider, setSpaceProvider] = useState<SpaceProvider>('gemini');
+  const [spaceModel, setSpaceModel] = useState('gemini-helium');
+  const [spaceEndpoint, setSpaceEndpoint] = useState('');
+  const [spaceApiKey, setSpaceApiKey] = useState(() => loadSpaceAiKey());
+  const [showSpaceKey, setShowSpaceKey] = useState(false);
+  const [rememberSpaceKey, setRememberSpaceKey] = useState(true);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(SPACE_STARTER_TEMPLATES[0]?.id || '');
 
   // AI Bot state
   const [botProvider, setBotProvider] = useState<BotProvider>('gemini');
@@ -209,6 +250,16 @@ export function NewChatModal({
       window.clearInterval(pollId);
     };
   }, [open, tab, botProvider]);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+      setError(null);
+    }
+    if (open) {
+      setSpaceApiKey(loadSpaceAiKey());
+    }
+  }, [open, initialTab]);
 
   if (!open) return null;
 
@@ -469,6 +520,80 @@ export function NewChatModal({
     }
   };
 
+  const handleSpaceSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!onCreateSpace) return;
+    setError(null);
+
+    if (spaceMode === 'template') {
+      const tpl: SpaceStarterTemplate | undefined = SPACE_STARTER_TEMPLATES.find(
+        (t) => t.id === selectedTemplateId
+      );
+      if (!tpl) {
+        setError('Pick a starter template.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await onCreateSpace({
+          mode: 'template',
+          name: spaceName.trim() || tpl.name,
+          templateId: tpl.id,
+          participantIds: selectedIds,
+        });
+        setSpaceName('');
+        setSpacePrompt('');
+        setSelectedIds([]);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not create Space.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    const trimmedPrompt = spacePrompt.trim();
+    if (!trimmedPrompt) {
+      setError('Describe the mini-app you want GVONE AI to build.');
+      return;
+    }
+    const cleanedKey = cleanApiKey(spaceApiKey);
+    const trimmedEndpoint = normalizeFeedUrl(spaceEndpoint);
+    if (spaceProvider === 'openai' && trimmedEndpoint && !/^https?:\/\/.+/i.test(trimmedEndpoint)) {
+      setError('Custom base URL must start with http:// or https://.');
+      return;
+    }
+    if (spaceProvider === 'openai' && !cleanedKey) {
+      setError('Enter your OpenAI / Omniroute API key (saved only on this device).');
+      return;
+    }
+
+    saveSpaceAiKey(cleanedKey, rememberSpaceKey);
+    setSubmitting(true);
+    try {
+      await onCreateSpace({
+        mode: 'ai',
+        name: spaceName.trim() || undefined,
+        prompt: trimmedPrompt,
+        provider: spaceProvider,
+        model: spaceModel || (spaceProvider === 'gemini' ? 'gemini-helium' : 'gpt-4o-mini'),
+        endpoint: spaceProvider === 'openai' && trimmedEndpoint ? trimmedEndpoint : undefined,
+        apiKey: cleanedKey || undefined,
+        rememberOnDevice: rememberSpaceKey,
+        participantIds: selectedIds,
+      });
+      setSpaceName('');
+      setSpacePrompt('');
+      setSelectedIds([]);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate Space.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/65 backdrop-blur-[2px] px-3 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:py-4 overflow-y-auto"
@@ -564,6 +689,23 @@ export function NewChatModal({
             >
               <Bot className="h-3.5 w-3.5" />
               AI Bot
+            </button>
+          )}
+          {onCreateSpace && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab('space');
+                setError(null);
+              }}
+              className={`pb-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                tab === 'space'
+                  ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Space
             </button>
           )}
         </div>
@@ -966,6 +1108,201 @@ export function NewChatModal({
           </form>
         )}
 
+        {tab === 'space' && onCreateSpace && (
+          <form
+            id="new-chat-space-form"
+            onSubmit={handleSpaceSubmit}
+            noValidate
+            className="p-4 sm:p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0"
+          >
+            {/* Mode Switch: AI Prompt vs Starter Template */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-elevated)] dark:bg-[var(--bg-canvas)] border border-[var(--border-subtle)]/70 dark:border-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => {
+                  setSpaceMode('ai');
+                  setError(null);
+                }}
+                className={`h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
+                  spaceMode === 'ai'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-sm ring-1 ring-[var(--accent-primary)]/25'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                AI Prompt
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSpaceMode('template');
+                  setError(null);
+                }}
+                className={`h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
+                  spaceMode === 'template'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent-primary)] shadow-sm ring-1 ring-[var(--accent-primary)]/25'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Starter Template
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                <Layers className="h-5 w-5" />
+              </div>
+              <input
+                type="text"
+                value={spaceName}
+                onChange={(e) => setSpaceName(e.target.value)}
+                placeholder="Optional app name (e.g. Daily Planner)"
+                className="flex-1 px-3 py-2 text-sm rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent-primary)]/40"
+              />
+            </div>
+
+            {spaceMode === 'ai' ? (
+              <div className="space-y-3">
+                <textarea
+                  value={spacePrompt}
+                  onChange={(e) => {
+                    setSpacePrompt(e.target.value);
+                    setError(null);
+                  }}
+                  rows={3}
+                  placeholder="Describe the mini-app you want GVONE AI to generate..."
+                  className="w-full px-3 py-2.5 text-xs rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-primary)]/15 resize-none leading-relaxed"
+                />
+
+                <div className="flex flex-wrap gap-1.5">
+                  {SPACE_PROMPT_EXAMPLES.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() => {
+                        setSpacePrompt(example);
+                        setError(null);
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] transition-colors text-left"
+                    >
+                      {example.length > 36 ? `${example.slice(0, 36)}…` : example}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={spaceProvider}
+                    onChange={(e) => {
+                      const next = e.target.value as SpaceProvider;
+                      setSpaceProvider(next);
+                      setSpaceModel(next === 'gemini' ? 'gemini-helium' : 'gpt-4o-mini');
+                      setError(null);
+                    }}
+                    className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)] outline-none"
+                  >
+                    <option value="gemini">Gemini</option>
+                    <option value="openai">OpenAI / Omniroute</option>
+                  </select>
+                  <select
+                    value={spaceModel}
+                    onChange={(e) => setSpaceModel(e.target.value)}
+                    className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)] outline-none"
+                  >
+                    {(spaceProvider === 'gemini' ? GEMINI_MODEL_OPTIONS : OPENAI_MODEL_OPTIONS).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {spaceProvider === 'openai' && (
+                  <input
+                    type="url"
+                    value={spaceEndpoint}
+                    onChange={(e) => setSpaceEndpoint(e.target.value)}
+                    placeholder="Optional base URL (e.g. https://api.openai.com/v1)"
+                    className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)] outline-none font-mono"
+                  />
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-2 py-1 focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/15">
+                    <input
+                      type={showSpaceKey ? 'text' : 'password'}
+                      value={spaceApiKey}
+                      onChange={(e) => setSpaceApiKey(e.target.value)}
+                      autoComplete="off"
+                      placeholder={
+                        spaceProvider === 'gemini'
+                          ? 'Optional Gemini API key (uses server key if configured)'
+                          : 'OpenAI / Omniroute API key (sk-...)'
+                      }
+                      className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSpaceKey((v) => !v)}
+                      aria-label={showSpaceKey ? 'Hide key' : 'Show key'}
+                      className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      {showSpaceKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
+                      Device-only key, never stored in Appwrite or generated apps
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={rememberSpaceKey}
+                        onChange={(e) => setRememberSpaceKey(e.target.checked)}
+                        className="rounded accent-[#0284C7] dark:accent-[#00F2FE]"
+                      />
+                      <span>Remember</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {SPACE_STARTER_TEMPLATES.map((tpl) => {
+                  const selected = selectedTemplateId === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTemplateId(tpl.id);
+                        setError(null);
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        selected
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]/55 ring-1 ring-[var(--accent-primary)]/25'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {tpl.name}
+                        </span>
+                        {selected && <Check className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0" />}
+                      </div>
+                      <p className="mt-1 text-[11px] text-[var(--text-secondary)] line-clamp-2 leading-snug">
+                        {tpl.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </form>
+        )}
+
         <div className="px-5 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08] shrink-0">
           <div className="relative">
             <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-[var(--text-secondary)]" />
@@ -1141,6 +1478,47 @@ export function NewChatModal({
                 <Check className="h-3.5 w-3.5" />
               ) : null}
               <span>{submitting ? 'Creating...' : 'Create AI bot'}</span>
+            </button>
+          </div>
+        )}
+
+        {tab === 'space' && onCreateSpace && (
+          <div className="shrink-0 px-5 py-3 border-t border-[var(--border-subtle)] dark:border-white/[0.08] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
+              {spaceMode === 'template'
+                ? 'Instant offline starter'
+                : selectedIds.length === 0
+                  ? 'Solo mini-app space'
+                  : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
+            </span>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => {
+                void handleSpaceSubmit();
+              }}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                spaceMode === 'ai' && !spacePrompt.trim()
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                  : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/35'
+              } disabled:opacity-60`}
+            >
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : spaceMode === 'template' ? (
+                <Layers className="h-3.5 w-3.5" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {submitting
+                  ? spaceMode === 'ai'
+                    ? 'Generating...'
+                    : 'Creating...'
+                  : spaceMode === 'ai'
+                    ? 'Generate Space'
+                    : 'Create Space'}
+              </span>
             </button>
           </div>
         )}

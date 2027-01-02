@@ -18,7 +18,9 @@ import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
 import { CalendarEventModal } from './components/CalendarEventModal';
 import { DatabaseComposerModal } from './components/DatabaseComposerModal';
-import { NewChatModal, type CreateBotInput } from './components/NewChatModal';
+import { NewChatModal, type CreateBotInput, type CreateSpaceInput } from './components/NewChatModal';
+import { SpacesHome } from './components/SpacesHome';
+import { SpaceWorkspace } from './components/SpaceWorkspace';
 import { toggleChecklistLine } from './components/NotionBlockRenderer';
 import { NotionSidePeekDrawer } from './components/NotionSidePeekDrawer';
 import { NotificationAlertStack, type MessageAlertItem } from './components/NotificationAlert';
@@ -58,13 +60,16 @@ import {
   getBotConfig,
   getConversationDisplay,
   getRssFeedUrl,
+  getSpaceConfig,
   getThreadParentId,
   isAppwriteConfigured,
   isBotConversation,
   isRssConversation,
+  isSpaceConversation,
   loadAppwriteConfig,
   makeThreadDirectKey,
   serializeBotConfig,
+  serializeSpaceConfig,
 } from './lib/appwriteConfig';
 import {
   applyThemeToDocument,
@@ -87,7 +92,6 @@ import {
 import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
 import {
-  clearConversationNotifications,
   ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
   getNotificationPermission,
@@ -142,12 +146,31 @@ import {
   removeSavedProfile,
   type SavedProfileEntry,
 } from './lib/savedProfiles';
+import {
+  applyCloudVersionForConflict,
+  buildConversationConfigFromSpace,
+  buildSpaceBundlePayload,
+  flushPendingSpaceSyncs,
+  reconcileCloudSpaceConversation,
+  syncSpaceToCloud,
+} from './lib/spaces/cloudSync';
+import { generateSpaceWithAi } from './lib/spaces/generator';
+import { sanitizeManifest, validateSpaceFiles } from './lib/spaces/security';
+import {
+  deleteSpaceLocal,
+  listSpacesLocal,
+  saveSpaceLocal,
+  saveSpaceVersion,
+} from './lib/spaces/storage';
+import { SPACE_STARTER_TEMPLATES, type SpaceStarterTemplate } from './lib/spaces/templates';
+import type { SpaceRecord } from './lib/spaces/types';
 import type {
   AppwriteConfig,
   CalendarEvent,
   CallSignalSummary,
   CallType,
   ChatConversation,
+  ChatFilterTab,
   ChatMessage,
   ChatUser,
   McpToolSummary,
@@ -186,6 +209,13 @@ export default function App() {
 
   const [setupOpen, setSetupOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newChatInitialTab, setNewChatInitialTab] = useState<
+    'direct' | 'group' | 'rss' | 'bot' | 'space' | undefined
+  >(undefined);
+  const [sidebarFilter, setSidebarFilter] = useState<ChatFilterTab>('all');
+  const [showSpacesHomeMobile, setShowSpacesHomeMobile] = useState(false);
+  const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
+  const [hydratingSpaceId, setHydratingSpaceId] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [threadsOpen, setThreadsOpen] = useState(false);
   const [followedThreadIds, setFollowedThreadIds] = useState<string[]>([]);
@@ -309,7 +339,11 @@ export default function App() {
   const flushingOutboxRef = useRef(false);
   const liveSessionVerifiedRef = useRef(false);
   const scopeKeyRef = useRef(scopeKey);
+  const spacesRef = useRef<SpaceRecord[]>([]);
+  const reconciledSpaceRevsRef = useRef<Map<string, string>>(new Map());
   const handleTriggerBotReplyRef = useRef<((conv: ChatConversation, text: string) => Promise<void>) | null>(null);
+
+  spacesRef.current = spaces;
 
   activeConvRef.current = activeConversationId;
   activeTabRef.current = activeTab;
@@ -496,7 +530,13 @@ export default function App() {
           sentCount += 1;
 
           const convObj = conversationsRef.current.find((c) => c.id === item.conversationId);
-          if (mode === 'appwrite' && convObj && !isBotConversation(convObj) && !isRssConversation(convObj)) {
+          if (
+            mode === 'appwrite' &&
+            convObj &&
+            !isBotConversation(convObj) &&
+            !isRssConversation(convObj) &&
+            !isSpaceConversation(convObj)
+          ) {
             const recipients = convObj.participantIds.filter(
               (pid) => pid !== me.id && !convObj.mutedBy.includes(pid)
             );
@@ -690,7 +730,6 @@ export default function App() {
       },
       onMarkRead: (conversationId) => {
         adapterRef.current?.markConversationRead(conversationId).catch(() => {});
-        clearConversationNotifications(conversationId).catch(() => {});
       },
       onCallAction: (action, conversationId, callId, callType) => {
         if (conversationId) {
@@ -728,7 +767,6 @@ export default function App() {
 
       if (data.type === 'GVONE_MARK_READ' && data.conversationId) {
         adapterRef.current?.markConversationRead(data.conversationId).catch(() => {});
-        clearConversationNotifications(data.conversationId).catch(() => {});
         return;
       }
 
@@ -1191,7 +1229,6 @@ export default function App() {
           const myId = currentUserRef.current?.id;
           if (activeId === msg.conversationId && myId && msg.senderId !== myId) {
             adapter.markConversationRead(msg.conversationId).catch(() => {});
-            clearConversationNotifications(msg.conversationId).catch(() => {});
           }
 
           // Trigger real-time chat message alert for new incoming messages
@@ -1234,7 +1271,7 @@ export default function App() {
                   triggerNotificationVibration(prefs.vibration);
                 }
 
-                if (!isViewingThisChat && prefs.headsUp && !inQuietHours) {
+                if (!isViewingThisChat && (!inQuietHours || prefs.headsUp)) {
                   pushChatAlert({
                     id: `msg_${msg.id}`,
                     conversationId: msg.conversationId,
@@ -1451,7 +1488,6 @@ export default function App() {
     if (hasUnread) {
       adapterRef.current.markConversationRead(activeConversationId).catch(() => {});
     }
-    clearConversationNotifications(activeConversationId).catch(() => {});
   }, [activeConversationId, currentUser, messages]);
 
   const expireViewedInConversation = useCallback((convId: string) => {
@@ -1608,7 +1644,7 @@ export default function App() {
   const handleStartCall = useCallback(
     (conv: ChatConversation | null, callType: CallType) => {
       if (!conv || !currentUser) return;
-      if (isRssConversation(conv) || isBotConversation(conv)) return;
+      if (isRssConversation(conv) || isBotConversation(conv) || isSpaceConversation(conv)) return;
       const display = getConversationDisplay(conv, currentUser.id, profilesMap);
       const targets = conv.participantIds
         .filter((pid) => pid !== currentUser.id)
@@ -1654,6 +1690,81 @@ export default function App() {
     () => conversations.find((c) => c.id === activeConversationId) || null,
     [conversations, activeConversationId]
   );
+
+  const activeSpace = useMemo(() => {
+    if (!activeConversationId) return null;
+    return spaces.find((s) => s.id === activeConversationId) || null;
+  }, [spaces, activeConversationId]);
+
+  // Load local-first GVONE Spaces from IndexedDB on boot
+  useEffect(() => {
+    let active = true;
+    listSpacesLocal()
+      .then((list) => {
+        if (active && list.length > 0) setSpaces(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Reconcile cloud Space conversations into local IndexedDB without overwriting local conflicts
+  useEffect(() => {
+    if (!currentUser) return;
+    const spaceConvs = conversations.filter((c) => isSpaceConversation(c));
+    if (spaceConvs.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      let changed = false;
+      const nextMap = new Map(spacesRef.current.map((s) => [s.id, s]));
+
+      for (const conv of spaceConvs) {
+        const cfg = getSpaceConfig(conv);
+        if (!cfg) continue;
+        const stamp = `${cfg.revision}:${cfg.cloudFileId || ''}:${cfg.updatedAt || ''}`;
+        const local = nextMap.get(conv.id) || null;
+        if (local && reconciledSpaceRevsRef.current.get(conv.id) === stamp) {
+          continue;
+        }
+        reconciledSpaceRevsRef.current.set(conv.id, stamp);
+        if (!local) setHydratingSpaceId(conv.id);
+        try {
+          const reconciled = await reconcileCloudSpaceConversation(conv, local, adapterRef.current);
+          if (reconciled) {
+            nextMap.set(conv.id, reconciled);
+            changed = true;
+          }
+        } finally {
+          if (!cancelled) {
+            setHydratingSpaceId((cur) => (cur === conv.id ? null : cur));
+          }
+        }
+      }
+
+      if (!cancelled && changed) {
+        setSpaces(
+          Array.from(nextMap.values()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+      }
+    })().catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversations, currentUser, mode]);
+
+  // Flush queued Space cloud syncs when connectivity returns
+  useEffect(() => {
+    if (!connected || mode !== 'appwrite' || !currentUser) return;
+    if (spacesRef.current.length === 0) return;
+    flushPendingSpaceSyncs(spacesRef.current, adapterRef.current)
+      .then((updated) => {
+        setSpaces(updated);
+      })
+      .catch(() => {});
+  }, [connected, mode, currentUser]);
 
   const activeThreadParent = useMemo(() => {
     if (!activeConversation) return null;
@@ -2086,7 +2197,13 @@ export default function App() {
   );
 
   const activePeerPosts = useMemo(() => {
-    if (!activeConversation || !currentUser || isRssConversation(activeConversation)) return [];
+    if (
+      !activeConversation ||
+      !currentUser ||
+      isRssConversation(activeConversation) ||
+      isSpaceConversation(activeConversation)
+    )
+      return [];
     if (activeConversation.type === 'group') {
       const memberSet = new Set(activeConversation.participantIds);
       return profilePosts
@@ -2718,6 +2835,358 @@ export default function App() {
     }
   };
 
+  const openNewSpaceModal = useCallback(() => {
+    setNewChatInitialTab('space');
+    setNewChatOpen(true);
+  }, []);
+
+  const handleSpaceChange = useCallback(
+    async (updated: SpaceRecord, options?: { syncCloud?: boolean }) => {
+      await saveSpaceLocal(updated);
+      setSpaces((prev) => {
+        const exists = prev.some((s) => s.id === updated.id);
+        const next = exists
+          ? prev.map((s) => (s.id === updated.id ? updated : s))
+          : [updated, ...prev];
+        return next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      });
+
+      if (options?.syncCloud && adapterRef.current) {
+        const synced = await syncSpaceToCloud(updated, adapterRef.current);
+        setSpaces((prev) =>
+          prev
+            .map((s) => (s.id === synced.id ? synced : s))
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        );
+        if (synced.syncState === 'synced') {
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === synced.id
+                ? {
+                    ...c,
+                    title: synced.name,
+                    description: serializeSpaceConfig(buildConversationConfigFromSpace(synced)),
+                    lastMessageText: `Space v${synced.version} synced`,
+                    lastMessageAt: synced.updatedAt,
+                  }
+                : c
+            )
+          );
+          showToast(`Space v${synced.version} synced to Appwrite.`);
+        } else if (synced.syncState === 'pending') {
+          showToast('Saved locally. Cloud sync queued for when you are back online.');
+        } else {
+          showToast('Saved locally in this browser.');
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const createAndStoreSpace = useCallback(
+    async (params: {
+      spaceId: string;
+      name: string;
+      description: string;
+      category: SpaceRecord['category'];
+      files: SpaceRecord['files'];
+      provider?: SpaceRecord['provider'];
+      model?: string;
+      endpoint?: string;
+      participantIds: string[];
+      prompt?: string;
+      note: string;
+    }) => {
+      const adapter = adapterRef.current;
+      const me = currentUserRef.current;
+      if (!adapter || !me) throw new Error('Sign in before creating a Space.');
+
+      const check = validateSpaceFiles(params.files, params.spaceId, params.name);
+      if (!check.valid || !check.sanitizedManifest) {
+        throw new Error(check.errors[0] || 'Space files failed validation.');
+      }
+
+      const now = new Date().toISOString();
+      const baseConfig = {
+        kind: 'gvone-space' as const,
+        spaceId: params.spaceId,
+        name: check.sanitizedManifest.name,
+        description: params.description,
+        category: params.category,
+        version: '1.0.0',
+        revision: 1,
+        provider: params.provider,
+        model: params.model,
+        endpoint: params.endpoint,
+        permissions: check.sanitizedManifest.permissions,
+        updatedAt: now,
+      };
+      const configJson = serializeSpaceConfig(baseConfig);
+
+      const conv = adapter.createSpaceConversation
+        ? await adapter.createSpaceConversation(
+            check.sanitizedManifest.name,
+            configJson,
+            params.participantIds
+          )
+        : await adapter.createGroupConversation(
+            check.sanitizedManifest.name,
+            configJson,
+            params.participantIds
+          );
+
+      const record: SpaceRecord = {
+        id: conv.id,
+        spaceId: params.spaceId,
+        name: check.sanitizedManifest.name,
+        description: params.description,
+        category: params.category,
+        version: '1.0.0',
+        revision: 1,
+        cloudRevision: 0,
+        syncState: adapter.mode === 'appwrite' ? 'pending' : 'local',
+        provider: params.provider,
+        model: params.model,
+        endpoint: params.endpoint,
+        files: {
+          ...params.files,
+          'manifest.json': JSON.stringify(check.sanitizedManifest, null, 2),
+        },
+        manifest: check.sanitizedManifest,
+        createdBy: me.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await saveSpaceLocal(record);
+      await saveSpaceVersion({
+        spaceId: record.spaceId,
+        version: '1.0.0',
+        revision: 1,
+        note: params.note,
+        prompt: params.prompt,
+        changedFiles: [
+          'manifest.json',
+          'index.html',
+          'style.css',
+          'app.js',
+          'data-schema.json',
+          'metadata.json',
+        ],
+        files: record.files,
+        createdAt: now,
+      });
+
+      setSpaces((prev) =>
+        [record, ...prev.filter((s) => s.id !== record.id)].sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt)
+        )
+      );
+      setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+      setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
+      setShowSpacesHomeMobile(false);
+      setActiveConversationId(conv.id);
+      setInfoOpen(false);
+      setThreadsOpen(false);
+      setActiveTab('chat');
+      showToast(`Space "${record.name}" created.`);
+
+      // Sync full bundle to Appwrite Storage in background
+      if (adapter.mode === 'appwrite') {
+        syncSpaceToCloud(record, adapter)
+          .then((synced) => {
+            setSpaces((prev) => prev.map((s) => (s.id === synced.id ? synced : s)));
+            if (synced.syncState === 'synced') {
+              setConversations((prev) =>
+                prev.map((c) =>
+                  c.id === synced.id
+                    ? {
+                        ...c,
+                        description: serializeSpaceConfig(
+                          buildConversationConfigFromSpace(synced)
+                        ),
+                      }
+                    : c
+                )
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [showToast]
+  );
+
+  const handleCreateSpace = useCallback(
+    async (input: CreateSpaceInput) => {
+      const spaceId = `spc_${generateClientId().slice(0, 14)}`;
+      if (input.mode === 'template') {
+        const tpl = SPACE_STARTER_TEMPLATES.find((t) => t.id === input.templateId);
+        if (!tpl) throw new Error('Selected template was not found.');
+        const files = tpl.buildFiles(spaceId, input.name);
+        await createAndStoreSpace({
+          spaceId,
+          name: input.name?.trim() || tpl.name,
+          description: tpl.description,
+          category: tpl.category,
+          files,
+          participantIds: input.participantIds,
+          note: `Created from ${tpl.name} starter template`,
+        });
+        return;
+      }
+
+      const generated = await generateSpaceWithAi({
+        prompt: input.prompt || '',
+        spaceId,
+        preferredName: input.name,
+        provider: input.provider || 'gemini',
+        apiKey: input.apiKey,
+        model: input.model,
+        endpoint: input.endpoint,
+      });
+      await createAndStoreSpace({
+        spaceId,
+        name: generated.name,
+        description: generated.description,
+        category: generated.category,
+        files: generated.files,
+        provider: input.provider || 'gemini',
+        model: generated.model || input.model,
+        endpoint: input.endpoint,
+        participantIds: input.participantIds,
+        prompt: input.prompt,
+        note: `AI generated: ${generated.specSummary.slice(0, 120)}`,
+      });
+    },
+    [createAndStoreSpace]
+  );
+
+  const handleQuickCreateTemplate = useCallback(
+    async (template: SpaceStarterTemplate) => {
+      const spaceId = `spc_${generateClientId().slice(0, 14)}`;
+      const files = template.buildFiles(spaceId, template.name);
+      await createAndStoreSpace({
+        spaceId,
+        name: template.name,
+        description: template.description,
+        category: template.category,
+        files,
+        participantIds: [],
+        note: `Created from ${template.name} starter template`,
+      });
+    },
+    [createAndStoreSpace]
+  );
+
+  const handleResolveConflictUseCloud = useCallback(
+    async (space: SpaceRecord) => {
+      const resolved = await applyCloudVersionForConflict(space, adapterRef.current);
+      setSpaces((prev) => prev.map((s) => (s.id === resolved.id ? resolved : s)));
+      showToast(`Loaded cloud version v${resolved.version}.`);
+    },
+    [showToast]
+  );
+
+  const handleRenameSpace = useCallback(
+    async (spaceIdOrId: string, newName: string) => {
+      const trimmed = newName.trim().slice(0, 64);
+      if (!trimmed) return;
+      const target = spacesRef.current.find(
+        (s) => s.id === spaceIdOrId || s.spaceId === spaceIdOrId
+      );
+      if (!target) return;
+      const nextManifest = sanitizeManifest(
+        { ...target.manifest, name: trimmed },
+        target.spaceId,
+        trimmed
+      );
+      const updated: SpaceRecord = {
+        ...target,
+        name: trimmed,
+        revision: target.revision + 1,
+        syncState: adapterRef.current?.mode === 'appwrite' ? 'pending' : 'local',
+        manifest: nextManifest,
+        files: {
+          ...target.files,
+          'manifest.json': JSON.stringify(nextManifest, null, 2),
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      await handleSpaceChange(updated, { syncCloud: true });
+      if (adapterRef.current?.updateConversationMeta) {
+        adapterRef.current
+          .updateConversationMeta(updated.id, {
+            title: trimmed,
+            description: serializeSpaceConfig(buildConversationConfigFromSpace(updated)),
+          })
+          .catch(() => {});
+      }
+      setConversations((prev) =>
+        prev.map((c) => (c.id === updated.id ? { ...c, title: trimmed } : c))
+      );
+      showToast(`Renamed to "${trimmed}".`);
+    },
+    [handleSpaceChange, showToast]
+  );
+
+  const handleDeleteSpace = useCallback(
+    async (spaceIdOrId: string) => {
+      const target = spacesRef.current.find(
+        (s) => s.id === spaceIdOrId || s.spaceId === spaceIdOrId
+      );
+      const targetId = target?.id || spaceIdOrId;
+      await deleteSpaceLocal(targetId);
+      setSpaces((prev) => prev.filter((s) => s.id !== targetId && s.spaceId !== spaceIdOrId));
+      setConversations((prev) => prev.filter((c) => c.id !== targetId));
+      if (activeConvRef.current === targetId) {
+        setActiveConversationId(null);
+      }
+      adapterRef.current?.toggleConversationPref(targetId, 'archivedBy', true).catch(() => {});
+      showToast('Space deleted from this device.');
+    },
+    [showToast]
+  );
+
+  const handleExportSpace = useCallback(
+    async (spaceIdOrId: string) => {
+      const target = spacesRef.current.find(
+        (s) => s.id === spaceIdOrId || s.spaceId === spaceIdOrId
+      );
+      if (!target) return;
+      const payload = await buildSpaceBundlePayload(target);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${target.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'space'}-v${target.version}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Exported "${target.name}".`);
+    },
+    [showToast]
+  );
+
+  const handleSyncAllSpaces = useCallback(async () => {
+    const adapter = adapterRef.current;
+    if (!adapter || adapter.mode !== 'appwrite') {
+      showToast('Connect Appwrite to sync Spaces to the cloud.');
+      return;
+    }
+    const nextList: SpaceRecord[] = [];
+    for (const s of spacesRef.current) {
+      if (s.syncState === 'conflict') {
+        nextList.push(s);
+      } else {
+        nextList.push(await syncSpaceToCloud(s, adapter));
+      }
+    }
+    setSpaces(nextList.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+    showToast('Spaces sync complete.');
+  }, [showToast]);
+
   const handleTriggerBotReply = useCallback(
     async (conv: ChatConversation, userPrompt: string) => {
       const adapter = adapterRef.current;
@@ -3161,7 +3630,13 @@ export default function App() {
           m.id === clientId ? { ...confirmed, pending: false, queued: false, failed: false } : m
         )
       );
-      if (mode === 'appwrite' && activeConvObj && !isBotChat && !isRssConversation(activeConvObj)) {
+      if (
+        mode === 'appwrite' &&
+        activeConvObj &&
+        !isBotChat &&
+        !isRssConversation(activeConvObj) &&
+        !isSpaceConversation(activeConvObj)
+      ) {
         const recipients = activeConvObj.participantIds.filter(
           (pid) => pid !== currentUser.id && !activeConvObj.mutedBy.includes(pid)
         );
@@ -3221,7 +3696,12 @@ export default function App() {
     );
     if (mode === 'appwrite') {
       const conv = conversationsRef.current.find((c) => c.id === activeConversationId);
-      if (conv && !isBotConversation(conv) && !isRssConversation(conv)) {
+      if (
+        conv &&
+        !isBotConversation(conv) &&
+        !isRssConversation(conv) &&
+        !isSpaceConversation(conv)
+      ) {
         const recipients = conv.participantIds.filter(
           (pid) => pid !== currentUser.id && !conv.mutedBy.includes(pid)
         );
@@ -3998,9 +4478,11 @@ export default function App() {
                 isResizingSidebar ? 'select-none cursor-col-resize' : ''
               }`}
             >
-              {/* Resizable Sidebar (hidden on mobile when a chat is open) */}
+              {/* Resizable Sidebar (hidden on mobile when a chat or Spaces Home is open) */}
               <div
-                className={`${activeConversationId ? 'hidden md:flex' : 'flex'} w-full md:w-[var(--sidebar-w)] h-full shrink-0 relative`}
+                className={`${
+                  activeConversationId || showSpacesHomeMobile ? 'hidden md:flex' : 'flex'
+                } w-full md:w-[var(--sidebar-w)] h-full shrink-0 relative`}
                 style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
               >
                 <Sidebar
@@ -4023,10 +4505,27 @@ export default function App() {
                   onToggleFollowThread={handleToggleFollowThread}
                   onSelectConversation={(id) => {
                     setChatOriginTab(null);
+                    setShowSpacesHomeMobile(false);
                     setActiveConversationId(id);
                     setInfoOpen(false);
                   }}
-                  onOpenNewChat={() => setNewChatOpen(true)}
+                  onFilterChange={(nextFilter) => {
+                    setSidebarFilter(nextFilter);
+                    if (nextFilter !== 'spaces') {
+                      setShowSpacesHomeMobile(false);
+                    }
+                  }}
+                  onOpenSpacesHome={() => {
+                    setSidebarFilter('spaces');
+                    setActiveConversationId(null);
+                    setInfoOpen(false);
+                    setThreadsOpen(false);
+                    setShowSpacesHomeMobile(true);
+                  }}
+                  onOpenNewChat={() => {
+                    setNewChatInitialTab(undefined);
+                    setNewChatOpen(true);
+                  }}
                   onSelectTheme={setThemeId}
                   onOpenSetup={() => setSetupOpen(true)}
                   onUpdateProfile={handleUpdateProfile}
@@ -4067,8 +4566,84 @@ export default function App() {
                 />
               </div>
 
-              {/* Chat Thread + Optional Info / Threads Drawer */}
-              <div className={`${activeConversationId ? 'flex' : 'hidden md:flex'} flex-1 min-w-0 h-full relative`}>
+              {/* Main Right Pane: Space Workspace, Spaces Home, or Chat Thread */}
+              <div
+                className={`${
+                  activeConversationId || showSpacesHomeMobile ? 'flex' : 'hidden md:flex'
+                } flex-1 min-w-0 h-full relative`}
+              >
+                {activeConversation && isSpaceConversation(activeConversation) ? (
+                  activeSpace ? (
+                    <SpaceWorkspace
+                      space={activeSpace}
+                      themeId={themeId}
+                      mode={mode}
+                      onBackMobile={() => {
+                        setActiveConversationId(null);
+                      }}
+                      onSpaceChange={handleSpaceChange}
+                      onResolveConflictUseCloud={handleResolveConflictUseCloud}
+                      onExportSpace={handleExportSpace}
+                      onNotify={showToast}
+                    />
+                  ) : (
+                    <div className="h-full w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)] gap-3 px-6 text-center">
+                      <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-primary)]" />
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-[var(--text-primary)]">
+                          {hydratingSpaceId === activeConversation.id
+                            ? 'Loading Space bundle...'
+                            : 'Space bundle unavailable offline'}
+                        </p>
+                        <p className="text-xs text-[var(--text-muted)]">
+                          Connect to Appwrite or retry to sync this mini-app to this device.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveConversationId(null)}
+                        className="mt-1 px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+                      >
+                        Back to list
+                      </button>
+                    </div>
+                  )
+                ) : !activeConversation &&
+                  (sidebarFilter === 'spaces' || showSpacesHomeMobile) ? (
+                  <div className="h-full w-full flex flex-col min-w-0">
+                    {showSpacesHomeMobile && (
+                      <div className="md:hidden h-12 px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowSpacesHomeMobile(false)}
+                          className="text-xs font-semibold text-[var(--accent-primary)] px-2 py-1 rounded-lg hover:bg-[var(--accent-soft)]"
+                        >
+                          &larr; Back to list
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex-1 min-h-0">
+                      <SpacesHome
+                        spaces={spaces}
+                        mode={mode}
+                        onOpenSpace={(spaceId) => {
+                          const target = spaces.find(
+                            (s) => s.id === spaceId || s.spaceId === spaceId
+                          );
+                          setShowSpacesHomeMobile(false);
+                          setActiveConversationId(target?.id || spaceId);
+                        }}
+                        onCreateSpace={openNewSpaceModal}
+                        onQuickCreateTemplate={handleQuickCreateTemplate}
+                        onRenameSpace={handleRenameSpace}
+                        onDeleteSpace={handleDeleteSpace}
+                        onExportSpace={handleExportSpace}
+                        onSyncAll={mode === 'appwrite' ? handleSyncAllSpaces : undefined}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                <>
                 <ChatThread
                   mode={mode}
                   conversation={activeConversation}
@@ -4344,6 +4919,8 @@ export default function App() {
                   onPreviewImage={(src, alt) => setLightbox({ src, alt })}
                   onOpenPageMessage={(msgId) => setSidePeekMessageId(msgId)}
                 />
+                </>
+                )}
               </div>
             </div>
           )}
@@ -4359,7 +4936,9 @@ export default function App() {
             }}
             onOpenCamera={() => {
               const nonRssActive =
-                activeConversation && !isRssConversation(activeConversation)
+                activeConversation &&
+                !isRssConversation(activeConversation) &&
+                !isSpaceConversation(activeConversation)
                   ? activeConversation.id
                   : null;
               setSnapModal({
@@ -4373,7 +4952,11 @@ export default function App() {
               });
             }}
             unreadCount={totalUnreadCount}
-            className={activeTab === 'chat' && activeConversationId ? 'hidden md:flex' : 'flex'}
+            className={
+              activeTab === 'chat' && (activeConversationId || showSpacesHomeMobile)
+                ? 'hidden md:flex'
+                : 'flex'
+            }
           />
         </div>
       )}
@@ -4394,11 +4977,16 @@ export default function App() {
         open={newChatOpen}
         currentUserId={currentUser?.id || ''}
         profiles={profiles}
-        onClose={() => setNewChatOpen(false)}
+        initialTab={newChatInitialTab}
+        onClose={() => {
+          setNewChatOpen(false);
+          setNewChatInitialTab(undefined);
+        }}
         onStartDirect={handleStartDirect}
         onCreateGroup={handleCreateGroup}
         onCreateRss={handleCreateRss}
         onCreateBot={handleCreateBot}
+        onCreateSpace={handleCreateSpace}
       />
 
       <LightboxModal
@@ -4566,7 +5154,12 @@ export default function App() {
         const recipientOptions =
           snapModal.showRecipientPicker && currentUser
             ? conversations
-                .filter((c) => !isRssConversation(c) && !getThreadParentId(c))
+                .filter(
+                  (c) =>
+                    !isRssConversation(c) &&
+                    !isSpaceConversation(c) &&
+                    !getThreadParentId(c)
+                )
                 .map((c) => {
                   const d = getConversationDisplay(c, currentUser.id, profilesMap);
                   return {

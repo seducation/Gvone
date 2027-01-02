@@ -347,6 +347,18 @@ export function createLocalWsAdapter(): ChatAdapter {
       });
     },
 
+    async createSpaceConversation(title, configJson, participantIds) {
+      return request<ChatConversation>('conversation:space', {
+        title,
+        configJson,
+        participantIds,
+      });
+    },
+
+    async updateConversationMeta(conversationId, patch) {
+      sendPacket('conversation:meta', { conversationId, ...patch });
+    },
+
     async toggleConversationPref(conversationId, field, active) {
       sendPacket('conversation:pref', { conversationId, field, active });
     },

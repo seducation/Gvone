@@ -289,7 +289,7 @@ export interface UserStatus {
   expiresAt: string;
 }
 
-export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'archived';
+export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'spaces' | 'archived';
 
 export interface RelayCallSignalEnvelope {
   signalId: string;

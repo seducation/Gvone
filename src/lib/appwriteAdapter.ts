@@ -1645,6 +1645,89 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       return mapped;
     },
 
+    async createSpaceConversation(title, configJson, participantIds) {
+      if (!currentUser) throw new Error('Not signed in.');
+      if (!hasConversationsTable || !config.conversationsCollectionId.trim()) {
+        throw new Error('Conversations table is required in Appwrite to sync Spaces.');
+      }
+      if (/sk-[a-zA-Z0-9_-]{16,}|AIza[a-zA-Z0-9_-]{20,}/i.test(configJson)) {
+        throw new Error('API keys cannot be stored in Space metadata.');
+      }
+      const cleanTitle = title.trim() || 'GVONE Space';
+      const members = Array.from(new Set([currentUser.id, ...participantIds]));
+      const now = new Date().toISOString();
+      const rowId = ID.unique();
+      let created: AnyRecord;
+      try {
+        created = await writeRowResilient('create', config.conversationsCollectionId, rowId, {
+          type: 'group',
+          title: cleanTitle,
+          description: configJson.slice(0, 2000),
+          avatarUrl: '',
+          participantIds: members,
+          directKey: `space:${rowId}`,
+          createdBy: currentUser.id,
+          lastMessageText: 'Space created',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          typingJson: '{}',
+        });
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Creating Space');
+      }
+      const mapped = mapConversation(created);
+      conversationsCache.set(mapped.id, mapped);
+      return mapped;
+    },
+
+    async updateConversationMeta(conversationId, patch) {
+      if (!currentUser || !hasConversationsTable || !config.conversationsCollectionId.trim()) return;
+      const update: Record<string, any> = {};
+      if (typeof patch.title === 'string') update.title = patch.title.trim().slice(0, 100);
+      if (typeof patch.description === 'string') {
+        if (/sk-[a-zA-Z0-9_-]{16,}|AIza[a-zA-Z0-9_-]{20,}/i.test(patch.description)) {
+          throw new Error('API keys cannot be stored in Space metadata.');
+        }
+        update.description = patch.description.slice(0, 2000);
+      }
+      if (typeof patch.lastMessageText === 'string') {
+        update.lastMessageText = patch.lastMessageText.slice(0, 160);
+        update.lastMessageAt = new Date().toISOString();
+      }
+      if (Object.keys(update).length === 0) return;
+      try {
+        const updated = await updateRow(config.conversationsCollectionId, conversationId, update);
+        conversationsCache.set(conversationId, mapConversation(updated));
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Updating Space metadata');
+      }
+    },
+
+    async uploadSpaceBundle(file) {
+      if (!currentUser) throw new Error('Not signed in.');
+      if (!config.bucketId.trim()) {
+        throw new Error('Add a Storage Bucket ID in Appwrite Settings to sync Spaces to the cloud.');
+      }
+      try {
+        const uploaded = await storage.createFile(config.bucketId, ID.unique(), file);
+        const url = storage.getFileView(config.bucketId, uploaded.$id);
+        return { id: uploaded.$id, url };
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Uploading Space bundle');
+      }
+    },
+
+    async downloadSpaceBundle(_fileId, bundleUrl) {
+      if (!bundleUrl || !/^https?:\/\//i.test(bundleUrl)) return null;
+      const res = await fetch(bundleUrl);
+      if (!res.ok) return null;
+      return res.json();
+    },
+
     async getFollowedThreadIds() {
       const storageKey = `relay_followed_threads_${config.projectId}_${currentUser?.id || 'anon'}`;
       const readLocal = (): string[] => {

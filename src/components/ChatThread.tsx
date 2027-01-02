@@ -785,7 +785,7 @@ export function ChatThread({
     const target = e.target as HTMLElement | null;
     if (
       target?.closest(
-        'input, textarea, select, button, pre, code, [contenteditable="true"], .overflow-x-auto, [data-swipe-reply]'
+        'input, textarea, select, button, pre, code, [contenteditable="true"], .overflow-x-auto'
       )
     ) {
       swipeStartRef.current = null;
@@ -828,7 +828,7 @@ export function ChatThread({
       />
 
       {/* Thread Header */}
-      <header className="relative z-10 min-h-[60px] pt-[env(safe-area-inset-top,0px)] px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2.5 bg-transparent border-b border-transparent shrink-0">
+      <header className="relative z-10 h-[60px] px-3 sm:px-4 flex items-center justify-between gap-2.5 bg-transparent border-b border-transparent shrink-0">
         {/* Left: Back (mobile/thread) + Slate pill (#323941) + standalone Follow circle */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {isThread && onBackToParent ? (
@@ -1445,7 +1445,7 @@ export function ChatThread({
             const el = e.currentTarget;
             setShowScrollBtn(el.scrollHeight - el.scrollTop - el.clientHeight > 260);
           }}
-          className={`relative z-10 h-full overflow-y-auto relay-scroll pt-1 pb-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] md:pb-44 flex flex-col ${
+          className={`relative z-10 h-full overflow-y-auto relay-scroll pt-1 pb-24 md:pb-44 flex flex-col ${
             isEphemeralActive ? 'ephemeral-canvas bg-transparent' : 'bg-transparent'
           }`}
         >
@@ -1836,10 +1836,10 @@ export function ChatThread({
                 scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
               }
             }}
-            className={`h-10 w-10 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] dark:border-white/[0.1] shadow-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] absolute right-4 sm:right-5 z-10 transition-colors active:scale-95 ${
+            className={`h-10 w-10 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] dark:border-white/[0.1] shadow-lg flex items-center justify-center text-[var(--text-secondary)] dark:text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] dark:hover:bg-[var(--bg-elevated)] absolute right-5 z-10 transition-colors ${
               replyTo || editingMsg || attachedPreview || (isBot && botConfig?.provider === 'mcp')
-                ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+8.75rem)] md:bottom-56'
-                : 'bottom-[calc(env(safe-area-inset-bottom,0px)+5.75rem)] md:bottom-44'
+                ? 'bottom-36 md:bottom-56'
+                : 'bottom-24 md:bottom-44'
             }`}
             aria-label="Scroll to latest messages"
           >

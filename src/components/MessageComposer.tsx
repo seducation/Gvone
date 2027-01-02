@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { BACK_PRIORITY, useRegisterBackHandler } from '../hooks/useAndroidBackNavigation';
-import { triggerHaptic } from '../lib/notifications';
 import {
   ArrowUp,
   BarChart3,
@@ -452,7 +451,7 @@ export function MessageComposer({
       : 'Write a message…');
 
   return (
-    <div className="relative px-3 sm:px-4 pt-1 pb-[calc(env(safe-area-inset-bottom,0px)+0.625rem)] md:pb-2.5 bg-transparent pointer-events-none shrink-0">
+    <div className="relative px-3 sm:px-4 pt-1 pb-2.5 bg-transparent pointer-events-none shrink-0">
       {emojiOpen && (
         <div className="pointer-events-auto absolute bottom-full left-3 sm:left-4 mb-2 z-30">
           <EmojiPicker
@@ -545,11 +544,8 @@ export function MessageComposer({
           <div className="flex items-center justify-between gap-3 py-0.5 min-h-[48px]">
             <button
               type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                onStopRecording(true);
-              }}
-              className="h-9 w-9 md:h-8 md:w-8 rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-rose-500 transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60"
+              onClick={() => onStopRecording(true)}
+              className="h-8 w-8 rounded-full bg-[var(--bg-elevated)] flex items-center justify-center text-rose-500 transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60"
               title="Discard recording"
               aria-label="Discard recording"
             >
@@ -557,17 +553,14 @@ export function MessageComposer({
             </button>
 
             <div className="flex items-center gap-2 text-[13px] font-mono tabular-nums text-[var(--text-primary)]">
-              <span className="h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
               <span>Recording {formatDuration(recordSeconds)}</span>
             </div>
 
             <button
               type="button"
-              onClick={() => {
-                triggerHaptic('success');
-                onStopRecording(false);
-              }}
-              className="h-9 w-9 md:h-8 md:w-8 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60"
+              onClick={() => onStopRecording(false)}
+              className="h-8 w-8 rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60"
               title="Send voice message"
               aria-label="Send voice message"
             >
@@ -799,8 +792,7 @@ export function MessageComposer({
                 }}
                 onBlur={() => setIsFocused(false)}
                 placeholder={resolvedPlaceholder}
-                enterKeyHint={isContentMode ? 'enter' : 'send'}
-                className={`w-full min-h-[26px] resize-none bg-transparent pl-[4px] text-[15px] md:text-[14px] leading-[1.45] text-[var(--text-primary)] placeholder-[var(--text-muted)] caret-[#3B82F6] outline-none relay-scroll ${
+                className={`w-full min-h-[26px] resize-none bg-transparent pl-[4px] text-[14px] leading-[1.45] text-[var(--text-primary)] placeholder-[var(--text-muted)] caret-[#3B82F6] outline-none relay-scroll ${
                   isContentMode ? 'max-h-[220px] text-left' : 'max-h-[120px]'
                 }`}
               />
@@ -1210,13 +1202,9 @@ export function MessageComposer({
                 {/* Circular Send Button */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!canSend) return;
-                    triggerHaptic('light');
-                    onSubmit();
-                  }}
+                  onClick={onSubmit}
                   disabled={!canSend}
-                  className={`h-9 w-9 md:h-8 md:w-8 rounded-full flex items-center justify-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60 shrink-0 ${
+                  className={`h-8 w-8 rounded-full flex items-center justify-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/60 shrink-0 ${
                     canSend
                       ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] cursor-pointer active:scale-95 hover:opacity-90'
                       : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] cursor-not-allowed'

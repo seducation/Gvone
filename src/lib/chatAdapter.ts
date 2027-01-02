@@ -63,6 +63,17 @@ export interface ChatAdapter {
     configJson: string,
     participantIds: string[]
   ) => Promise<ChatConversation>;
+  createSpaceConversation?: (
+    title: string,
+    configJson: string,
+    participantIds: string[]
+  ) => Promise<ChatConversation>;
+  updateConversationMeta?: (
+    conversationId: string,
+    patch: { title?: string; description?: string; lastMessageText?: string }
+  ) => Promise<void>;
+  uploadSpaceBundle?: (file: File) => Promise<{ id: string; url: string }>;
+  downloadSpaceBundle?: (fileId: string, bundleUrl: string) => Promise<unknown>;
   getFollowedThreadIds?: () => Promise<string[]>;
   setThreadFollowed?: (threadId: string, followed: boolean) => Promise<string[]>;
   toggleConversationPref: (
