@@ -1,3 +1,29 @@
+async function showNotificationWithFallback(title, options) {
+  try {
+    return await self.registration.showNotification(title, options);
+  } catch (err) {
+    // Some browsers/WebViews throw TypeError on inline text reply actions (`type: 'text'`)
+    const hasActions = Array.isArray(options.actions) && options.actions.length > 0;
+    if (hasActions) {
+      const sanitizedActions = options.actions.map((a) => {
+        if (!a || typeof a !== 'object') return a;
+        const { type: _type, placeholder: _placeholder, ...rest } = a;
+        return rest;
+      });
+      try {
+        return await self.registration.showNotification(title, {
+          ...options,
+          actions: sanitizedActions,
+        });
+      } catch {
+        // Retry without actions (and image if rejected)
+      }
+    }
+    const { actions: _actions, image: _image, ...minimal } = options;
+    return self.registration.showNotification(title, minimal);
+  }
+}
+
 self.addEventListener('push', (event) => {
   let payload = {};
   if (event.data) {
@@ -84,7 +110,7 @@ self.addEventListener('push', (event) => {
             // Ignore
           }
         }
-        return self.registration.showNotification(title, callOptions);
+        return showNotificationWithFallback(title, callOptions);
       })
     );
     return;
@@ -112,7 +138,7 @@ self.addEventListener('push', (event) => {
         messageId,
       },
     };
-    event.waitUntil(self.registration.showNotification(title, missedOptions));
+    event.waitUntil(showNotificationWithFallback(title, missedOptions));
     return;
   }
 
@@ -149,13 +175,24 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      const activelyViewingThisChat = clientList.some(
+      const focusedClients = clientList.filter(
         (c) => c.visibilityState === 'visible' && c.focused && !payload.force
       );
-      if (activelyViewingThisChat && payload.skipWhenFocused) {
+      if (focusedClients.length > 0 && payload.skipWhenFocused) {
+        for (const client of focusedClients) {
+          try {
+            client.postMessage({
+              type: 'GVONE_SW_PUSH_PING',
+              conversationId,
+              messageId,
+            });
+          } catch {
+            // Ignore
+          }
+        }
         return undefined;
       }
-      return self.registration.showNotification(title, options);
+      return showNotificationWithFallback(title, options);
     })
   );
 });

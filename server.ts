@@ -197,6 +197,10 @@ async function sendWebPushToUser(userId: string, payload: WebPushPayload): Promi
         const statusCode = Number(err?.statusCode || 0);
         if (statusCode === 404 || statusCode === 410) {
           staleEndpoints.add(sub.endpoint);
+        } else {
+          console.warn(
+            `[WebPush] Failed to send notification to user=${userId} status=${statusCode || 'unknown'}: ${String(err?.message || 'unknown error').slice(0, 160)}`
+          );
         }
       }
     })
@@ -332,6 +336,7 @@ function sendPushForMessage(conv: StoredConversation, message: StoredMessage): v
       messageId: message.id,
       icon: (isGroup ? conv.avatarUrl : sender?.avatarUrl) || './pwa-192x192.png',
       tag: `gvone_conv_${conv.id}`,
+      skipWhenFocused: true,
     }).catch(() => {});
   }
 }
@@ -912,6 +917,7 @@ async function startServer() {
     }
 
     let sent = 0;
+    const force = req.body?.force === true;
     await Promise.all(
       recipientIds.map(async (rid) => {
         sent += await sendWebPushToUser(rid, {
@@ -922,6 +928,8 @@ async function startServer() {
           icon,
           image,
           tag: `gvone_conv_${conversationId}`,
+          skipWhenFocused: !force,
+          force,
         });
       })
     );
@@ -1210,15 +1218,46 @@ async function startServer() {
     const timer = setTimeout(() => controller.abort(), 10000);
 
     try {
-      const response = await fetch(safeUrl.toString(), {
-        signal: controller.signal,
-        redirect: 'follow',
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; GVONEWebPreview/1.0)',
-          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
-        },
-      });
-      const finalParsed = isSafeExternalUrl(response.url) || safeUrl;
+      let currentUrl = safeUrl;
+      let response: Response | null = null;
+      for (let hop = 0; hop < 5; hop++) {
+        const resHop = await fetch(currentUrl.toString(), {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; GVONEWebPreview/1.0)',
+            Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+          },
+        });
+        if (resHop.status >= 300 && resHop.status < 400) {
+          const location = resHop.headers.get('location');
+          if (!location) {
+            response = resHop;
+            break;
+          }
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, currentUrl);
+          } catch {
+            res.status(400).json({ error: 'Invalid redirect URL.' });
+            return;
+          }
+          const safeNext = isSafeExternalUrl(nextUrl.toString());
+          if (!safeNext) {
+            res.status(400).json({ error: 'Redirect target is not a public website URL.' });
+            return;
+          }
+          currentUrl = safeNext;
+          continue;
+        }
+        response = resHop;
+        break;
+      }
+      if (!response) {
+        res.status(502).json({ error: 'Too many redirects while loading preview.' });
+        return;
+      }
+      const finalParsed = currentUrl;
       const finalUrl = finalParsed.toString();
       const embedCheck = checkIframeBlocked(response.headers);
       const contentType = (response.headers.get('content-type') || '').toLowerCase();

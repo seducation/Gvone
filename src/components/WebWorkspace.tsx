@@ -133,17 +133,25 @@ export function WebWorkspace({
     setBookmarks(initialConfig.bookmarks || []);
   }, [initialConfig.title, initialConfig.url, initialConfig.description, initialConfig.category, initialConfig.bookmarks]);
 
+  const previewRequestIdRef = useRef(0);
+
   const loadPreview = useCallback(async (url: string) => {
+    const reqId = ++previewRequestIdRef.current;
     if (!url) {
       setPreview(null);
+      setCheckingPreview(false);
       return;
     }
     setCheckingPreview(true);
     try {
       const data = await fetchWebPreview(url);
-      setPreview(data);
+      if (previewRequestIdRef.current === reqId) {
+        setPreview(data);
+      }
     } finally {
-      setCheckingPreview(false);
+      if (previewRequestIdRef.current === reqId) {
+        setCheckingPreview(false);
+      }
     }
   }, []);
 

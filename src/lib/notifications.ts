@@ -706,7 +706,7 @@ export async function clearConversationNotifications(conversationId: string): Pr
 
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
-    const reg = await navigator.serviceWorker.getRegistration();
+    const reg = (await navigator.serviceWorker.getRegistration()) || (await getReadyServiceWorker());
     if (!reg || typeof reg.getNotifications !== 'function') return;
     const all = await reg.getNotifications();
     for (const n of all) {
@@ -934,14 +934,9 @@ export async function showSystemMessageNotification(options: {
   // Prefer ServiceWorkerRegistration.showNotification (required on Android Chrome & iOS PWAs)
   if ('serviceWorker' in navigator) {
     try {
-      const reg =
-        (await navigator.serviceWorker.getRegistration()) ||
-        (await Promise.race<ServiceWorkerRegistration | undefined>([
-          navigator.serviceWorker.ready,
-          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
-        ]));
+      const reg = await getReadyServiceWorker();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(options.title, swOptions);
+        await showSwNotificationWithFallback(reg, options.title, swOptions);
         return true;
       }
     } catch {
@@ -1234,14 +1229,9 @@ export async function showSystemCallNotification(options: {
 
   if ('serviceWorker' in navigator) {
     try {
-      const reg =
-        (await navigator.serviceWorker.getRegistration()) ||
-        (await Promise.race<ServiceWorkerRegistration | undefined>([
-          navigator.serviceWorker.ready,
-          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
-        ]));
+      const reg = await getReadyServiceWorker();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(options.title, swOptions);
+        await showSwNotificationWithFallback(reg, options.title, swOptions);
         return true;
       }
     } catch {
@@ -1396,9 +1386,9 @@ export async function showMissedCallSystemNotification(options: {
 
   if ('serviceWorker' in navigator) {
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg = await getReadyServiceWorker();
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(options.title, swOptions);
+        await showSwNotificationWithFallback(reg, options.title, swOptions);
         return true;
       }
     } catch {
@@ -1445,16 +1435,42 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+async function showSwNotificationWithFallback(
+  reg: ServiceWorkerRegistration,
+  title: string,
+  options: NotificationOptions & {
+    actions?: Array<{ action: string; title: string; type?: string; placeholder?: string }>;
+    image?: string;
+  }
+): Promise<void> {
+  try {
+    await reg.showNotification(title, options);
+    return;
+  } catch {
+    if (Array.isArray(options.actions) && options.actions.length > 0) {
+      const sanitizedActions = options.actions.map(({ type: _type, placeholder: _placeholder, ...rest }) => rest);
+      try {
+        await reg.showNotification(title, { ...options, actions: sanitizedActions } as NotificationOptions);
+        return;
+      } catch {
+        // Retry without actions / image
+      }
+    }
+    const { actions: _actions, image: _image, ...minimal } = options;
+    await reg.showNotification(title, minimal);
+  }
+}
+
 async function getReadyServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     const existing = await navigator.serviceWorker.getRegistration();
-    if (existing) return existing;
+    if (existing?.active) return existing;
     const ready = await Promise.race<ServiceWorkerRegistration | null>([
       navigator.serviceWorker.ready,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
     ]);
-    return ready;
+    return ready || existing || null;
   } catch {
     return null;
   }
@@ -1469,19 +1485,29 @@ export async function syncPushSubscription(userId: string): Promise<boolean> {
 
   try {
     const reg = await getReadyServiceWorker();
-    if (!reg || !reg.pushManager) return false;
+    if (!reg || !reg.active || !reg.pushManager) return false;
 
     const keyRes = await fetch('./api/push/public-key');
     if (!keyRes.ok) return false;
     const keyData = (await keyRes.json()) as { publicKey?: string };
     if (!keyData?.publicKey) return false;
 
+    const expectedKey = urlBase64ToUint8Array(keyData.publicKey);
     let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options?.applicationServerKey) {
+      const currentKey = new Uint8Array(sub.options.applicationServerKey);
+      const keysMatch =
+        currentKey.length === expectedKey.length &&
+        currentKey.every((byte, idx) => byte === expectedKey[idx]);
+      if (!keysMatch) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+    }
     if (!sub) {
-      const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
+        applicationServerKey: expectedKey.buffer as ArrayBuffer,
       });
     }
 

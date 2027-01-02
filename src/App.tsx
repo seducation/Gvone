@@ -100,6 +100,7 @@ import {
 import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
 import {
+  clearConversationNotifications,
   ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
   getNotificationPermission,
@@ -551,7 +552,7 @@ export default function App() {
             !isWebConversation(convObj)
           ) {
             const recipients = convObj.participantIds.filter(
-              (pid) => pid !== me.id && !convObj.mutedBy.includes(pid)
+              (pid) => pid !== me.id && !(Array.isArray(convObj.mutedBy) && convObj.mutedBy.includes(pid))
             );
             if (recipients.length > 0) {
               const isGroup = convObj.type === 'group';
@@ -742,6 +743,7 @@ export default function App() {
         sendInlineReplyToConversation(conversationId, replyText).catch(() => {});
       },
       onMarkRead: (conversationId) => {
+        clearConversationNotifications(conversationId).catch(() => {});
         adapterRef.current?.markConversationRead(conversationId).catch(() => {});
       },
       onCallAction: (action, conversationId, callId, callType) => {
@@ -779,6 +781,7 @@ export default function App() {
       if (!data?.type) return;
 
       if (data.type === 'GVONE_MARK_READ' && data.conversationId) {
+        clearConversationNotifications(data.conversationId).catch(() => {});
         adapterRef.current?.markConversationRead(data.conversationId).catch(() => {});
         return;
       }
@@ -1284,7 +1287,7 @@ export default function App() {
                   triggerNotificationVibration(prefs.vibration);
                 }
 
-                if (!isViewingThisChat && (!inQuietHours || prefs.headsUp)) {
+                if (!isViewingThisChat && !inQuietHours && prefs.headsUp) {
                   pushChatAlert({
                     id: `msg_${msg.id}`,
                     conversationId: msg.conversationId,
@@ -1502,6 +1505,12 @@ export default function App() {
       adapterRef.current.markConversationRead(activeConversationId).catch(() => {});
     }
   }, [activeConversationId, currentUser, messages]);
+
+  // Clear delivered OS/tray notifications and Android inbox lines when viewing a chat
+  useEffect(() => {
+    if (activeTab !== 'chat' || !activeConversationId) return;
+    clearConversationNotifications(activeConversationId).catch(() => {});
+  }, [activeTab, activeConversationId]);
 
   const expireViewedInConversation = useCallback((convId: string) => {
     const userId = currentUserRef.current?.id;
@@ -3879,7 +3888,7 @@ export default function App() {
         !isWebConversation(activeConvObj)
       ) {
         const recipients = activeConvObj.participantIds.filter(
-          (pid) => pid !== currentUser.id && !activeConvObj.mutedBy.includes(pid)
+          (pid) => pid !== currentUser.id && !(Array.isArray(activeConvObj.mutedBy) && activeConvObj.mutedBy.includes(pid))
         );
         if (recipients.length > 0) {
           const isGroup = activeConvObj.type === 'group';
@@ -3945,7 +3954,7 @@ export default function App() {
         !isWebConversation(conv)
       ) {
         const recipients = conv.participantIds.filter(
-          (pid) => pid !== currentUser.id && !conv.mutedBy.includes(pid)
+          (pid) => pid !== currentUser.id && !(Array.isArray(conv.mutedBy) && conv.mutedBy.includes(pid))
         );
         if (recipients.length > 0) {
           const isGroup = conv.type === 'group';
@@ -4847,7 +4856,11 @@ export default function App() {
                               }
                             : undefined
                         }
-                        backLabel={returnConv?.title || (returnConv ? 'Chat' : undefined)}
+                        backLabel={
+                          returnConv
+                            ? getConversationDisplay(returnConv, currentUser.id, profilesMap).title || 'Chat'
+                            : undefined
+                        }
                         onUpdateWeb={handleUpdateWeb}
                         onDeleteWeb={handleDeleteWeb}
                         onNotify={showToast}
@@ -4857,6 +4870,7 @@ export default function App() {
                 ) : activeConversation && isSpaceConversation(activeConversation) ? (
                   activeSpace ? (
                     <SpaceWorkspace
+                      key={activeSpace.id}
                       space={activeSpace}
                       themeId={themeId}
                       mode={mode}

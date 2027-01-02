@@ -47,7 +47,7 @@ export async function fetchWebPreview(rawUrl: string): Promise<WebPagePreview> {
   const timer = window.setTimeout(() => controller.abort(), 12000);
 
   try {
-    const res = await fetch('/api/web/preview', {
+    const res = await fetch('./api/web/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: safeUrl }),
