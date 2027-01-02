@@ -174,6 +174,8 @@ jobs:
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.VIBRATE",
               "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING",
               "android.permission.SCHEDULE_EXACT_ALARM",
               "android.permission.USE_FULL_SCREEN_INTENT",
               "android.permission.WAKE_LOCK",

@@ -89,6 +89,12 @@ function updateAndroidManifest() {
     'android.permission.INTERNET',
     'android.permission.ACCESS_NETWORK_STATE',
     'android.permission.REQUEST_INSTALL_PACKAGES',
+    'android.permission.POST_NOTIFICATIONS',
+    'android.permission.VIBRATE',
+    'android.permission.RECEIVE_BOOT_COMPLETED',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING',
+    'android.permission.WAKE_LOCK',
   ];
   const toInsert = requiredPermissions
     .filter((perm) => !xml.includes(`android:name="${perm}"`))
@@ -113,6 +119,34 @@ function updateAndroidManifest() {
         </provider>`;
     xml = xml.replace(/<\/application>/, `${providerXml}\n    </application>`);
     console.log('Added FileProvider declaration to AndroidManifest.xml');
+  }
+
+  // Register native background message alert service (no Firebase/FCM required)
+  if (!xml.includes('android:name=".GvoneBackgroundService"') && !xml.includes('app.gvone.chat.GvoneBackgroundService')) {
+    const serviceXml = `
+        <service
+            android:name=".GvoneBackgroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />`;
+    xml = xml.replace(/<\/application>/, `${serviceXml}\n    </application>`);
+    console.log('Added GvoneBackgroundService declaration to AndroidManifest.xml');
+  }
+
+  // Restart background message alert service after reboot or app update
+  if (!xml.includes('android:name=".GvoneBootReceiver"') && !xml.includes('app.gvone.chat.GvoneBootReceiver')) {
+    const receiverXml = `
+        <receiver
+            android:name=".GvoneBootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>`;
+    xml = xml.replace(/<\/application>/, `${receiverXml}\n    </application>`);
+    console.log('Added GvoneBootReceiver declaration to AndroidManifest.xml');
   }
 
   // Ensure MainActivity points to our custom subclass

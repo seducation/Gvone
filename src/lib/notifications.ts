@@ -282,6 +282,157 @@ export function registerNativeAppResumeListener(onResume: () => void): () => voi
   };
 }
 
+export function registerNativeAppStateListener(onStateChange: (isActive: boolean) => void): () => void {
+  const cap = getCapacitorGlobal();
+  const appPlugin = cap?.isNativePlatform?.() ? cap.Plugins?.App : null;
+  if (!appPlugin?.addListener) return () => {};
+
+  let disposed = false;
+  const removers: Array<() => void> = [];
+
+  const attach = (eventName: string, handler: (event?: { isActive?: boolean }) => void) => {
+    const res = appPlugin.addListener?.(eventName, handler);
+    if (!res) return;
+    Promise.resolve(res)
+      .then((handle) => {
+        if (disposed) {
+          try {
+            handle?.remove?.();
+          } catch {
+            // Ignore
+          }
+        } else if (handle && typeof handle.remove === 'function') {
+          removers.push(() => {
+            try {
+              handle.remove();
+            } catch {
+              // Ignore
+            }
+          });
+        }
+      })
+      .catch(() => {});
+  };
+
+  attach('appStateChange', (state) => {
+    if (typeof state?.isActive === 'boolean') {
+      onStateChange(state.isActive);
+    }
+  });
+  attach('resume', () => onStateChange(true));
+  attach('pause', () => onStateChange(false));
+
+  return () => {
+    disposed = true;
+    for (const remove of removers) remove();
+  };
+}
+
+interface GvoneNotifyNativeBridge {
+  configure?: (configJson: string) => void;
+  setAppForeground?: (inForeground: boolean) => void;
+  markSeen?: (messageId: string) => void;
+  consumePendingConversationId?: () => string;
+  stop?: () => void;
+  isServiceRunning?: () => boolean;
+}
+
+function getGvoneNotifyBridge(): GvoneNotifyNativeBridge | null {
+  if (typeof window === 'undefined' || !isCapacitorNative()) return null;
+  return (window as unknown as { GvoneNotify?: GvoneNotifyNativeBridge }).GvoneNotify || null;
+}
+
+export function syncNativeBackgroundNotifier(input: {
+  endpoint: string;
+  projectId: string;
+  databaseId: string;
+  conversationsCollectionId: string;
+  messagesCollectionId: string;
+  profilesCollectionId: string;
+  userId: string;
+  prefs: NotificationPrefs;
+  mutedIds: string[];
+  seenMessageIds?: string[];
+  permissionGranted: boolean;
+}): void {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.configure) return;
+  try {
+    let cookieFallback = '';
+    try {
+      cookieFallback = localStorage.getItem('cookieFallback') || '';
+    } catch {
+      cookieFallback = '';
+    }
+    bridge.configure(
+      JSON.stringify({
+        endpoint: input.endpoint,
+        projectId: input.projectId,
+        databaseId: input.databaseId,
+        conversationsCollectionId: input.conversationsCollectionId,
+        messagesCollectionId: input.messagesCollectionId,
+        profilesCollectionId: input.profilesCollectionId,
+        userId: input.userId,
+        cookieFallback,
+        useTablesApi: true,
+        enabled: input.prefs.enabled && input.prefs.desktop && input.permissionGranted,
+        previews: input.prefs.previews,
+        sound: input.prefs.sound,
+        vibration: input.prefs.vibration,
+        headsUp: input.prefs.headsUp,
+        quietHoursEnabled: input.prefs.quietHoursEnabled,
+        quietHoursStart: input.prefs.quietHoursStart,
+        quietHoursEnd: input.prefs.quietHoursEnd,
+        mutedIds: input.mutedIds,
+        ...(input.seenMessageIds ? { seenMessageIds: input.seenMessageIds } : {}),
+      })
+    );
+  } catch {
+    // Ignore native bridge serialization errors
+  }
+}
+
+export function setNativeBackgroundNotifierForeground(inForeground: boolean): void {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.setAppForeground) return;
+  try {
+    bridge.setAppForeground(inForeground);
+  } catch {
+    // Ignore
+  }
+}
+
+export function markNativeMessageSeen(messageId: string): void {
+  if (!messageId) return;
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.markSeen) return;
+  try {
+    bridge.markSeen(messageId);
+  } catch {
+    // Ignore
+  }
+}
+
+export function stopNativeBackgroundNotifier(): void {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.stop) return;
+  try {
+    bridge.stop();
+  } catch {
+    // Ignore
+  }
+}
+
+export function consumeNativePendingConversationId(): string {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.consumePendingConversationId) return '';
+  try {
+    return bridge.consumePendingConversationId() || '';
+  } catch {
+    return '';
+  }
+}
+
 function stableNotifId(seed: string): number {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
@@ -343,39 +494,43 @@ export async function ensureAndroidNotificationChannels(): Promise<void> {
         }),
       ]);
 
-      await plugin.registerActionTypes?.({
-        types: [
-          {
-            id: 'GVONE_MESSAGE_ACTIONS',
-            actions: [
-              {
-                id: 'reply',
-                title: 'Reply',
-                input: true,
-                inputPlaceholder: 'Write a reply...',
-                inputButtonTitle: 'Send',
-                foreground: false,
-              },
-              {
-                id: 'mark_read',
-                title: 'Mark read',
-                foreground: false,
-              },
-            ],
-          },
-          {
-            id: 'GVONE_CALL_ACTIONS',
-            actions: [
-              { id: 'answer', title: 'Answer', foreground: true },
-              { id: 'decline', title: 'Decline', foreground: false, destructive: true },
-            ],
-          },
-          {
-            id: 'GVONE_MISSED_CALL_ACTIONS',
-            actions: [{ id: 'callback', title: 'Call back', foreground: true }],
-          },
-        ],
-      });
+      try {
+        await plugin.registerActionTypes?.({
+          types: [
+            {
+              id: 'GVONE_MESSAGE_ACTIONS',
+              actions: [
+                {
+                  id: 'reply',
+                  title: 'Reply',
+                  input: true,
+                  inputPlaceholder: 'Write a reply...',
+                  inputButtonTitle: 'Send',
+                  foreground: false,
+                },
+                {
+                  id: 'mark_read',
+                  title: 'Mark read',
+                  foreground: false,
+                },
+              ],
+            },
+            {
+              id: 'GVONE_CALL_ACTIONS',
+              actions: [
+                { id: 'answer', title: 'Answer', foreground: true },
+                { id: 'decline', title: 'Decline', foreground: false, destructive: true },
+              ],
+            },
+            {
+              id: 'GVONE_MISSED_CALL_ACTIONS',
+              actions: [{ id: 'callback', title: 'Call back', foreground: true }],
+            },
+          ],
+        });
+      } catch {
+        // Some Android OEMs reject inline RemoteInput action types; keep channels active
+      }
 
       if (typeof plugin.createChannel === 'function') {
         channelsInitialized = true;
@@ -888,7 +1043,8 @@ export async function showSystemMessageNotification(options: {
         });
         return true;
       }
-    } catch {
+    } catch (err) {
+      console.warn('[Notifications] Android LocalNotifications schedule failed:', err);
       return false;
     }
   }

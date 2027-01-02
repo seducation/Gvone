@@ -1,6 +1,7 @@
 package app.gvone.chat;
 
 import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
@@ -9,11 +10,12 @@ import org.json.JSONObject;
 /**
  * Custom Capacitor BridgeActivity for Gvone.
  * Preserves all existing Capacitor plugins, navigation, and WebView behavior
- * while attaching the safe native GvoneUpdate JavaScript bridge.
+ * while attaching the safe native GvoneUpdate and GvoneNotify JavaScript bridges.
  */
 public class MainActivity extends BridgeActivity {
     private static final long AUTO_CHECK_DELAY_MS = 1800L;
     private UpdateManager updateManager;
+    private GvoneNotifyBridge notifyBridge;
 
     @SuppressLint("AddJavascriptInterface")
     @Override
@@ -21,11 +23,17 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         updateManager = new UpdateManager(this);
+        GvoneBackgroundService.ensureChannels(this);
+        GvoneBackgroundService.setAppForeground(true);
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             final WebView webView = getBridge().getWebView();
             final GvoneUpdateBridge bridge = new GvoneUpdateBridge(updateManager, webView);
             webView.addJavascriptInterface(bridge, GvoneUpdateBridge.interfaceName());
+
+            notifyBridge = new GvoneNotifyBridge(this, webView);
+            webView.addJavascriptInterface(notifyBridge, GvoneNotifyBridge.interfaceName());
+            handleNotificationIntent(getIntent());
 
             updateManager.setStatusListener(statusJson -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -52,11 +60,50 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNotificationIntent(intent);
+    }
+
+    private void handleNotificationIntent(Intent intent) {
+        if (intent == null) return;
+        final String convId = intent.getStringExtra(GvoneBackgroundService.EXTRA_CONVERSATION_ID);
+        if (convId == null || convId.trim().isEmpty()) return;
+        if (notifyBridge != null) {
+            notifyBridge.setPendingConversationId(convId);
+        }
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            final WebView webView = getBridge().getWebView();
+            final String quotedConv = JSONObject.quote(convId.trim());
+            final String script =
+                    "(function(){try{" +
+                    "window.dispatchEvent(new CustomEvent('gvone:open-conversation',{detail:{conversationId:" + quotedConv + "}}));" +
+                    "}catch(e){}})();";
+            webView.post(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    webView.evaluateJavascript(script, null);
+                }
+            });
+        }
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
+        GvoneBackgroundService.setAppForeground(true);
         if (updateManager != null) {
             updateManager.onResume();
         }
+    }
+
+    @Override
+    public void onPause() {
+        GvoneBackgroundService.setAppForeground(false);
+        if (GvoneBackgroundService.shouldRun(this)) {
+            GvoneBackgroundService.startIfAllowed(this);
+        }
+        super.onPause();
     }
 
     @Override

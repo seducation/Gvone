@@ -101,6 +101,7 @@ import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
 import {
   clearConversationNotifications,
+  consumeNativePendingConversationId,
   ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
   getNotificationPermission,
@@ -108,15 +109,20 @@ import {
   isConversationMuted,
   isWithinQuietHours,
   loadNotificationPrefs,
+  markNativeMessageSeen,
   notifyRecipientsViaServerPush,
   playMessageAlertSound,
   refreshNotificationPermission,
   registerNativeAppResumeListener,
+  registerNativeAppStateListener,
   registerNativeNotificationListeners,
   requestNotificationPermission,
   saveNotificationPrefs,
   sendServerTestPush,
+  setNativeBackgroundNotifierForeground,
   showSystemMessageNotification,
+  stopNativeBackgroundNotifier,
+  syncNativeBackgroundNotifier,
   syncPushSubscription,
   syncScheduledMessageReminders,
   triggerNotificationVibration,
@@ -348,6 +354,7 @@ export default function App() {
   const notificationPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
   const hasBootedRef = useRef(false);
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const isNativeAppActiveRef = useRef(true);
   const outboxRef = useRef<QueuedTextMessage[]>([]);
   const flushingOutboxRef = useRef(false);
   const liveSessionVerifiedRef = useRef(false);
@@ -464,10 +471,99 @@ export default function App() {
     document.addEventListener('visibilitychange', syncPerm);
     window.addEventListener('focus', syncPerm);
     const cleanupResume = registerNativeAppResumeListener(syncPerm);
+    const cleanupAppState = registerNativeAppStateListener((isActive) => {
+      isNativeAppActiveRef.current = isActive;
+      setNativeBackgroundNotifierForeground(isActive);
+      if (isActive) syncPerm();
+    });
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', syncPerm);
       window.removeEventListener('focus', syncPerm);
+      cleanupResume();
+      cleanupAppState();
+    };
+  }, []);
+
+  // Automatically request Android 13+ notification permission once after sign-in inside the APK
+  useEffect(() => {
+    if (!currentUser || !isCapacitorNative()) return;
+    if (notificationPermission !== 'default') return;
+    try {
+      if (localStorage.getItem('gvone_native_perm_asked') === '1') return;
+      localStorage.setItem('gvone_native_perm_asked', '1');
+    } catch {
+      return;
+    }
+    requestNotificationPermission()
+      .then((res) => {
+        setNotificationPermission(res);
+      })
+      .catch(() => {});
+  }, [currentUser?.id, notificationPermission]);
+
+  // Keep native Android background message alert service synced (no Firebase/FCM required)
+  const mutedConvIdsKey = useMemo(() => {
+    if (!currentUser) return '';
+    return conversations
+      .filter((c) => isConversationMuted(c, currentUser.id))
+      .map((c) => c.id)
+      .sort()
+      .join(',');
+  }, [conversations, currentUser]);
+
+  useEffect(() => {
+    if (!isCapacitorNative()) return;
+    if (!currentUser || mode !== 'appwrite' || !isAppwriteConfigured(config)) {
+      stopNativeBackgroundNotifier();
+      return;
+    }
+    syncNativeBackgroundNotifier({
+      endpoint: config.endpoint,
+      projectId: config.projectId,
+      databaseId: config.databaseId,
+      conversationsCollectionId: config.conversationsCollectionId,
+      messagesCollectionId: config.messagesCollectionId,
+      profilesCollectionId: config.profilesCollectionId,
+      userId: currentUser.id,
+      prefs: notificationPrefs,
+      mutedIds: mutedConvIdsKey ? mutedConvIdsKey.split(',') : [],
+      seenMessageIds: Array.from(seenMessageIdsRef.current).slice(-250),
+      permissionGranted: notificationPermission === 'granted',
+    });
+  }, [
+    currentUser?.id,
+    mode,
+    config,
+    notificationPrefs,
+    notificationPermission,
+    mutedConvIdsKey,
+  ]);
+
+  // Route taps on native background-service Android notifications directly to that chat
+  useEffect(() => {
+    if (!isCapacitorNative()) return;
+    const openFromNative = (convId: string) => {
+      if (!convId) return;
+      setChatOriginTab(null);
+      setActiveConversationId(convId);
+      setInfoOpen(false);
+      setThreadsOpen(false);
+      setActiveTab('chat');
+    };
+    const pending = consumeNativePendingConversationId();
+    if (pending) openFromNative(pending);
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ conversationId?: string }>).detail;
+      if (detail?.conversationId) openFromNative(detail.conversationId);
+    };
+    window.addEventListener('gvone:open-conversation', handler);
+    const cleanupResume = registerNativeAppResumeListener(() => {
+      const next = consumeNativePendingConversationId();
+      if (next) openFromNative(next);
+    });
+    return () => {
+      window.removeEventListener('gvone:open-conversation', handler);
       cleanupResume();
     };
   }, []);
@@ -1234,6 +1330,9 @@ export default function App() {
         onMessageCreate: (msg) => {
           const isNewIncomingId = !seenMessageIdsRef.current.has(msg.id);
           seenMessageIdsRef.current.add(msg.id);
+          if (isNewIncomingId && isCapacitorNative()) {
+            markNativeMessageSeen(msg.id);
+          }
           setMessages((prev) => {
             // Idempotent create guard against optimistic duplicates or reconnect races
             if (prev.some((m) => m.id === msg.id)) {
@@ -1261,8 +1360,9 @@ export default function App() {
               const isViewingThisChat =
                 activeTabRef.current === 'chat' && activeId === msg.conversationId;
               const isTabHidden =
-                typeof document !== 'undefined' &&
-                (document.hidden || document.visibilityState !== 'visible');
+                !isNativeAppActiveRef.current ||
+                (typeof document !== 'undefined' &&
+                  (document.hidden || document.visibilityState !== 'visible'));
               const prefs = notificationPrefsRef.current;
 
               if (prefs.enabled && (!isViewingThisChat || isTabHidden)) {
@@ -2348,6 +2448,7 @@ export default function App() {
     setStatusViewerAuthorId(null);
     setStatusComposerOpen(false);
     setAlertItems([]);
+    stopNativeBackgroundNotifier();
     hasBootedRef.current = false;
     seenMessageIdsRef.current.clear();
   };

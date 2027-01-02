@@ -353,6 +353,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
   let rtHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let rtRetryTimer: ReturnType<typeof setTimeout> | null = null;
   let rtSubSeq = 0;
+  let rtLastActivityAt = 0;
   let realtimeStarted = false;
   let realtimeErrorCount = 0;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -373,9 +374,9 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     }
   }
 
-  async function syncSnapshotOnce() {
+  async function syncSnapshotOnce(force = false) {
     if (isDisposed || !currentUser || !activeCallbacks) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!force && typeof document !== 'undefined' && document.hidden) return;
     const cbs = activeCallbacks;
     try {
       const profileRows = await listRows(config.profilesCollectionId, [Query.limit(100)]);
@@ -405,10 +406,20 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           conversationsCache.set(c.id, c);
           cbs.onConversationUpsert(c);
           try {
-            const msgRows = await listRows(config.messagesCollectionId, [
-              Query.equal('conversationId', c.id),
-              Query.limit(100),
-            ]);
+            let msgRows: AnyRecord[];
+            try {
+              msgRows = await listRows(config.messagesCollectionId, [
+                Query.equal('conversationId', c.id),
+                Query.orderDesc('$createdAt'),
+                Query.limit(50),
+              ]);
+              msgRows.reverse();
+            } catch {
+              msgRows = await listRows(config.messagesCollectionId, [
+                Query.equal('conversationId', c.id),
+                Query.limit(100),
+              ]);
+            }
             for (const mRow of msgRows) {
               const m = mapMessage(mRow);
               const had = messagesCache.has(m.id);
@@ -865,14 +876,21 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
 
     ws.onopen = () => {
       if (isDisposed || ws !== rtSocket) return;
+      rtLastActivityAt = Date.now();
       pollRecentCallSignals().catch(() => {});
       if (rtHeartbeatTimer) clearInterval(rtHeartbeatTimer);
       rtHeartbeatTimer = setInterval(() => {
+        if (ws !== rtSocket) return;
+        // Detect silently dropped Android/mobile sockets that never fired onclose
+        if (rtLastActivityAt > 0 && Date.now() - rtLastActivityAt > 50_000) {
+          handleRealtimeFailure();
+          return;
+        }
         if (ws.readyState === WebSocket.OPEN) {
           try {
             ws.send(JSON.stringify({ type: 'ping' }));
           } catch {
-            // Ignore transient send error
+            handleRealtimeFailure();
           }
         }
       }, 20000);
@@ -880,6 +898,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
 
     ws.onmessage = (ev) => {
       if (isDisposed || ws !== rtSocket || typeof ev.data !== 'string') return;
+      rtLastActivityAt = Date.now();
       let packet: { type?: string; data?: any };
       try {
         packet = JSON.parse(ev.data);
@@ -887,9 +906,32 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         return;
       }
 
+      if (packet.type === 'pong') return;
+
       if (packet.type === 'connected') {
         realtimeErrorCount = 0;
         stopPolling();
+        // Authenticate WebSocket using fallback cookie session (required on Capacitor WebView)
+        if (!packet.data?.user) {
+          try {
+            const rawFallback = localStorage.getItem('cookieFallback');
+            if (rawFallback) {
+              const parsed = JSON.parse(rawFallback) as Record<string, string>;
+              const sessionName = `a_session_${config.projectId.trim()}`;
+              const sessionSecret = parsed?.[sessionName];
+              if (sessionSecret) {
+                ws.send(
+                  JSON.stringify({
+                    type: 'authentication',
+                    data: { session: sessionSecret },
+                  })
+                );
+              }
+            }
+          } catch {
+            // Ignore malformed fallback cookie storage
+          }
+        }
         rtSubSeq += 1;
         try {
           ws.send(
@@ -2580,11 +2622,32 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
     subscribe(callbacks: RealtimeCallbacks) {
       isDisposed = false;
       activeCallbacks = callbacks;
+      const handleWake = () => {
+        if (isDisposed || !currentUser || !activeCallbacks) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (!rtSocket || rtSocket.readyState !== WebSocket.OPEN) {
+          realtimeStarted = false;
+          ensureRealtimeStarted();
+        }
+        syncSnapshotOnce(true).catch(() => {});
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('online', handleWake);
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleWake);
+      }
       if (currentUser) {
         ensureRealtimeStarted();
         pollRecentCallSignals().catch(() => {});
       }
       return () => {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('online', handleWake);
+        }
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleWake);
+        }
         activeCallbacks = null;
         stopRealtime();
       };
