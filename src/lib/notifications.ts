@@ -343,6 +343,9 @@ interface GvoneNotifyNativeBridge {
   isIgnoringBatteryOptimizations?: () => boolean;
   requestIgnoreBatteryOptimizations?: () => void;
   openAppSettings?: () => void;
+  isFcmConfigured?: () => boolean;
+  getFcmToken?: () => string;
+  refreshFcmToken?: () => void;
   stop?: () => void;
   isServiceRunning?: () => boolean;
 }
@@ -384,6 +387,7 @@ export function syncNativeBackgroundNotifier(input: {
         profilesCollectionId: input.profilesCollectionId,
         userId: input.userId,
         cookieFallback,
+        pushApiUrl: getPushApiBase(),
         useTablesApi: true,
         enabled: input.prefs.enabled && input.prefs.desktop && input.permissionGranted,
         previews: input.prefs.previews,
@@ -472,6 +476,91 @@ export function openNativeAppSettings(): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function getPushApiBase(): string {
+  const raw = String((import.meta.env.VITE_PUSH_API_URL as string) || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  if (raw.startsWith('https://')) return raw;
+  return '';
+}
+
+function resolvePushApiEndpoint(routePath: string): string | null {
+  const normalized = routePath.startsWith('/') ? routePath : `/${routePath}`;
+  if (isCapacitorNative()) {
+    const base = getPushApiBase();
+    return base ? `${base}${normalized}` : null;
+  }
+  return `.${normalized}`;
+}
+
+export function isNativeFcmConfigured(): boolean {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.isFcmConfigured) return false;
+  try {
+    return Boolean(bridge.isFcmConfigured());
+  } catch {
+    return false;
+  }
+}
+
+export function getNativeFcmToken(): string {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.getFcmToken) return '';
+  try {
+    return String(bridge.getFcmToken() || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function refreshNativeFcmToken(): void {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.refreshFcmToken) return;
+  try {
+    bridge.refreshFcmToken();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function syncFcmTokenWithServer(userId: string, tokenOverride?: string): Promise<boolean> {
+  if (!userId || !isCapacitorNative() || !isNativeFcmConfigured()) return false;
+  const endpoint = resolvePushApiEndpoint('/api/push/fcm-register');
+  if (!endpoint) return false;
+  const token = (tokenOverride || getNativeFcmToken()).trim();
+  if (!token) {
+    refreshNativeFcmToken();
+    return false;
+  }
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, token, platform: 'android' }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean; fcmReady?: boolean };
+    return Boolean(data?.ok && data?.fcmReady);
+  } catch {
+    return false;
+  }
+}
+
+export async function unregisterFcmTokenWithServer(userId: string): Promise<void> {
+  if (!userId || !isCapacitorNative()) return;
+  const endpoint = resolvePushApiEndpoint('/api/push/fcm-unregister');
+  const token = getNativeFcmToken();
+  if (!endpoint || !token) return;
+  try {
+    await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, token }),
+    }).catch(() => {});
+  } catch {
+    // Ignore
   }
 }
 
@@ -1772,9 +1861,11 @@ export async function unsubscribePushDevice(userId: string): Promise<void> {
 }
 
 export async function sendServerTestPush(userId: string, body?: string): Promise<boolean> {
-  if (!userId || isCapacitorNative()) return false;
+  if (!userId) return false;
+  const endpoint = resolvePushApiEndpoint('/api/push/test');
+  if (!endpoint) return false;
   try {
-    const res = await fetch('./api/push/test', {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1801,9 +1892,10 @@ export function notifyRecipientsViaServerPush(input: {
   icon?: string;
   image?: string;
 }): void {
-  if (isCapacitorNative()) return;
+  const endpoint = resolvePushApiEndpoint('/api/push/notify');
+  if (!endpoint) return;
   if (!input.senderId || !input.conversationId || input.recipientIds.length === 0) return;
-  fetch('./api/push/notify', {
+  fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -1821,14 +1913,15 @@ export async function notifyCallTargetsViaServerPush(input: {
   isGroup: boolean;
   targetUserIds: string[];
 }): Promise<{ sent: number; pushTargets: string[] }> {
-  if (isCapacitorNative()) {
+  const endpoint = resolvePushApiEndpoint('/api/push/call-alert');
+  if (!endpoint) {
     return { sent: 0, pushTargets: [] };
   }
   if (!input.callerId || !input.callId || input.targetUserIds.length === 0) {
     return { sent: 0, pushTargets: [] };
   }
   try {
-    const res = await fetch('./api/push/call-alert', {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),

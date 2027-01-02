@@ -122,11 +122,13 @@ import {
   setNativeBackgroundNotifierForeground,
   showSystemMessageNotification,
   stopNativeBackgroundNotifier,
+  syncFcmTokenWithServer,
   syncNativeBackgroundNotifier,
   syncPushSubscription,
   syncScheduledMessageReminders,
   triggerNotificationVibration,
   unlockNotificationAudio,
+  unregisterFcmTokenWithServer,
   unsubscribePushDevice,
   updateDocumentTitleUnread,
   type NotificationPrefs,
@@ -423,21 +425,49 @@ export default function App() {
     saveNotificationPrefs(notificationPrefs);
   }, [notificationPrefs]);
 
-  // Keep this mobile/desktop device subscribed for real background Web Push alerts
+  // Keep this mobile/desktop device subscribed for real background Web Push & Android FCM alerts
   useEffect(() => {
     const userId = currentUser?.id;
     if (!userId) {
       setPushSubscribed(false);
       return;
     }
+    const handleFcmToken = (ev: Event) => {
+      const token = (ev as CustomEvent<{ token?: string }>).detail?.token;
+      if (notificationPrefs.enabled && notificationPrefs.desktop && notificationPermission === 'granted') {
+        syncFcmTokenWithServer(userId, token)
+          .then((ok) => {
+            if (ok) setPushSubscribed(true);
+          })
+          .catch(() => {});
+      }
+    };
+    if (isCapacitorNative()) {
+      window.addEventListener('gvone:fcm-token', handleFcmToken);
+    }
     if (notificationPrefs.enabled && notificationPrefs.desktop && notificationPermission === 'granted') {
-      syncPushSubscription(userId)
-        .then((ok) => setPushSubscribed(ok))
-        .catch(() => setPushSubscribed(false));
+      if (isCapacitorNative()) {
+        syncFcmTokenWithServer(userId)
+          .then((ok) => setPushSubscribed(ok))
+          .catch(() => setPushSubscribed(false));
+      } else {
+        syncPushSubscription(userId)
+          .then((ok) => setPushSubscribed(ok))
+          .catch(() => setPushSubscribed(false));
+      }
     } else if (!notificationPrefs.enabled || !notificationPrefs.desktop) {
       setPushSubscribed(false);
-      unsubscribePushDevice(userId).catch(() => {});
+      if (isCapacitorNative()) {
+        unregisterFcmTokenWithServer(userId).catch(() => {});
+      } else {
+        unsubscribePushDevice(userId).catch(() => {});
+      }
     }
+    return () => {
+      if (isCapacitorNative()) {
+        window.removeEventListener('gvone:fcm-token', handleFcmToken);
+      }
+    };
   }, [currentUser?.id, notificationPrefs.enabled, notificationPrefs.desktop, notificationPermission]);
 
   // Unlock Web Audio cleanly on first user interaction so incoming chat chimes work
@@ -2464,6 +2494,9 @@ export default function App() {
     setStatusViewerAuthorId(null);
     setStatusComposerOpen(false);
     setAlertItems([]);
+    if (currentUserRef.current?.id && isCapacitorNative()) {
+      unregisterFcmTokenWithServer(currentUserRef.current.id).catch(() => {});
+    }
     stopNativeBackgroundNotifier();
     hasBootedRef.current = false;
     seenMessageIdsRef.current.clear();

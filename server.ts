@@ -18,8 +18,22 @@ const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const STORE_PATH = path.join(DATA_DIR, 'relay-store.json');
 const VAPID_PATH = path.join(DATA_DIR, 'vapid-keys.json');
 const PUSH_SUBS_PATH = path.join(DATA_DIR, 'push-subscriptions.json');
+const FCM_TOKENS_PATH = path.join(DATA_DIR, 'fcm-tokens.json');
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+interface StoredFcmToken {
+  token: string;
+  platform: 'android';
+  updatedAt: string;
+}
+
+interface FcmServiceAccount {
+  projectId: string;
+  clientEmail: string;
+  privateKey: string;
+  tokenUri: string;
+}
 
 interface StoredPushSubscription {
   endpoint: string;
@@ -217,11 +231,225 @@ async function sendWebPushToUser(userId: string, payload: WebPushPayload): Promi
   return sentCount;
 }
 
+// --- Firebase Cloud Messaging (FCM HTTP v1, zero extra npm deps) ---
+function loadFcmServiceAccount(): FcmServiceAccount | null {
+  let raw = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!raw) {
+    const b64 = (process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 || '').trim();
+    if (b64) {
+      try {
+        raw = Buffer.from(b64, 'base64').toString('utf8').trim();
+      } catch {
+        return null;
+      }
+    }
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const projectId = typeof parsed.project_id === 'string' ? parsed.project_id.trim() : '';
+    const clientEmail = typeof parsed.client_email === 'string' ? parsed.client_email.trim() : '';
+    const privateKeyRaw = typeof parsed.private_key === 'string' ? parsed.private_key : '';
+    const privateKey = privateKeyRaw.replace(/\\n/g, '\n').trim();
+    const tokenUriRaw = typeof parsed.token_uri === 'string' ? parsed.token_uri.trim() : '';
+    const tokenUri =
+      tokenUriRaw && tokenUriRaw.startsWith('https://oauth2.googleapis.com/')
+        ? tokenUriRaw
+        : 'https://oauth2.googleapis.com/token';
+    if (!projectId || !clientEmail || !privateKey.includes('BEGIN PRIVATE KEY')) {
+      return null;
+    }
+    return { projectId, clientEmail, privateKey, tokenUri };
+  } catch {
+    return null;
+  }
+}
+
+const fcmServiceAccount = loadFcmServiceAccount();
+const fcmReady = Boolean(fcmServiceAccount);
+let cachedFcmAccessToken = '';
+let cachedFcmTokenExpiresAtMs = 0;
+
+function base64UrlEncode(input: string | Buffer): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+async function getFcmAccessToken(): Promise<string | null> {
+  if (!fcmServiceAccount) return null;
+  if (cachedFcmAccessToken && Date.now() < cachedFcmTokenExpiresAtMs - 60_000) {
+    return cachedFcmAccessToken;
+  }
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claims = base64UrlEncode(
+      JSON.stringify({
+        iss: fcmServiceAccount.clientEmail,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: fcmServiceAccount.tokenUri,
+        iat: nowSec,
+        exp: nowSec + 3600,
+      })
+    );
+    const unsignedJwt = `${header}.${claims}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(unsignedJwt);
+    signer.end();
+    const signature = base64UrlEncode(signer.sign(fcmServiceAccount.privateKey));
+    const assertion = `${unsignedJwt}.${signature}`;
+
+    const res = await fetch(fcmServiceAccount.tokenUri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }),
+    });
+    if (!res.ok) {
+      console.warn(`[FCM] OAuth token exchange failed with HTTP ${res.status}`);
+      return null;
+    }
+    const data = (await res.json()) as { access_token?: string; expires_in?: number };
+    if (!data?.access_token) return null;
+    cachedFcmAccessToken = data.access_token;
+    cachedFcmTokenExpiresAtMs = Date.now() + Math.max(300, Number(data.expires_in) || 3600) * 1000;
+    return cachedFcmAccessToken;
+  } catch (err) {
+    console.warn('[FCM] Failed to mint access token:', err instanceof Error ? err.message : 'unknown error');
+    return null;
+  }
+}
+
+function loadFcmTokens(): Record<string, StoredFcmToken[]> {
+  try {
+    if (fs.existsSync(FCM_TOKENS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(FCM_TOKENS_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Record<string, StoredFcmToken[]>;
+      }
+    }
+  } catch {
+    // Start empty
+  }
+  return {};
+}
+
+const fcmTokens: Record<string, StoredFcmToken[]> = loadFcmTokens();
+
+function persistFcmTokens() {
+  try {
+    const tmp = `${FCM_TOKENS_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(fcmTokens), 'utf8');
+    fs.renameSync(tmp, FCM_TOKENS_PATH);
+  } catch (err) {
+    console.error('Failed to persist FCM tokens:', err);
+  }
+}
+
+function isValidFcmToken(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return trimmed.length >= 20 && trimmed.length <= 4096 && !/\s/.test(trimmed);
+}
+
+async function sendFcmToUser(userId: string, payload: WebPushPayload): Promise<number> {
+  if (!fcmReady || !fcmServiceAccount) return 0;
+  const list = fcmTokens[userId];
+  if (!Array.isArray(list) || list.length === 0) return 0;
+  const accessToken = await getFcmAccessToken();
+  if (!accessToken) return 0;
+
+  const kind = payload.kind || 'message';
+  const ttlSec =
+    typeof payload.ttl === 'number' && payload.ttl > 0
+      ? Math.min(86400, Math.round(payload.ttl))
+      : kind === 'call' || kind === 'call_ended'
+        ? 60
+        : 86400;
+
+  const dataPayload: Record<string, string> = {
+    kind,
+    title: String(payload.title || 'Gvone Chat').slice(0, 120),
+    body: String(payload.body || 'New message').slice(0, 240),
+    conversationId: String(payload.conversationId || '').slice(0, 120),
+    messageId: String(payload.messageId || '').slice(0, 120),
+    callId: String(payload.callId || '').slice(0, 120),
+    callType: String(payload.callType || '').slice(0, 20),
+    callerId: String(payload.callerId || '').slice(0, 120),
+    callerName: String(payload.callerName || '').slice(0, 80),
+    force: payload.force ? 'true' : 'false',
+    quiet: payload.quiet ? 'true' : 'false',
+  };
+
+  const url = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(fcmServiceAccount.projectId)}/messages:send`;
+  const staleTokens = new Set<string>();
+  let sentCount = 0;
+
+  await Promise.all(
+    list.map(async (entry) => {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: {
+              token: entry.token,
+              android: {
+                priority: 'HIGH',
+                ttl: `${ttlSec}s`,
+              },
+              data: dataPayload,
+            },
+          }),
+        });
+        if (res.ok) {
+          sentCount += 1;
+          return;
+        }
+        const errText = await res.text().catch(() => '');
+        if (res.status === 404 || errText.includes('UNREGISTERED')) {
+          staleTokens.add(entry.token);
+        } else {
+          console.warn(`[FCM] Send failed for user=${userId} status=${res.status}`);
+        }
+      } catch (err) {
+        console.warn('[FCM] Send error:', err instanceof Error ? err.message : 'unknown error');
+      }
+    })
+  );
+
+  if (staleTokens.size > 0) {
+    fcmTokens[userId] = list.filter((entry) => !staleTokens.has(entry.token));
+    if (fcmTokens[userId].length === 0) {
+      delete fcmTokens[userId];
+    }
+    persistFcmTokens();
+  }
+
+  return sentCount;
+}
+
+async function sendAllPushToUser(userId: string, payload: WebPushPayload): Promise<number> {
+  const [webSent, fcmSent] = await Promise.all([
+    sendWebPushToUser(userId, payload),
+    sendFcmToUser(userId, payload),
+  ]);
+  return webSent + fcmSent;
+}
+
 async function sendIncomingCallPush(
   targetIds: string[],
   session: ActiveCallSession
 ): Promise<{ pushSentCount: number; pushTargets: string[] }> {
-  if (!webPushReady || targetIds.length === 0) {
+  if ((!webPushReady && !fcmReady) || targetIds.length === 0) {
     return { pushSentCount: 0, pushTargets: [] };
   }
   const typeLabel = session.callType === 'video' ? 'video' : 'voice';
@@ -240,7 +468,7 @@ async function sendIncomingCallPush(
   const pushTargets: string[] = [];
   await Promise.all(
     Array.from(new Set(targetIds)).map(async (uid) => {
-      const sent = await sendWebPushToUser(uid, {
+      const sent = await sendAllPushToUser(uid, {
         kind: 'call',
         title,
         body,
@@ -270,7 +498,7 @@ function sendCallEndedPush(
   session: ActiveCallSession,
   reason: 'ended' | 'missed' | 'canceled' | 'declined' | 'busy'
 ): void {
-  if (!webPushReady || targetIds.length === 0) return;
+  if ((!webPushReady && !fcmReady) || targetIds.length === 0) return;
   const typeLabel = session.callType === 'video' ? 'video' : 'voice';
   const isMissedLike = reason === 'missed' || reason === 'canceled';
   const icon =
@@ -282,7 +510,7 @@ function sendCallEndedPush(
     if (uid === session.callerId) continue;
     if (session.acceptedIds.has(uid) || session.rejectedIds.has(uid)) continue;
     if (isMissedLike) {
-      sendWebPushToUser(uid, {
+      sendAllPushToUser(uid, {
         kind: 'missed_call',
         title: session.isGroup ? session.conversationTitle || 'Group call' : session.callerName || 'Missed call',
         body: `Missed ${typeLabel} call from ${session.callerName || 'someone'}`,
@@ -298,7 +526,7 @@ function sendCallEndedPush(
         ttl: 86400,
       }).catch(() => {});
     } else {
-      sendWebPushToUser(uid, {
+      sendAllPushToUser(uid, {
         kind: 'call_ended',
         title: session.callerName || 'Call ended',
         body: 'Call ended',
@@ -313,7 +541,7 @@ function sendCallEndedPush(
 }
 
 function sendPushForMessage(conv: StoredConversation, message: StoredMessage): void {
-  if (!webPushReady || message.deleted) return;
+  if ((!webPushReady && !fcmReady) || message.deleted) return;
   if (message.attachment?.rss?.isRss || message.attachment?.bot?.isBot) return;
 
   const isGroup = conv.type === 'group';
@@ -329,7 +557,7 @@ function sendPushForMessage(conv: StoredConversation, message: StoredMessage): v
   if (recipients.length === 0) return;
 
   for (const recipientId of recipients) {
-    sendWebPushToUser(recipientId, {
+    sendAllPushToUser(recipientId, {
       title,
       body,
       conversationId: conv.id,
@@ -638,7 +866,8 @@ function isCallReachable(userId: string): boolean {
 
 function hasPushSubscription(userId: string): boolean {
   const list = pushSubscriptions[userId];
-  return Array.isArray(list) && list.length > 0;
+  const fcmList = fcmTokens[userId];
+  return (Array.isArray(list) && list.length > 0) || (Array.isArray(fcmList) && fcmList.length > 0);
 }
 
 function broadcastCallSignal(targetUserIds: string[], payload: unknown, excludeWs?: WebSocket) {
@@ -805,7 +1034,28 @@ async function startServer() {
   app.use(express.json({ limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, connectedClients: socketUsers.size, webPushReady });
+    res.json({ ok: true, connectedClients: socketUsers.size, webPushReady, fcmReady });
+  });
+
+  // Allow Capacitor Android APK WebView origins to call push API routes
+  const CAPACITOR_ALLOWED_ORIGINS = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+  ]);
+  app.use('/api/push', (req, res, next) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (origin && CAPACITOR_ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
   });
 
   const pushNotifyTimestamps = new Map<string, number[]>();
@@ -867,6 +1117,52 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/push/fcm-status', (_req, res) => {
+    res.json({ ok: true, ready: fcmReady });
+  });
+
+  app.post('/api/push/fcm-register', (req, res) => {
+    const userId = sanitizeText(req.body?.userId, 120);
+    const token = req.body?.token;
+    if (!userId || !isValidFcmToken(token)) {
+      res.status(400).json({ error: 'Valid userId and FCM registration token are required.' });
+      return;
+    }
+    if (!allowPushNotify(`fcmreg:${userId}`)) {
+      res.status(429).json({ error: 'Too many token registrations. Try again shortly.' });
+      return;
+    }
+    const cleanToken = token.trim();
+    const existing = Array.isArray(fcmTokens[userId]) ? fcmTokens[userId] : [];
+    const filtered = existing.filter((entry) => entry.token !== cleanToken);
+    filtered.push({
+      token: cleanToken,
+      platform: 'android',
+      updatedAt: new Date().toISOString(),
+    });
+    fcmTokens[userId] = filtered.slice(-10);
+    persistFcmTokens();
+    res.json({ ok: true, fcmReady, deviceCount: fcmTokens[userId].length });
+  });
+
+  app.post('/api/push/fcm-unregister', (req, res) => {
+    const userId = sanitizeText(req.body?.userId, 120);
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!userId || !token) {
+      res.status(400).json({ error: 'userId and token are required.' });
+      return;
+    }
+    const existing = fcmTokens[userId];
+    if (Array.isArray(existing)) {
+      fcmTokens[userId] = existing.filter((entry) => entry.token !== token);
+      if (fcmTokens[userId].length === 0) {
+        delete fcmTokens[userId];
+      }
+      persistFcmTokens();
+    }
+    res.json({ ok: true });
+  });
+
   app.post('/api/push/test', async (req, res) => {
     const userId = sanitizeText(req.body?.userId, 120);
     if (!userId) {
@@ -879,13 +1175,13 @@ async function startServer() {
     }
     const title = sanitizeText(req.body?.title, 100) || 'Gvone Chat';
     const body = sanitizeText(req.body?.body, 220) || 'Background push alerts are working on this device.';
-    const sent = await sendWebPushToUser(userId, {
+    const sent = await sendAllPushToUser(userId, {
       title,
       body,
       tag: 'gvone-test-push',
       force: true,
     });
-    res.json({ ok: true, sent });
+    res.json({ ok: true, sent, fcmReady });
   });
 
   app.post('/api/push/notify', async (req, res) => {
@@ -920,7 +1216,7 @@ async function startServer() {
     const force = req.body?.force === true;
     await Promise.all(
       recipientIds.map(async (rid) => {
-        sent += await sendWebPushToUser(rid, {
+        sent += await sendAllPushToUser(rid, {
           title,
           body,
           conversationId,

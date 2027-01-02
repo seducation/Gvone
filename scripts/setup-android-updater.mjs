@@ -8,7 +8,10 @@ const JAVA_DEST_DIR = path.join(ANDROID_DIR, 'app', 'src', 'main', 'java', 'app'
 const MANIFEST_PATH = path.join(ANDROID_DIR, 'app', 'src', 'main', 'AndroidManifest.xml');
 const STRINGS_PATH = path.join(ANDROID_DIR, 'app', 'src', 'main', 'res', 'values', 'strings.xml');
 const FILE_PATHS_XML = path.join(ANDROID_DIR, 'app', 'src', 'main', 'res', 'xml', 'file_paths.xml');
+const ROOT_BUILD_GRADLE_PATH = path.join(ANDROID_DIR, 'build.gradle');
 const BUILD_GRADLE_PATH = path.join(ANDROID_DIR, 'app', 'build.gradle');
+const GOOGLE_SERVICES_JSON_PATH = path.join(ANDROID_DIR, 'app', 'google-services.json');
+const FCM_JAVA_SRC_PATH = path.join(ROOT, 'android-native', 'fcm', 'GvoneFirebaseMessagingService.java');
 
 function escapeXml(value) {
   return String(value)
@@ -260,10 +263,92 @@ function updateBuildGradleVersion() {
   }
 }
 
+function configureFcmIfPresent() {
+  if (!fs.existsSync(GOOGLE_SERVICES_JSON_PATH)) {
+    console.log('FCM skipped: android/app/google-services.json not found (building without Firebase dependency).');
+    return;
+  }
+  if (!fs.existsSync(FCM_JAVA_SRC_PATH)) {
+    console.warn(`Warning: ${FCM_JAVA_SRC_PATH} missing; skipping FCM setup.`);
+    return;
+  }
+
+  fs.mkdirSync(JAVA_DEST_DIR, { recursive: true });
+  const fcmDest = path.join(JAVA_DEST_DIR, 'GvoneFirebaseMessagingService.java');
+  fs.copyFileSync(FCM_JAVA_SRC_PATH, fcmDest);
+  console.log(`Copied GvoneFirebaseMessagingService.java -> ${path.relative(ROOT, fcmDest)}`);
+
+  if (fs.existsSync(ROOT_BUILD_GRADLE_PATH)) {
+    let rootGradle = fs.readFileSync(ROOT_BUILD_GRADLE_PATH, 'utf8');
+    if (!rootGradle.includes('com.google.gms:google-services')) {
+      const next = rootGradle.replace(
+        /(dependencies\s*\{)/,
+        `$1\n        classpath 'com.google.gms:google-services:4.4.2'`
+      );
+      if (next !== rootGradle) {
+        fs.writeFileSync(ROOT_BUILD_GRADLE_PATH, next, 'utf8');
+        console.log('Added google-services classpath to android/build.gradle');
+      }
+    }
+  }
+
+  if (fs.existsSync(BUILD_GRADLE_PATH)) {
+    let appGradle = fs.readFileSync(BUILD_GRADLE_PATH, 'utf8');
+    let changed = false;
+    if (!appGradle.includes('com.google.firebase:firebase-messaging')) {
+      const next = appGradle.replace(
+        /(dependencies\s*\{)/,
+        `$1\n    implementation 'com.google.firebase:firebase-messaging:24.1.0'`
+      );
+      if (next !== appGradle) {
+        appGradle = next;
+        changed = true;
+        console.log('Added firebase-messaging dependency to android/app/build.gradle');
+      }
+    }
+    if (!appGradle.includes('com.google.gms.google-services')) {
+      appGradle = `${appGradle.trimEnd()}\n\napply plugin: 'com.google.gms.google-services'\n`;
+      changed = true;
+      console.log('Applied com.google.gms.google-services plugin to android/app/build.gradle');
+    }
+    if (changed) {
+      fs.writeFileSync(BUILD_GRADLE_PATH, appGradle, 'utf8');
+    }
+  }
+
+  if (fs.existsSync(MANIFEST_PATH)) {
+    let xml = fs.readFileSync(MANIFEST_PATH, 'utf8');
+    let changed = false;
+    if (!xml.includes('android:name=".GvoneFirebaseMessagingService"') && !xml.includes('app.gvone.chat.GvoneFirebaseMessagingService')) {
+      const fcmServiceXml = `
+        <service
+            android:name=".GvoneFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="gvone_messages" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_gvone" />`;
+      xml = xml.replace(/<\/application>/, `${fcmServiceXml}\n    </application>`);
+      changed = true;
+      console.log('Added GvoneFirebaseMessagingService declaration to AndroidManifest.xml');
+    }
+    if (changed) {
+      fs.writeFileSync(MANIFEST_PATH, xml, 'utf8');
+    }
+  }
+}
+
 ensureAndroidProjectExists();
 copyNativeJavaFiles();
 updateStringsXml();
 updateAndroidManifest();
 updateFilePathsXml();
 updateBuildGradleVersion();
+configureFcmIfPresent();
 console.log('Gvone native Android updater setup complete.');

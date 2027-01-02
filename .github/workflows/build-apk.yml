@@ -128,6 +128,7 @@ jobs:
           VITE_APPWRITE_CONVERSATIONS_COLLECTION_ID: ${{ vars.VITE_APPWRITE_CONVERSATIONS_COLLECTION_ID }}
           VITE_APPWRITE_MESSAGES_COLLECTION_ID: ${{ vars.VITE_APPWRITE_MESSAGES_COLLECTION_ID }}
           VITE_APPWRITE_BUCKET_ID: ${{ vars.VITE_APPWRITE_BUCKET_ID }}
+          VITE_PUSH_API_URL: ${{ vars.VITE_PUSH_API_URL }}
 
       - name: Install Capacitor 7 and plugins
         run: npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/app@7 @capacitor/clipboard@7
@@ -209,6 +210,29 @@ jobs:
               );
             }
             fs.writeFileSync(file, xml, "utf8");
+          '
+
+      - name: Configure optional Firebase Cloud Messaging (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "GOOGLE_SERVICES_JSON secret not set — building APK without FCM."
+            exit 0
+          fi
+          node -e '
+            const fs = require("fs");
+            const raw = (process.env.GOOGLE_SERVICES_JSON || "").trim();
+            let jsonText = raw;
+            if (!raw.startsWith("{")) {
+              jsonText = Buffer.from(raw.replace(/\s+/g, ""), "base64").toString("utf8").trim();
+            }
+            const parsed = JSON.parse(jsonText);
+            if (!parsed.project_info || !parsed.client) {
+              throw new Error("Invalid google-services.json structure");
+            }
+            fs.writeFileSync("android/app/google-services.json", jsonText + "\n", "utf8");
+            console.log("Wrote android/app/google-services.json (FCM enabled).");
           '
 
       - name: Install native Gvone in-app updater (UpdateManager + FileProvider + JS bridge)

@@ -10,7 +10,9 @@ import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Proxy;
 import java.util.Locale;
+import org.json.JSONObject;
 
 /**
  * Narrowly scoped JavaScript bridge exposed as window.GvoneNotify.
@@ -172,6 +174,92 @@ public class GvoneNotifyBridge {
     @JavascriptInterface
     public boolean isServiceRunning() {
         return GvoneBackgroundService.isRunning();
+    }
+
+    @JavascriptInterface
+    public boolean isFcmConfigured() {
+        try {
+            Class.forName("com.google.firebase.messaging.FirebaseMessaging");
+            Class.forName("app.gvone.chat.GvoneFirebaseMessagingService");
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public String getFcmToken() {
+        String cached = GvoneBackgroundService.getSavedFcmToken(appContext);
+        if (cached != null && !cached.isEmpty()) {
+            return cached;
+        }
+        if (isFcmConfigured()) {
+            fetchFcmTokenAsync();
+        }
+        return "";
+    }
+
+    @JavascriptInterface
+    public void refreshFcmToken() {
+        runIfTrustedOrigin(this::fetchFcmTokenAsync);
+    }
+
+    private void fetchFcmTokenAsync() {
+        if (!isFcmConfigured()) return;
+        try {
+            Class<?> fmClass = Class.forName("com.google.firebase.messaging.FirebaseMessaging");
+            Object fm = fmClass.getMethod("getInstance").invoke(null);
+            Object task = fmClass.getMethod("getToken").invoke(fm);
+            if (task == null) return;
+            Class<?> listenerClass = Class.forName("com.google.android.gms.tasks.OnCompleteListener");
+            Object proxy = Proxy.newProxyInstance(
+                    listenerClass.getClassLoader(),
+                    new Class<?>[] { listenerClass },
+                    (obj, method, args) -> {
+                        if ("onComplete".equals(method.getName()) && args != null && args.length == 1 && args[0] != null) {
+                            try {
+                                Object ok = args[0].getClass().getMethod("isSuccessful").invoke(args[0]);
+                                if (Boolean.TRUE.equals(ok)) {
+                                    Object res = args[0].getClass().getMethod("getResult").invoke(args[0]);
+                                    if (res instanceof String) {
+                                        String token = ((String) res).trim();
+                                        if (!token.isEmpty()) {
+                                            GvoneBackgroundService.saveFcmToken(appContext, token);
+                                            GvoneBackgroundService.registerFcmTokenWithServerAsync(appContext, token);
+                                            emitFcmTokenEvent(token);
+                                        }
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                                // Ignore Firebase task reflection errors
+                            }
+                        }
+                        return null;
+                    }
+            );
+            task.getClass().getMethod("addOnCompleteListener", listenerClass).invoke(task, proxy);
+        } catch (Throwable ignored) {
+            // Firebase not configured in this build
+        }
+    }
+
+    private void emitFcmTokenEvent(String token) {
+        WebView webView = webViewRef.get();
+        if (webView == null) return;
+        final String quoted = JSONObject.quote(token);
+        final String script =
+                "(function(){try{" +
+                "window.dispatchEvent(new CustomEvent('gvone:fcm-token',{detail:{token:" + quoted + "}}));" +
+                "}catch(e){}})();";
+        webView.post(() -> {
+            try {
+                if (isTrustedAppOrigin(webView.getUrl())) {
+                    webView.evaluateJavascript(script, null);
+                }
+            } catch (Exception ignored) {
+                // Ignore
+            }
+        });
     }
 
     private void runIfTrustedOrigin(Runnable action) {

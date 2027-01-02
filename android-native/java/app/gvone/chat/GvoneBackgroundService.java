@@ -122,6 +122,12 @@ public class GvoneBackgroundService extends Service {
             }
             putIfPresent(ed, obj, "quietHoursStart");
             putIfPresent(ed, obj, "quietHoursEnd");
+            if (obj.has("pushApiUrl")) {
+                String apiUrl = trimTrailingSlash(obj.optString("pushApiUrl", ""));
+                if (!apiUrl.isEmpty() && apiUrl.startsWith("https://")) {
+                    ed.putString("pushApiUrl", apiUrl);
+                }
+            }
 
             if (!prefs.contains("configuredAtMs")) {
                 ed.putLong("configuredAtMs", System.currentTimeMillis());
@@ -170,6 +176,158 @@ public class GvoneBackgroundService extends Service {
         if (seen.add(messageId.trim())) {
             prefs.edit().putString("seenMessageIdsCsv", joinTrimmed(seen, MAX_SEEN_IDS)).apply();
         }
+    }
+
+    public static void saveFcmToken(Context context, String token) {
+        if (context == null || token == null || token.trim().isEmpty()) return;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("fcmToken", token.trim())
+                .apply();
+    }
+
+    public static String getSavedFcmToken(Context context) {
+        if (context == null) return "";
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("fcmToken", "");
+    }
+
+    public static boolean shouldAlertForFcm(
+            Context context,
+            String conversationId,
+            String messageId,
+            boolean force
+    ) {
+        if (context == null || !hasNotificationPermission(context)) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!force && !prefs.getBoolean("enabled", true)) return false;
+        if (conversationId != null && !conversationId.trim().isEmpty()) {
+            Set<String> muted = prefs.getStringSet("mutedIds", new HashSet<>());
+            if (!force && muted != null && muted.contains(conversationId.trim())) {
+                return false;
+            }
+        }
+        if (messageId != null && !messageId.trim().isEmpty()) {
+            LinkedHashSet<String> seen = loadSeenSet(prefs);
+            if (!seen.add(messageId.trim())) {
+                return false;
+            }
+            prefs.edit().putString("seenMessageIdsCsv", joinTrimmed(seen, MAX_SEEN_IDS)).apply();
+        }
+        return true;
+    }
+
+    public static boolean isQuietAlertNow(Context context) {
+        if (context == null) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return isWithinQuietHours(prefs)
+                || (!prefs.getBoolean("sound", true) && !prefs.getBoolean("headsUp", true));
+    }
+
+    public static boolean shouldVibrateAlert(Context context) {
+        if (context == null) return true;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean("vibration", true);
+    }
+
+    public static boolean isPreviewsEnabled(Context context) {
+        if (context == null) return true;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean("previews", true);
+    }
+
+    public static void cancelCallNotification(Context context, String callId) {
+        if (context == null || callId == null || callId.trim().isEmpty()) return;
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(stableNotifId("gvone_call_" + callId.trim()));
+            }
+        } catch (Exception ignored) {
+            // Ignore
+        }
+    }
+
+    public static boolean postCallNotification(
+            Context context,
+            String callId,
+            String conversationId,
+            String title,
+            String body
+    ) {
+        if (context == null || !hasNotificationPermission(context)) return false;
+        ensureChannels(context);
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+
+        String safeCallId = (callId != null && !callId.trim().isEmpty()) ? callId.trim() : String.valueOf(System.currentTimeMillis());
+        String safeConvId = conversationId != null ? conversationId.trim() : "";
+        String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Incoming call";
+        String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Tap to answer";
+
+        Intent tapIntent = new Intent(context, MainActivity.class);
+        tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (!safeConvId.isEmpty()) {
+            tapIntent.putExtra(EXTRA_CONVERSATION_ID, safeConvId);
+        }
+        int notifId = stableNotifId("gvone_call_" + safeCallId);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, tapIntent, piFlags);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, "gvone_calls")
+                .setSmallIcon(getSmallIconResId(context))
+                .setColor(Color.parseColor("#22C55E"))
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setAutoCancel(true)
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setContentIntent(contentIntent)
+                .setFullScreenIntent(contentIntent, true);
+        nm.notify(notifId, builder.build());
+        return true;
+    }
+
+    private static final ExecutorService FCM_EXECUTOR = Executors.newSingleThreadExecutor();
+
+    public static void registerFcmTokenWithServerAsync(Context context, String token) {
+        if (context == null || token == null || token.trim().isEmpty()) return;
+        final Context appCtx = context.getApplicationContext();
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        final String apiUrl = trimTrailingSlash(prefs.getString("pushApiUrl", ""));
+        final String userId = prefs.getString("userId", "").trim();
+        if (apiUrl.isEmpty() || !apiUrl.startsWith("https://") || userId.isEmpty()) return;
+        final String cleanToken = token.trim();
+        FCM_EXECUTOR.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(apiUrl + "/api/push/fcm-register");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                JSONObject payload = new JSONObject();
+                payload.put("userId", userId);
+                payload.put("token", cleanToken);
+                payload.put("platform", "android");
+                byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(body.length);
+                conn.getOutputStream().write(body);
+                conn.getResponseCode();
+            } catch (Exception e) {
+                Log.w(TAG, "FCM token re-registration failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
     }
 
     public static void clearConfig(Context context) {
@@ -869,6 +1027,18 @@ public class GvoneBackgroundService extends Service {
         quiet.enableVibration(false);
         quiet.enableLights(false);
         nm.createNotificationChannel(quiet);
+
+        NotificationChannel calls = new NotificationChannel(
+                "gvone_calls",
+                "Voice & Video Calls",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        calls.setDescription("Incoming and missed voice or video calls");
+        calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        calls.enableVibration(true);
+        calls.enableLights(true);
+        calls.setLightColor(Color.parseColor("#22C55E"));
+        nm.createNotificationChannel(calls);
     }
 
     private static int getSmallIconResId(Context context) {

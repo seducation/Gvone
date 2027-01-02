@@ -22,6 +22,7 @@ import {
   isCapacitorNative,
   isLikelyStandaloneIOS,
   isNativeBatteryOptimizationIgnored,
+  isNativeFcmConfigured,
   openNativeAppSettings,
   registerNativeAppResumeListener,
   requestNativeIgnoreBatteryOptimizations,
@@ -836,7 +837,11 @@ export function ProfileView({
                             : 'Blocked in browser/phone site settings'
                           : notificationPrefs.desktop && notificationPermission === 'granted'
                             ? isCapacitorNative()
-                              ? 'Active via Android notification channels (messages, calls & reminders)'
+                              ? pushSubscribed
+                                ? 'FCM push active — instant alerts even after closing the app'
+                                : isNativeFcmConfigured()
+                                  ? 'Firebase included — waiting for push server connection'
+                                  : 'Android background sync active (add Firebase for closed-app FCM push)'
                               : pushSubscribed
                                 ? 'Background push active — wakes phone even when screen is off'
                                 : 'Active via service worker (reopen app to register locked-screen push)'
