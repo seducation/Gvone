@@ -68,7 +68,10 @@ public class MainActivity extends BridgeActivity {
 
     private void handleNotificationIntent(Intent intent) {
         if (intent == null) return;
-        final String convId = intent.getStringExtra(GvoneBackgroundService.EXTRA_CONVERSATION_ID);
+        String convId = intent.getStringExtra(GvoneBackgroundService.EXTRA_CONVERSATION_ID);
+        if (convId == null || convId.trim().isEmpty()) {
+            convId = intent.getStringExtra("conversationId");
+        }
         if (convId == null || convId.trim().isEmpty()) return;
         if (notifyBridge != null) {
             notifyBridge.setPendingConversationId(convId);

@@ -321,7 +321,10 @@ public class GvoneBackgroundService extends Service {
                 byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
                 conn.setFixedLengthStreamingMode(body.length);
                 conn.getOutputStream().write(body);
-                conn.getResponseCode();
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    Log.w(TAG, "FCM token registration returned HTTP " + code);
+                }
             } catch (Exception e) {
                 Log.w(TAG, "FCM token re-registration failed: " + e.getMessage());
             } finally {

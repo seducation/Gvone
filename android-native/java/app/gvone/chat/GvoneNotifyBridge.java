@@ -46,6 +46,14 @@ public class GvoneNotifyBridge {
     public void configure(String configJson) {
         runIfTrustedOrigin(() -> {
             GvoneBackgroundService.saveConfig(appContext, configJson);
+            if (isFcmConfigured()) {
+                String cachedToken = GvoneBackgroundService.getSavedFcmToken(appContext);
+                if (cachedToken != null && !cachedToken.isEmpty()) {
+                    GvoneBackgroundService.registerFcmTokenWithServerAsync(appContext, cachedToken);
+                } else {
+                    fetchFcmTokenAsync();
+                }
+            }
             if (GvoneBackgroundService.shouldRun(appContext)) {
                 GvoneBackgroundService.startIfAllowed(appContext);
                 if (!GvoneBackgroundService.isAppInForeground()) {

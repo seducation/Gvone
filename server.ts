@@ -269,6 +269,8 @@ const fcmServiceAccount = loadFcmServiceAccount();
 const fcmReady = Boolean(fcmServiceAccount);
 let cachedFcmAccessToken = '';
 let cachedFcmTokenExpiresAtMs = 0;
+let lastFcmError = '';
+let lastFcmErrorAt = '';
 
 function base64UrlEncode(input: string | Buffer): string {
   return Buffer.from(input)
@@ -390,9 +392,46 @@ async function sendFcmToUser(userId: string, payload: WebPushPayload): Promise<n
   const staleTokens = new Set<string>();
   let sentCount = 0;
 
+  // Include a system-rendered android.notification block for messages and missed calls
+  // so Google Play Services displays them even when the app is killed / swiped from Recents
+  // on strict OEM Android skins. Keep live 'call' and 'call_ended' data-only so the native
+  // messaging service can post/cancel the full-screen call notification.
+  const includeAndroidNotification = kind === 'message' || kind === 'missed_call';
+  const notifTag =
+    payload.tag ||
+    (payload.callId
+      ? `gvone_call_${payload.callId}`
+      : payload.conversationId
+        ? `gvone_conv_${payload.conversationId}`
+        : 'gvone_push');
+  const channelId =
+    kind === 'missed_call'
+      ? 'gvone_calls'
+      : payload.quiet
+        ? 'gvone_messages_quiet'
+        : 'gvone_messages';
+
   await Promise.all(
     list.map(async (entry) => {
       try {
+        const androidConfig: Record<string, unknown> = {
+          priority: 'HIGH',
+          ttl: `${ttlSec}s`,
+        };
+        if (includeAndroidNotification) {
+          androidConfig.notification = {
+            title: dataPayload.title,
+            body: dataPayload.body,
+            channel_id: channelId,
+            icon: 'ic_stat_gvone',
+            color: kind === 'missed_call' ? '#F43F5E' : '#3EA6FF',
+            tag: notifTag,
+            notification_priority: payload.quiet ? 'PRIORITY_LOW' : 'PRIORITY_HIGH',
+            visibility: payload.quiet ? 'PRIVATE' : 'PUBLIC',
+            default_sound: !payload.quiet,
+            default_vibrate_timings: !payload.quiet,
+          };
+        }
         const res = await fetch(url, {
           method: 'POST',
           headers: {
@@ -402,10 +441,7 @@ async function sendFcmToUser(userId: string, payload: WebPushPayload): Promise<n
           body: JSON.stringify({
             message: {
               token: entry.token,
-              android: {
-                priority: 'HIGH',
-                ttl: `${ttlSec}s`,
-              },
+              android: androidConfig,
               data: dataPayload,
             },
           }),
@@ -415,13 +451,21 @@ async function sendFcmToUser(userId: string, payload: WebPushPayload): Promise<n
           return;
         }
         const errText = await res.text().catch(() => '');
+        const cleanErr = errText.replace(/\s+/g, ' ').trim().slice(0, 240);
         if (res.status === 404 || errText.includes('UNREGISTERED')) {
           staleTokens.add(entry.token);
+          lastFcmError = `UNREGISTERED (HTTP ${res.status})`;
+          lastFcmErrorAt = new Date().toISOString();
         } else {
-          console.warn(`[FCM] Send failed for user=${userId} status=${res.status}`);
+          lastFcmError = `HTTP ${res.status}: ${cleanErr || 'unknown error'}`;
+          lastFcmErrorAt = new Date().toISOString();
+          console.warn(`[FCM] Send failed for user=${userId} status=${res.status}: ${cleanErr}`);
         }
       } catch (err) {
-        console.warn('[FCM] Send error:', err instanceof Error ? err.message : 'unknown error');
+        const msg = err instanceof Error ? err.message : 'unknown error';
+        lastFcmError = msg;
+        lastFcmErrorAt = new Date().toISOString();
+        console.warn('[FCM] Send error:', msg);
       }
     })
   );
@@ -1118,7 +1162,20 @@ async function startServer() {
   });
 
   app.get('/api/push/fcm-status', (_req, res) => {
-    res.json({ ok: true, ready: fcmReady });
+    const userCount = Object.keys(fcmTokens).length;
+    const tokenCount = Object.values(fcmTokens).reduce(
+      (acc, list) => acc + (Array.isArray(list) ? list.length : 0),
+      0
+    );
+    res.json({
+      ok: true,
+      ready: fcmReady,
+      projectId: fcmServiceAccount?.projectId || null,
+      registeredUsers: userCount,
+      registeredDevices: tokenCount,
+      lastError: lastFcmError || null,
+      lastErrorAt: lastFcmErrorAt || null,
+    });
   });
 
   app.post('/api/push/fcm-register', (req, res) => {

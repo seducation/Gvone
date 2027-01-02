@@ -26,16 +26,19 @@ public class GvoneFirebaseMessagingService extends FirebaseMessagingService {
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         super.onMessageReceived(remoteMessage);
         Map<String, String> data = remoteMessage.getData();
-        if (data == null || data.isEmpty()) return;
+        RemoteMessage.Notification notif = remoteMessage.getNotification();
+        if ((data == null || data.isEmpty()) && notif == null) return;
 
-        String kind = safe(data.get("kind"));
+        String kind = data != null ? safe(data.get("kind")) : "";
         if (kind.isEmpty()) kind = "message";
-        String convId = safe(data.get("conversationId"));
-        String msgId = safe(data.get("messageId"));
-        String callId = safe(data.get("callId"));
-        String title = safe(data.get("title"));
-        String body = safe(data.get("body"));
-        boolean force = "true".equalsIgnoreCase(safe(data.get("force")));
+        String convId = data != null ? safe(data.get("conversationId")) : "";
+        String msgId = data != null ? safe(data.get("messageId")) : "";
+        String callId = data != null ? safe(data.get("callId")) : "";
+        String title = data != null ? safe(data.get("title")) : "";
+        if (title.isEmpty() && notif != null) title = safe(notif.getTitle());
+        String body = data != null ? safe(data.get("body")) : "";
+        if (body.isEmpty() && notif != null) body = safe(notif.getBody());
+        boolean force = data != null && "true".equalsIgnoreCase(safe(data.get("force")));
 
         // Skip showing a duplicate alert while the user is actively viewing the app
         if (GvoneBackgroundService.isAppInForeground() && !force && !"call".equals(kind)) {

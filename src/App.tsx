@@ -442,28 +442,40 @@ export default function App() {
           .catch(() => {});
       }
     };
+    const attemptFcmSync = () => {
+      if (notificationPrefs.enabled && notificationPrefs.desktop && notificationPermission === 'granted') {
+        if (isCapacitorNative()) {
+          syncFcmTokenWithServer(userId)
+            .then((ok) => setPushSubscribed(ok))
+            .catch(() => setPushSubscribed(false));
+        } else {
+          syncPushSubscription(userId)
+            .then((ok) => setPushSubscribed(ok))
+            .catch(() => setPushSubscribed(false));
+        }
+      } else if (!notificationPrefs.enabled || !notificationPrefs.desktop) {
+        setPushSubscribed(false);
+        if (isCapacitorNative()) {
+          unregisterFcmTokenWithServer(userId).catch(() => {});
+        } else {
+          unsubscribePushDevice(userId).catch(() => {});
+        }
+      }
+    };
+    const handleOnlineRetry = () => {
+      if (notificationPrefs.enabled && notificationPrefs.desktop && notificationPermission === 'granted') {
+        attemptFcmSync();
+      }
+    };
     if (isCapacitorNative()) {
       window.addEventListener('gvone:fcm-token', handleFcmToken);
     }
-    if (notificationPrefs.enabled && notificationPrefs.desktop && notificationPermission === 'granted') {
-      if (isCapacitorNative()) {
-        syncFcmTokenWithServer(userId)
-          .then((ok) => setPushSubscribed(ok))
-          .catch(() => setPushSubscribed(false));
-      } else {
-        syncPushSubscription(userId)
-          .then((ok) => setPushSubscribed(ok))
-          .catch(() => setPushSubscribed(false));
-      }
-    } else if (!notificationPrefs.enabled || !notificationPrefs.desktop) {
-      setPushSubscribed(false);
-      if (isCapacitorNative()) {
-        unregisterFcmTokenWithServer(userId).catch(() => {});
-      } else {
-        unsubscribePushDevice(userId).catch(() => {});
-      }
-    }
+    window.addEventListener('online', handleOnlineRetry);
+    const cleanupResumeSync = isCapacitorNative() ? registerNativeAppResumeListener(handleOnlineRetry) : () => {};
+    attemptFcmSync();
     return () => {
+      window.removeEventListener('online', handleOnlineRetry);
+      cleanupResumeSync();
       if (isCapacitorNative()) {
         window.removeEventListener('gvone:fcm-token', handleFcmToken);
       }
@@ -778,6 +790,30 @@ export default function App() {
             m.id === clientId ? { ...confirmed, pending: false, queued: false } : m
           )
         );
+        if (
+          mode === 'appwrite' &&
+          convObj &&
+          !isBotConversation(convObj) &&
+          !isRssConversation(convObj) &&
+          !isSpaceConversation(convObj) &&
+          !isWebConversation(convObj)
+        ) {
+          const recipients = convObj.participantIds.filter(
+            (pid) => pid !== me.id && !(Array.isArray(convObj.mutedBy) && convObj.mutedBy.includes(pid))
+          );
+          if (recipients.length > 0) {
+            const isGroup = convObj.type === 'group';
+            notifyRecipientsViaServerPush({
+              senderId: me.id,
+              recipientIds: recipients,
+              conversationId: convObj.id,
+              messageId: confirmed.id,
+              title: isGroup ? `${convObj.title || 'Group'} · ${me.name}` : me.name,
+              body: text.slice(0, 180) || 'New message',
+              icon: (isGroup ? convObj.avatarUrl : me.avatarUrl) || './pwa-192x192.png',
+            });
+          }
+        }
         showToast('Reply sent.');
       } catch (err) {
         if (isOfflineOrNetworkError(err)) {
@@ -800,7 +836,7 @@ export default function App() {
         }
       }
     },
-    [enqueueOfflineText, keepChatsMap, showToast]
+    [enqueueOfflineText, keepChatsMap, mode, showToast]
   );
 
   // Initialize native Android notification channels and permission cache once on boot
@@ -3930,6 +3966,34 @@ export default function App() {
         setMessages((prev) =>
           prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
         );
+        if (mode === 'appwrite') {
+          const me = currentUserRef.current;
+          const conv = conversationsRef.current.find((c) => c.id === convId);
+          if (
+            conv &&
+            me &&
+            !isBotConversation(conv) &&
+            !isRssConversation(conv) &&
+            !isSpaceConversation(conv) &&
+            !isWebConversation(conv)
+          ) {
+            const recipients = conv.participantIds.filter(
+              (pid) => pid !== me.id && !(Array.isArray(conv.mutedBy) && conv.mutedBy.includes(pid))
+            );
+            if (recipients.length > 0) {
+              const isGroup = conv.type === 'group';
+              notifyRecipientsViaServerPush({
+                senderId: me.id,
+                recipientIds: recipients,
+                conversationId: conv.id,
+                messageId: confirmed.id,
+                title: isGroup ? `${conv.title || 'Group'} · ${me.name}` : me.name,
+                body: mediaKind === 'video' ? 'Sent a Snap video' : 'Sent a Snap photo',
+                icon: (isGroup ? conv.avatarUrl : me.avatarUrl) || './pwa-192x192.png',
+              });
+            }
+          }
+        }
         sentCount += 1;
       }
       showToast(
@@ -3938,7 +4002,7 @@ export default function App() {
           : 'Snap sent — viewable on profile icon.'
       );
     },
-    [snapModal.conversationId, showToast]
+    [snapModal.conversationId, mode, showToast]
   );
 
   const handleSendText = async (
@@ -4165,9 +4229,35 @@ export default function App() {
       setMessages((prev) =>
         prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
       );
+      if (mode === 'appwrite') {
+        const conv = conversationsRef.current.find((c) => c.id === activeConversationId);
+        if (
+          conv &&
+          !isBotConversation(conv) &&
+          !isRssConversation(conv) &&
+          !isSpaceConversation(conv) &&
+          !isWebConversation(conv)
+        ) {
+          const recipients = conv.participantIds.filter(
+            (pid) => pid !== currentUser.id && !(Array.isArray(conv.mutedBy) && conv.mutedBy.includes(pid))
+          );
+          if (recipients.length > 0) {
+            const isGroup = conv.type === 'group';
+            notifyRecipientsViaServerPush({
+              senderId: currentUser.id,
+              recipientIds: recipients,
+              conversationId: conv.id,
+              messageId: confirmed.id,
+              title: isGroup ? `${conv.title || 'Group'} · ${currentUser.name}` : currentUser.name,
+              body: `Poll: ${poll.question}`.slice(0, 120),
+              icon: (isGroup ? conv.avatarUrl : currentUser.avatarUrl) || './pwa-192x192.png',
+            });
+          }
+        }
+      }
       showToast('Poll sent.');
     },
-    [currentUser, activeConversationId, showToast]
+    [currentUser, activeConversationId, mode, showToast]
   );
 
   const handleVotePoll = useCallback(
@@ -4225,9 +4315,35 @@ export default function App() {
       setMessages((prev) =>
         prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
       );
+      if (mode === 'appwrite') {
+        const conv = conversationsRef.current.find((c) => c.id === activeConversationId);
+        if (
+          conv &&
+          !isBotConversation(conv) &&
+          !isRssConversation(conv) &&
+          !isSpaceConversation(conv) &&
+          !isWebConversation(conv)
+        ) {
+          const recipients = conv.participantIds.filter(
+            (pid) => pid !== currentUser.id && !(Array.isArray(conv.mutedBy) && conv.mutedBy.includes(pid))
+          );
+          if (recipients.length > 0) {
+            const isGroup = conv.type === 'group';
+            notifyRecipientsViaServerPush({
+              senderId: currentUser.id,
+              recipientIds: recipients,
+              conversationId: conv.id,
+              messageId: confirmed.id,
+              title: isGroup ? `${conv.title || 'Group'} · ${currentUser.name}` : currentUser.name,
+              body: `Database: ${database.title}`.slice(0, 120),
+              icon: (isGroup ? conv.avatarUrl : currentUser.avatarUrl) || './pwa-192x192.png',
+            });
+          }
+        }
+      }
       showToast('Database added.');
     },
-    [currentUser, activeConversationId, showToast]
+    [currentUser, activeConversationId, mode, showToast]
   );
 
   const handleSaveCalendarEvent = useCallback(
@@ -4495,6 +4611,39 @@ export default function App() {
         setMessages((prev) =>
           prev.some((m) => m.id === confirmed.id) ? prev : [...prev, { ...confirmed, pending: false }]
         );
+        if (mode === 'appwrite') {
+          const conv = conversationsRef.current.find((c) => c.id === convId);
+          if (
+            conv &&
+            !isBotConversation(conv) &&
+            !isRssConversation(conv) &&
+            !isSpaceConversation(conv) &&
+            !isWebConversation(conv)
+          ) {
+            const recipients = conv.participantIds.filter(
+              (pid) => pid !== myUser.id && !(Array.isArray(conv.mutedBy) && conv.mutedBy.includes(pid))
+            );
+            if (recipients.length > 0) {
+              const isGroup = conv.type === 'group';
+              const fwdBody = sourcePoll
+                ? `Poll: ${sourcePoll.question}`.slice(0, 120)
+                : sourceMsg.type === 'image'
+                  ? 'Sent a photo'
+                  : sourceMsg.type === 'audio'
+                    ? 'Sent a voice message'
+                    : (sourceMsg.text || sourceMsg.attachment?.name || 'Forwarded message').slice(0, 180);
+              notifyRecipientsViaServerPush({
+                senderId: myUser.id,
+                recipientIds: recipients,
+                conversationId: conv.id,
+                messageId: confirmed.id,
+                title: isGroup ? `${conv.title || 'Group'} · ${myUser.name}` : myUser.name,
+                body: fwdBody,
+                icon: (isGroup ? conv.avatarUrl : myUser.avatarUrl) || './pwa-192x192.png',
+              });
+            }
+          }
+        }
         sentCount += 1;
       }
 
@@ -4504,7 +4653,7 @@ export default function App() {
           : `Forwarded to ${sentCount} chats.`
       );
     },
-    [showToast]
+    [mode, showToast]
   );
 
   const handleJumpToMessage = useCallback(
