@@ -106,7 +106,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               : isUpToDate
                 ? 'Gvone is up to date'
                 : isError
-                  ? 'Update check failed'
+                  ? 'Update failed'
                   : isForced
                     ? 'Required update available'
                     : hasUpdate

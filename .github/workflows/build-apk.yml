@@ -45,6 +45,7 @@ jobs:
       version_name: ${{ steps.version.outputs.name }}
       version_code: ${{ steps.version.outputs.code }}
       tag_name: ${{ steps.version.outputs.tag }}
+      signed: ${{ steps.signing.outputs.signed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -269,13 +270,6 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build installable debug APK
-        working-directory: android
-        run: |
-          ./gradlew assembleDebug --no-daemon --stacktrace
-          mkdir -p ../build-artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk ../build-artifacts/Gvone-debug.apk
-
       - name: Check signing secrets
         id: signing
         env:
@@ -316,6 +310,14 @@ jobs:
             echo "alias=" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Build installable debug APK (only when signing secrets are missing)
+        if: steps.signing.outputs.signed != 'true'
+        working-directory: android
+        run: |
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          mkdir -p ../build-artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk ../build-artifacts/Gvone-debug.apk
+
       - name: Build Play Store AAB and release APK
         working-directory: android
         env:
@@ -324,6 +326,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           IS_SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
+          mkdir -p ../build-artifacts
           if [ "$IS_SIGNED" = "true" ]; then
             ./gradlew bundleRelease assembleRelease --no-daemon --stacktrace \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
@@ -365,7 +368,16 @@ jobs:
           fi
           node scripts/generate-version-json.mjs --out "build-artifacts/version.json"
 
-      - name: Upload Gvone debug APK
+      - name: Upload signed Gvone release APK
+        if: steps.signing.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gvone-release-apk
+          path: build-artifacts/Gvone-release.apk
+          if-no-files-found: error
+
+      - name: Upload Gvone debug APK (unsigned fallback)
+        if: steps.signing.outputs.signed != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Gvone-debug-apk
@@ -400,6 +412,7 @@ jobs:
           path: release-assets
 
       - name: Download debug APK fallback
+        if: needs.build-android.outputs.signed != 'true'
         uses: actions/download-artifact@v4
         with:
           name: Gvone-debug-apk
