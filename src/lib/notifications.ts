@@ -182,11 +182,24 @@ interface CapAppStatePlugin {
   ) => Promise<{ remove: () => void }> | { remove: () => void };
 }
 
+interface CapHttpPlugin {
+  request?: (options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    data?: unknown;
+    responseType?: string;
+    connectTimeout?: number;
+    readTimeout?: number;
+  }) => Promise<{ status?: number; data?: unknown }>;
+}
+
 function getCapacitorGlobal(): {
   isNativePlatform?: () => boolean;
   Plugins?: {
     LocalNotifications?: CapLocalNotificationsPlugin;
     App?: CapAppStatePlugin;
+    CapacitorHttp?: CapHttpPlugin;
   };
 } | null {
   if (typeof window === 'undefined') return null;
@@ -198,6 +211,7 @@ function getCapacitorGlobal(): {
           Plugins?: {
             LocalNotifications?: CapLocalNotificationsPlugin;
             App?: CapAppStatePlugin;
+            CapacitorHttp?: CapHttpPlugin;
           };
         };
       }
@@ -525,25 +539,94 @@ export function refreshNativeFcmToken(): void {
   }
 }
 
+let lastFcmDiagnostic = '';
+
+export function getFcmDiagnosticMessage(): string {
+  return lastFcmDiagnostic;
+}
+
+async function pushApiPost(
+  endpoint: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
+  const capHttp = isCapacitorNative() ? getCapacitorGlobal()?.Plugins?.CapacitorHttp : null;
+  if (capHttp?.request) {
+    try {
+      const res = await capHttp.request({
+        url: endpoint,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        data: payload,
+        responseType: 'text',
+        connectTimeout: 10000,
+        readTimeout: 12000,
+      });
+      const status = typeof res?.status === 'number' ? res.status : 0;
+      let parsed: Record<string, unknown> | null = null;
+      if (res?.data && typeof res.data === 'object') {
+        parsed = res.data as Record<string, unknown>;
+      } else if (typeof res?.data === 'string' && res.data.trim()) {
+        try {
+          parsed = JSON.parse(res.data) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+      return { ok: status >= 200 && status < 300, status, data: parsed };
+    } catch {
+      // Fall back to standard fetch below
+    }
+  }
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    parsed = (await res.json()) as Record<string, unknown>;
+  } catch {
+    parsed = null;
+  }
+  return { ok: res.ok, status: res.status, data: parsed };
+}
+
 export async function syncFcmTokenWithServer(userId: string, tokenOverride?: string): Promise<boolean> {
-  if (!userId || !isCapacitorNative() || !isNativeFcmConfigured()) return false;
+  if (!userId || !isCapacitorNative()) {
+    lastFcmDiagnostic = '';
+    return false;
+  }
+  if (!isNativeFcmConfigured()) {
+    lastFcmDiagnostic = 'FCM missing in APK (rebuild with GOOGLE_SERVICES_JSON)';
+    return false;
+  }
   const endpoint = resolvePushApiEndpoint('/api/push/fcm-register');
-  if (!endpoint) return false;
+  if (!endpoint) {
+    lastFcmDiagnostic = 'Push server URL missing (set VITE_PUSH_API_URL in APK build)';
+    return false;
+  }
   const token = (tokenOverride || getNativeFcmToken()).trim();
   if (!token) {
+    lastFcmDiagnostic = 'Waiting for Firebase token from Google Play Services';
     refreshNativeFcmToken();
     return false;
   }
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, token, platform: 'android' }),
-    });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { ok?: boolean; fcmReady?: boolean };
-    return Boolean(data?.ok && data?.fcmReady);
+    const res = await pushApiPost(endpoint, { userId, token, platform: 'android' });
+    if (!res.ok) {
+      lastFcmDiagnostic = `Push server rejected token (HTTP ${res.status || 'network'})`;
+      return false;
+    }
+    const ok = Boolean(res.data?.ok);
+    const fcmReady = Boolean(res.data?.fcmReady);
+    if (!ok || !fcmReady) {
+      lastFcmDiagnostic = 'Server reached, but FIREBASE_SERVICE_ACCOUNT_JSON is missing';
+      return false;
+    }
+    lastFcmDiagnostic = '';
+    return true;
   } catch {
+    lastFcmDiagnostic = 'Cannot reach push server (check VITE_PUSH_API_URL)';
     return false;
   }
 }
@@ -554,11 +637,7 @@ export async function unregisterFcmTokenWithServer(userId: string): Promise<void
   const token = getNativeFcmToken();
   if (!endpoint || !token) return;
   try {
-    await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, token }),
-    }).catch(() => {});
+    await pushApiPost(endpoint, { userId, token }).catch(() => {});
   } catch {
     // Ignore
   }
@@ -1865,18 +1944,13 @@ export async function sendServerTestPush(userId: string, body?: string): Promise
   const endpoint = resolvePushApiEndpoint('/api/push/test');
   if (!endpoint) return false;
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        title: 'Gvone Chat',
-        body: body || 'Background push alerts are working even when your screen is off.',
-      }),
+    const res = await pushApiPost(endpoint, {
+      userId,
+      title: 'Gvone Chat',
+      body: body || 'Background push alerts are working even when your screen is off.',
     });
     if (!res.ok) return false;
-    const data = (await res.json()) as { sent?: number };
-    return Boolean(data?.sent && data.sent > 0);
+    return Boolean(res.data?.sent && Number(res.data.sent) > 0);
   } catch {
     return false;
   }
@@ -1895,11 +1969,7 @@ export function notifyRecipientsViaServerPush(input: {
   const endpoint = resolvePushApiEndpoint('/api/push/notify');
   if (!endpoint) return;
   if (!input.senderId || !input.conversationId || input.recipientIds.length === 0) return;
-  fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  }).catch(() => {});
+  pushApiPost(endpoint, input).catch(() => {});
 }
 
 export async function notifyCallTargetsViaServerPush(input: {
@@ -1921,16 +1991,11 @@ export async function notifyCallTargetsViaServerPush(input: {
     return { sent: 0, pushTargets: [] };
   }
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    });
+    const res = await pushApiPost(endpoint, input);
     if (!res.ok) return { sent: 0, pushTargets: [] };
-    const data = (await res.json()) as { sent?: number; pushTargets?: string[] };
     return {
-      sent: Number(data?.sent || 0),
-      pushTargets: Array.isArray(data?.pushTargets) ? data.pushTargets : [],
+      sent: Number(res.data?.sent || 0),
+      pushTargets: Array.isArray(res.data?.pushTargets) ? (res.data.pushTargets as string[]) : [],
     };
   } catch {
     return { sent: 0, pushTargets: [] };

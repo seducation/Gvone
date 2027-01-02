@@ -128,7 +128,7 @@ jobs:
           VITE_APPWRITE_CONVERSATIONS_COLLECTION_ID: ${{ vars.VITE_APPWRITE_CONVERSATIONS_COLLECTION_ID }}
           VITE_APPWRITE_MESSAGES_COLLECTION_ID: ${{ vars.VITE_APPWRITE_MESSAGES_COLLECTION_ID }}
           VITE_APPWRITE_BUCKET_ID: ${{ vars.VITE_APPWRITE_BUCKET_ID }}
-          VITE_PUSH_API_URL: ${{ vars.VITE_PUSH_API_URL }}
+          VITE_PUSH_API_URL: ${{ vars.VITE_PUSH_API_URL || secrets.VITE_PUSH_API_URL }}
 
       - name: Install Capacitor 7 and plugins
         run: npm install --no-save --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/app@7 @capacitor/clipboard@7

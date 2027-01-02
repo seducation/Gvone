@@ -21,6 +21,7 @@ import {
 import {
   isCapacitorNative,
   isLikelyStandaloneIOS,
+  getFcmDiagnosticMessage,
   isNativeBatteryOptimizationIgnored,
   isNativeFcmConfigured,
   openNativeAppSettings,
@@ -839,9 +840,11 @@ export function ProfileView({
                             ? isCapacitorNative()
                               ? pushSubscribed
                                 ? 'FCM push active — instant alerts even after closing the app'
-                                : isNativeFcmConfigured()
-                                  ? 'Firebase included — waiting for push server connection'
-                                  : 'Android background sync active (add Firebase for closed-app FCM push)'
+                                : getFcmDiagnosticMessage()
+                                  ? getFcmDiagnosticMessage()
+                                  : isNativeFcmConfigured()
+                                    ? 'Firebase included — waiting for push server connection'
+                                    : 'Android background sync active (add Firebase for closed-app FCM push)'
                               : pushSubscribed
                                 ? 'Background push active — wakes phone even when screen is off'
                                 : 'Active via service worker (reopen app to register locked-screen push)'
