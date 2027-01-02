@@ -1,4 +1,4 @@
-import { BookOpen, Camera, Home, MessageSquare, User } from 'lucide-react';
+import { Camera, Hash, Home, MessageSquare, User } from 'lucide-react';
 
 export type NavTab = 'home' | 'chat' | 'thread' | 'profile';
 
@@ -24,7 +24,7 @@ const RIGHT_ITEMS: {
   label: string;
   Icon: typeof Home;
 }[] = [
-  { id: 'thread', label: 'Wiki', Icon: BookOpen },
+  { id: 'thread', label: 'Threads', Icon: Hash },
   { id: 'profile', label: 'Profile', Icon: User },
 ];
 
