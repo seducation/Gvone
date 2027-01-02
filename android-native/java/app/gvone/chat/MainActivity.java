@@ -93,6 +93,7 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         GvoneBackgroundService.setAppForeground(true);
         GvoneRestartReceiver.cancel(this);
+        GvoneSyncJobService.cancel(this);
         if (updateManager != null) {
             updateManager.onResume();
         }
@@ -102,7 +103,8 @@ public class MainActivity extends BridgeActivity {
     public void onPause() {
         GvoneBackgroundService.setAppForeground(false);
         if (GvoneBackgroundService.shouldRun(this)) {
-            GvoneRestartReceiver.scheduleNext(this, 15_000L);
+            GvoneRestartReceiver.scheduleNext(this, 12_000L);
+            GvoneSyncJobService.schedule(this, 15_000L);
             GvoneBackgroundService.startIfAllowed(this);
         }
         super.onPause();

@@ -95,6 +95,7 @@ function updateAndroidManifest() {
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING',
     'android.permission.WAKE_LOCK',
+    'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   ];
   const toInsert = requiredPermissions
     .filter((perm) => !xml.includes(`android:name="${perm}"`))
@@ -171,6 +172,18 @@ function updateAndroidManifest() {
             android:exported="false" />`;
     xml = xml.replace(/<\/application>/, `${restartReceiverXml}\n    </application>`);
     console.log('Added GvoneRestartReceiver declaration to AndroidManifest.xml');
+  }
+
+  // Backup persisted JobScheduler service for background message checks
+  if (!xml.includes('android:name=".GvoneSyncJobService"') && !xml.includes('app.gvone.chat.GvoneSyncJobService')) {
+    const jobServiceXml = `
+        <service
+            android:name=".GvoneSyncJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:enabled="true"
+            android:exported="false" />`;
+    xml = xml.replace(/<\/application>/, `${jobServiceXml}\n    </application>`);
+    console.log('Added GvoneSyncJobService declaration to AndroidManifest.xml');
   }
 
   // Ensure MainActivity points to our custom subclass

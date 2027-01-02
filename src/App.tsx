@@ -515,7 +515,6 @@ export default function App() {
   useEffect(() => {
     if (!isCapacitorNative()) return;
     if (!currentUser || mode !== 'appwrite' || !isAppwriteConfigured(config)) {
-      stopNativeBackgroundNotifier();
       return;
     }
     syncNativeBackgroundNotifier({

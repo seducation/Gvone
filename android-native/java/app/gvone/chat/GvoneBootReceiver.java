@@ -18,6 +18,7 @@ public class GvoneBootReceiver extends BroadcastReceiver {
             if (GvoneBackgroundService.shouldRun(context)) {
                 GvoneBackgroundService.setAppForeground(false);
                 GvoneRestartReceiver.scheduleNext(context, 10_000L);
+                GvoneSyncJobService.schedule(context, 15_000L);
                 GvoneBackgroundService.startIfAllowed(context);
             }
         }

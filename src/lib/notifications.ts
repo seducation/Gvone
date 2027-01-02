@@ -340,6 +340,9 @@ interface GvoneNotifyNativeBridge {
     quiet: boolean,
     vibrate: boolean
   ) => void;
+  isIgnoringBatteryOptimizations?: () => boolean;
+  requestIgnoreBatteryOptimizations?: () => void;
+  openAppSettings?: () => void;
   stop?: () => void;
   isServiceRunning?: () => boolean;
 }
@@ -437,6 +440,38 @@ export function consumeNativePendingConversationId(): string {
     return bridge.consumePendingConversationId() || '';
   } catch {
     return '';
+  }
+}
+
+export function isNativeBatteryOptimizationIgnored(): boolean {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.isIgnoringBatteryOptimizations) return true;
+  try {
+    return Boolean(bridge.isIgnoringBatteryOptimizations());
+  } catch {
+    return false;
+  }
+}
+
+export function requestNativeIgnoreBatteryOptimizations(): boolean {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.requestIgnoreBatteryOptimizations) return false;
+  try {
+    bridge.requestIgnoreBatteryOptimizations();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativeAppSettings(): boolean {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.openAppSettings) return false;
+  try {
+    bridge.openAppSettings();
+    return true;
+  } catch {
+    return false;
   }
 }
 

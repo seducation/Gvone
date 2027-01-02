@@ -1,7 +1,12 @@
 package app.gvone.chat;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import java.lang.ref.WeakReference;
@@ -10,8 +15,9 @@ import java.util.Locale;
 /**
  * Narrowly scoped JavaScript bridge exposed as window.GvoneNotify.
  * Lets the web layer configure the native Android background message notifier,
- * report foreground/background transitions, mark seen message IDs, and read
- * pending conversation IDs from tapped Android notifications.
+ * report foreground/background transitions, mark seen message IDs, request
+ * battery optimization exemption, and read pending conversation IDs from tapped
+ * Android notifications.
  */
 public class GvoneNotifyBridge {
     private static final String JS_INTERFACE_NAME = "GvoneNotify";
@@ -40,8 +46,13 @@ public class GvoneNotifyBridge {
             GvoneBackgroundService.saveConfig(appContext, configJson);
             if (GvoneBackgroundService.shouldRun(appContext)) {
                 GvoneBackgroundService.startIfAllowed(appContext);
+                if (!GvoneBackgroundService.isAppInForeground()) {
+                    GvoneRestartReceiver.scheduleNext(appContext, 20_000L);
+                    GvoneSyncJobService.schedule(appContext, 20_000L);
+                }
             } else {
                 GvoneRestartReceiver.cancel(appContext);
+                GvoneSyncJobService.cancel(appContext);
                 GvoneBackgroundService.stopServiceNow(appContext);
             }
         });
@@ -53,8 +64,10 @@ public class GvoneNotifyBridge {
             GvoneBackgroundService.setAppForeground(inForeground);
             if (inForeground) {
                 GvoneRestartReceiver.cancel(appContext);
+                GvoneSyncJobService.cancel(appContext);
             } else if (GvoneBackgroundService.shouldRun(appContext)) {
-                GvoneRestartReceiver.scheduleNext(appContext, 15_000L);
+                GvoneRestartReceiver.scheduleNext(appContext, 12_000L);
+                GvoneSyncJobService.schedule(appContext, 15_000L);
                 GvoneBackgroundService.startIfAllowed(appContext);
             }
         });
@@ -93,9 +106,64 @@ public class GvoneNotifyBridge {
     }
 
     @JavascriptInterface
+    public boolean isIgnoringBatteryOptimizations() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        try {
+            PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(appContext.getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    @JavascriptInterface
+    public void requestIgnoreBatteryOptimizations() {
+        runIfTrustedOrigin(() -> {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+            try {
+                PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+                if (pm != null && pm.isIgnoringBatteryOptimizations(appContext.getPackageName())) {
+                    openAppSettingsInternal();
+                    return;
+                }
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + appContext.getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                appContext.startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    appContext.startActivity(fallback);
+                } catch (Exception ignored) {
+                    openAppSettingsInternal();
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void openAppSettings() {
+        runIfTrustedOrigin(this::openAppSettingsInternal);
+    }
+
+    private void openAppSettingsInternal() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + appContext.getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            appContext.startActivity(intent);
+        } catch (Exception ignored) {
+            // Ignore
+        }
+    }
+
+    @JavascriptInterface
     public void stop() {
         runIfTrustedOrigin(() -> {
             GvoneRestartReceiver.cancel(appContext);
+            GvoneSyncJobService.cancel(appContext);
             GvoneBackgroundService.clearConfig(appContext);
             GvoneBackgroundService.stopServiceNow(appContext);
         });

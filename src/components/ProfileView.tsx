@@ -18,7 +18,15 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { isCapacitorNative, isLikelyStandaloneIOS, type NotificationPrefs } from '../lib/notifications';
+import {
+  isCapacitorNative,
+  isLikelyStandaloneIOS,
+  isNativeBatteryOptimizationIgnored,
+  openNativeAppSettings,
+  registerNativeAppResumeListener,
+  requestNativeIgnoreBatteryOptimizations,
+  type NotificationPrefs,
+} from '../lib/notifications';
 import type { SavedProfileEntry } from '../lib/savedProfiles';
 import { getThemePreset, type ThemeId } from '../lib/themes';
 import type { ChatUser, ProfilePost, TransportMode } from '../types/chat';
@@ -115,6 +123,23 @@ export function ProfileView({
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [batteryUnrestricted, setBatteryUnrestricted] = useState<boolean>(() =>
+    isCapacitorNative() ? isNativeBatteryOptimizationIgnored() : true
+  );
+
+  useEffect(() => {
+    if (!isCapacitorNative()) return;
+    const syncBattery = () => setBatteryUnrestricted(isNativeBatteryOptimizationIgnored());
+    syncBattery();
+    const cleanup = registerNativeAppResumeListener(syncBattery);
+    window.addEventListener('focus', syncBattery);
+    document.addEventListener('visibilitychange', syncBattery);
+    return () => {
+      cleanup();
+      window.removeEventListener('focus', syncBattery);
+      document.removeEventListener('visibilitychange', syncBattery);
+    };
+  }, []);
 
   useRegisterBackHandler(
     'profile-post-composer',
@@ -836,6 +861,43 @@ export function ProfileView({
                     />
                   </span>
                 </button>
+
+                {isCapacitorNative() && (
+                  <div className="px-5 py-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[var(--text-primary)]">
+                        Keep alerts active after closing
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-secondary)]">
+                        {batteryUnrestricted
+                          ? 'Battery unrestricted — alerts stay active after swipe-away'
+                          : 'Set Battery to Unrestricted & allow Autostart so alerts continue after swipe-away'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!batteryUnrestricted && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            requestNativeIgnoreBatteryOptimizations();
+                          }}
+                          className="h-7 px-3 rounded-full bg-[var(--accent-primary)] text-white text-[11px] font-medium whitespace-nowrap transition-opacity hover:opacity-90"
+                        >
+                          Allow
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openNativeAppSettings();
+                        }}
+                        className="h-7 px-3 rounded-full bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium whitespace-nowrap transition-colors"
+                      >
+                        App info
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <button
                   type="button"

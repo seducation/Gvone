@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Log;
 import android.webkit.CookieManager;
 import androidx.core.app.NotificationCompat;
@@ -57,7 +58,8 @@ public class GvoneBackgroundService extends Service {
     public static final String ACTION_STOP = "app.gvone.chat.action.STOP_BG_NOTIFY";
 
     private static final String PREFS_NAME = "gvone_bg_notify_prefs";
-    private static final String CHANNEL_BG_SYNC = "gvone_bg_sync";
+    private static final String CHANNEL_BG_SYNC_OLD = "gvone_bg_sync";
+    private static final String CHANNEL_BG_SYNC = "gvone_bg_sync_v2";
     private static final String CHANNEL_MESSAGES = "gvone_messages";
     private static final String CHANNEL_QUIET_MESSAGES = "gvone_messages_quiet";
     private static final int FG_NOTIFICATION_ID = 900001;
@@ -112,7 +114,12 @@ public class GvoneBackgroundService extends Service {
             putIfPresent(ed, obj, "messagesCollectionId");
             putIfPresent(ed, obj, "profilesCollectionId");
             putIfPresent(ed, obj, "userId");
-            putIfPresent(ed, obj, "cookieFallback");
+            if (obj.has("cookieFallback")) {
+                String cf = obj.optString("cookieFallback", "").trim();
+                if (!cf.isEmpty()) {
+                    ed.putString("cookieFallback", cf);
+                }
+            }
             putIfPresent(ed, obj, "quietHoursStart");
             putIfPresent(ed, obj, "quietHoursEnd");
 
@@ -205,6 +212,7 @@ public class GvoneBackgroundService extends Service {
     public static void stopServiceNow(Context context) {
         if (context == null) return;
         GvoneRestartReceiver.cancel(context);
+        GvoneSyncJobService.cancel(context);
         try {
             Intent intent = new Intent(context, GvoneBackgroundService.class);
             intent.setAction(ACTION_STOP);
@@ -285,6 +293,7 @@ public class GvoneBackgroundService extends Service {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(action) || !shouldRun(this)) {
             GvoneRestartReceiver.cancel(this);
+            GvoneSyncJobService.cancel(this);
             stopForegroundSafely();
             stopSelf();
             return START_NOT_STICKY;
@@ -292,7 +301,8 @@ public class GvoneBackgroundService extends Service {
         startForegroundSafely();
         serviceRunning = true;
         if (!appInForeground) {
-            GvoneRestartReceiver.scheduleNext(this, 45_000L);
+            GvoneRestartReceiver.scheduleNext(this, 25_000L);
+            GvoneSyncJobService.schedule(this, 25_000L);
             triggerPollAsync();
         }
         return START_STICKY;
@@ -303,6 +313,7 @@ public class GvoneBackgroundService extends Service {
         appInForeground = false;
         if (shouldRun(this)) {
             GvoneRestartReceiver.scheduleNext(this, 2_000L);
+            GvoneSyncJobService.schedule(this, 10_000L);
             startIfAllowed(this);
         }
         super.onTaskRemoved(rootIntent);
@@ -315,7 +326,8 @@ public class GvoneBackgroundService extends Service {
         mainHandler.removeCallbacks(pollRunnable);
         executor.shutdownNow();
         if (!appInForeground && shouldRun(this)) {
-            GvoneRestartReceiver.scheduleNext(this, 5_000L);
+            GvoneRestartReceiver.scheduleNext(this, 4_000L);
+            GvoneSyncJobService.schedule(this, 12_000L);
         }
         super.onDestroy();
     }
@@ -374,7 +386,7 @@ public class GvoneBackgroundService extends Service {
                 .setColor(Color.parseColor("#3EA6FF"))
                 .setContentTitle("Gvone")
                 .setContentText("Listening for new messages")
-                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setSilent(true)
@@ -401,8 +413,30 @@ public class GvoneBackgroundService extends Service {
 
     public static void pollOnceBlocking(Context context) {
         if (context == null) return;
+        Context appCtx = context.getApplicationContext();
         synchronized (POLL_LOCK) {
-            pollForNewMessagesInternal(context.getApplicationContext());
+            PowerManager.WakeLock wakeLock = null;
+            try {
+                PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gvone:bg_notify_poll");
+                    wakeLock.setReferenceCounted(false);
+                    wakeLock.acquire(20_000L);
+                }
+            } catch (Exception ignored) {
+                wakeLock = null;
+            }
+            try {
+                pollForNewMessagesInternal(appCtx);
+            } finally {
+                if (wakeLock != null) {
+                    try {
+                        if (wakeLock.isHeld()) wakeLock.release();
+                    } catch (Exception ignored) {
+                        // Ignore
+                    }
+                }
+            }
         }
     }
 
@@ -796,15 +830,21 @@ public class GvoneBackgroundService extends Service {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
+        try {
+            nm.deleteNotificationChannel(CHANNEL_BG_SYNC_OLD);
+        } catch (Exception ignored) {
+            // Ignore
+        }
         NotificationChannel bgSync = new NotificationChannel(
                 CHANNEL_BG_SYNC,
                 "Background Sync",
-                NotificationManager.IMPORTANCE_MIN
+                NotificationManager.IMPORTANCE_LOW
         );
         bgSync.setDescription("Keeps message alerts active in the background");
         bgSync.setShowBadge(false);
         bgSync.enableLights(false);
         bgSync.enableVibration(false);
+        bgSync.setSound(null, null);
         nm.createNotificationChannel(bgSync);
 
         NotificationChannel messages = new NotificationChannel(

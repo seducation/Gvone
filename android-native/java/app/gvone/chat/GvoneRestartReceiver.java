@@ -15,12 +15,14 @@ import java.util.concurrent.Executors;
  * Wakeup receiver scheduled by AlarmManager so incoming messages continue to
  * arrive in the Android notification panel even after the user swipes Gvone
  * away from Recents or when Android restricts restarting a foreground service.
+ * Uses setExactAndAllowWhileIdle when permitted, with safe fallback to
+ * setAndAllowWhileIdle.
  */
 public class GvoneRestartReceiver extends BroadcastReceiver {
     private static final String TAG = "GvoneBgNotify";
     public static final String ACTION_CHECK_MESSAGES = "app.gvone.chat.action.CHECK_MESSAGES";
     private static final int ALARM_REQUEST_CODE = 900002;
-    private static final long REPEAT_INTERVAL_MS = 45_000L;
+    private static final long REPEAT_INTERVAL_MS = 25_000L;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     public static void scheduleNext(Context context, long delayMs) {
@@ -38,10 +40,28 @@ public class GvoneRestartReceiver extends BroadcastReceiver {
         long triggerAt = SystemClock.elapsedRealtime() + Math.max(1500L, delayMs);
 
         try {
+            boolean canExact = true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                canExact = am.canScheduleExactAlarms();
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                if (canExact) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
             } else {
-                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } catch (SecurityException se) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
+            } catch (Exception e2) {
+                Log.w(TAG, "Unable to schedule fallback wakeup alarm: " + e2.getMessage());
             }
         } catch (Exception e) {
             Log.w(TAG, "Unable to schedule wakeup alarm: " + e.getMessage());
@@ -75,11 +95,13 @@ public class GvoneRestartReceiver extends BroadcastReceiver {
         final Context appCtx = context.getApplicationContext();
         if (!GvoneBackgroundService.shouldRun(appCtx)) {
             cancel(appCtx);
+            GvoneSyncJobService.cancel(appCtx);
             return;
         }
 
-        // Always reschedule first so the chain never stops even if this check times out
+        // Always reschedule both wakeup chains first so they never stop on timeout
         scheduleNext(appCtx, REPEAT_INTERVAL_MS);
+        GvoneSyncJobService.schedule(appCtx, REPEAT_INTERVAL_MS);
 
         if (GvoneBackgroundService.isAppInForeground()) {
             return;
@@ -90,7 +112,7 @@ public class GvoneRestartReceiver extends BroadcastReceiver {
             GvoneBackgroundService.startIfAllowed(appCtx);
         }
 
-        // Directly poll Appwrite in goAsync() so notifications still post even if FGS is blocked
+        // Directly poll Appwrite in goAsync() (with WakeLock inside pollOnceBlocking)
         final PendingResult pendingResult = goAsync();
         EXECUTOR.execute(() -> {
             try {
