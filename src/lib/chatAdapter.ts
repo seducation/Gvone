@@ -68,6 +68,11 @@ export interface ChatAdapter {
     configJson: string,
     participantIds: string[]
   ) => Promise<ChatConversation>;
+  createWebConversation?: (
+    title: string,
+    configJson: string,
+    participantIds: string[]
+  ) => Promise<ChatConversation>;
   updateConversationMeta?: (
     conversationId: string,
     patch: { title?: string; description?: string; lastMessageText?: string }

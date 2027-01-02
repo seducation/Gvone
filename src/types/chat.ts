@@ -289,7 +289,26 @@ export interface UserStatus {
   expiresAt: string;
 }
 
-export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'spaces' | 'archived';
+export type WebCategory = 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
+
+export interface WebBookmark {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface WebConversationConfig {
+  kind: 'gvone-web';
+  url: string;
+  title: string;
+  description: string;
+  category: WebCategory;
+  faviconUrl?: string;
+  bookmarks?: WebBookmark[];
+  updatedAt: string;
+}
+
+export type ChatFilterTab = 'all' | 'unread' | 'groups' | 'spaces' | 'web' | 'archived';
 
 export interface RelayCallSignalEnvelope {
   signalId: string;

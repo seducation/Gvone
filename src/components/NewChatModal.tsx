@@ -6,6 +6,7 @@ import {
   ClipboardPaste,
   Eye,
   EyeOff,
+  Globe,
   Layers,
   Loader2,
   Rss,
@@ -18,8 +19,10 @@ import {
 } from 'lucide-react';
 import {
   GEMINI_MODEL_OPTIONS,
+  getSafeWebUrl,
   OPENAI_MODEL_OPTIONS,
   RSS_PRESETS,
+  WEB_STARTER_PRESETS,
 } from '../lib/appwriteConfig';
 import { fetchMcpTools } from '../lib/botClient';
 import { cleanApiKey, normalizeFeedUrl, readClipboardText } from '../lib/clipboard';
@@ -27,7 +30,7 @@ import { fetchRssFeed } from '../lib/rssClient';
 import { loadSpaceAiKey, saveSpaceAiKey } from '../lib/spaces/generator';
 import { SPACE_STARTER_TEMPLATES, type SpaceStarterTemplate } from '../lib/spaces/templates';
 import type { SpaceProvider } from '../lib/spaces/types';
-import type { BotConversationConfig, BotProvider, ChatUser, McpToolSummary } from '../types/chat';
+import type { BotConversationConfig, BotProvider, ChatUser, McpToolSummary, WebCategory } from '../types/chat';
 import { Avatar } from './Avatar';
 
 export interface CreateBotInput {
@@ -52,17 +55,26 @@ export interface CreateSpaceInput {
   participantIds: string[];
 }
 
+export interface CreateWebInput {
+  url: string;
+  title?: string;
+  description?: string;
+  category: WebCategory;
+  participantIds: string[];
+}
+
 interface NewChatModalProps {
   open: boolean;
   currentUserId: string;
   profiles: ChatUser[];
-  initialTab?: 'direct' | 'group' | 'rss' | 'bot' | 'space';
+  initialTab?: 'direct' | 'group' | 'rss' | 'bot' | 'space' | 'web';
   onClose: () => void;
   onStartDirect: (userId: string) => Promise<void>;
   onCreateGroup: (title: string, description: string, participantIds: string[]) => Promise<void>;
   onCreateRss?: (title: string, feedUrl: string, participantIds: string[], prefetchedItems?: { guid: string; title: string; link: string; summary: string; imageUrl?: string; pubDate?: string }[]) => Promise<void>;
   onCreateBot?: (input: CreateBotInput) => Promise<void>;
   onCreateSpace?: (input: CreateSpaceInput) => Promise<void>;
+  onCreateWeb?: (input: CreateWebInput) => Promise<void>;
 }
 
 const SPACE_PROMPT_EXAMPLES = [
@@ -83,13 +95,20 @@ export function NewChatModal({
   onCreateRss,
   onCreateBot,
   onCreateSpace,
+  onCreateWeb,
 }: NewChatModalProps) {
-  const [tab, setTab] = useState<'direct' | 'group' | 'rss' | 'bot' | 'space'>('direct');
+  const [tab, setTab] = useState<'direct' | 'group' | 'rss' | 'bot' | 'space' | 'web'>('direct');
   const [query, setQuery] = useState('');
   const [groupTitle, setGroupTitle] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
   const [rssUrl, setRssUrl] = useState('');
   const [rssTitle, setRssTitle] = useState('');
+
+  // Web Creator state
+  const [webUrl, setWebUrl] = useState('');
+  const [webTitle, setWebTitle] = useState('');
+  const [webDesc, setWebDesc] = useState('');
+  const [webCategory, setWebCategory] = useState<WebCategory>('tools');
 
   // Space Creator state
   const [spaceMode, setSpaceMode] = useState<'ai' | 'template'>('ai');
@@ -127,12 +146,15 @@ export function NewChatModal({
   const [botKeyFocused, setBotKeyFocused] = useState(false);
   const pointerDownOnBackdropRef = useRef(false);
   const rssInputRef = useRef<HTMLInputElement>(null);
+  const webInputRef = useRef<HTMLInputElement>(null);
   const mcpInputRef = useRef<HTMLInputElement>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
   const rssUrlRef = useRef(rssUrl);
+  const webUrlRef = useRef(webUrl);
   const botEndpointRef = useRef(botEndpoint);
   const botApiKeyRef = useRef(botApiKey);
   rssUrlRef.current = rssUrl;
+  webUrlRef.current = webUrl;
   botEndpointRef.current = botEndpoint;
   botApiKeyRef.current = botApiKey;
 
@@ -141,6 +163,14 @@ export function NewChatModal({
     setRssUrl(next);
     if (rssInputRef.current && rssInputRef.current.value !== next) {
       rssInputRef.current.value = next;
+    }
+  };
+
+  const setWebValue = (next: string) => {
+    webUrlRef.current = next;
+    setWebUrl(next);
+    if (webInputRef.current && webInputRef.current.value !== next) {
+      webInputRef.current.value = next;
     }
   };
 
@@ -163,7 +193,7 @@ export function NewChatModal({
   // Native DOM listeners + lightweight 150ms watcher bypass React's valueTracker so
   // Android keyboard clipboard-strip pastes (Gboard / Samsung Keyboard) always update state.
   useEffect(() => {
-    if (!open || (tab !== 'rss' && tab !== 'bot')) return;
+    if (!open || (tab !== 'rss' && tab !== 'bot' && tab !== 'web')) return;
 
     const cleanups: (() => void)[] = [];
     const bindInput = (
@@ -206,6 +236,11 @@ export function NewChatModal({
         setRssFetchFailedUrl(null);
         setError(null);
       });
+    } else if (tab === 'web') {
+      bindInput(webInputRef.current, webUrlRef, (live) => {
+        setWebUrl(live);
+        setError(null);
+      });
     } else if (tab === 'bot') {
       if (botProvider === 'mcp') {
         bindInput(mcpInputRef.current, botEndpointRef, (live) => {
@@ -226,6 +261,12 @@ export function NewChatModal({
         rssUrlRef.current = live;
         setRssUrl(live);
         setRssFetchFailedUrl(null);
+        setError(null);
+      }
+      if (tab === 'web' && webInputRef.current && webInputRef.current.value !== webUrlRef.current) {
+        const live = webInputRef.current.value;
+        webUrlRef.current = live;
+        setWebUrl(live);
         setError(null);
       }
       if (tab === 'bot') {
@@ -594,6 +635,39 @@ export function NewChatModal({
     }
   };
 
+  const handleWebSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!onCreateWeb) return;
+    setError(null);
+    const rawUrl = (webInputRef.current?.value || webUrl).trim();
+    const safeUrl = getSafeWebUrl(rawUrl);
+    if (!safeUrl) {
+      setError('Enter or paste a valid website URL (for example wikipedia.org or https://example.com).');
+      webInputRef.current?.focus();
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onCreateWeb({
+        url: safeUrl,
+        title: webTitle.trim() || undefined,
+        description: webDesc.trim() || undefined,
+        category: webCategory,
+        participantIds: selectedIds,
+      });
+      setWebValue('');
+      setWebTitle('');
+      setWebDesc('');
+      setWebCategory('tools');
+      setSelectedIds([]);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create website.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/65 backdrop-blur-[2px] px-3 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:py-4 overflow-y-auto"
@@ -706,6 +780,23 @@ export function NewChatModal({
             >
               <Layers className="h-3.5 w-3.5" />
               Space
+            </button>
+          )}
+          {onCreateWeb && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab('web');
+                setError(null);
+              }}
+              className={`pb-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                tab === 'web'
+                  ? 'border-[var(--accent-primary)] dark:border-[var(--accent-primary)] text-[var(--accent-primary)] dark:text-[var(--accent-primary)]'
+                  : 'border-transparent text-[var(--text-muted)] dark:text-[var(--text-secondary)]'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Web
             </button>
           )}
         </div>
@@ -1303,6 +1394,109 @@ export function NewChatModal({
           </form>
         )}
 
+        {tab === 'web' && onCreateWeb && (
+          <form
+            id="new-chat-web-form"
+            onSubmit={handleWebSubmit}
+            noValidate
+            className="p-4 sm:p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="h-10 w-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+                <Globe className="h-5 w-5" />
+              </div>
+              <div
+                className={`flex items-center gap-1.5 flex-1 min-w-0 rounded-lg bg-[var(--bg-elevated)] border px-2 py-1 transition-all ${
+                  webUrl.trim()
+                    ? 'border-[var(--accent-primary)]/60 ring-2 ring-[var(--accent-primary)]/15'
+                    : 'border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/20'
+                }`}
+              >
+                <input
+                  ref={webInputRef}
+                  type="text"
+                  inputMode="url"
+                  enterKeyHint="go"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  defaultValue={webUrl}
+                  placeholder="https://example.com"
+                  className="flex-1 min-w-0 bg-transparent px-1 py-1 text-sm text-[var(--text-primary)] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    void readClipboardText().then((text) => {
+                      if (text && text.trim()) {
+                        setWebValue(text.trim());
+                        setError(null);
+                      } else {
+                        webInputRef.current?.focus();
+                        setError(text === '' ? 'Clipboard is empty.' : 'Long-press the URL field and tap Paste.');
+                      }
+                    });
+                  }}
+                  className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0 active:scale-95 transition-all"
+                  aria-label="Paste website URL"
+                >
+                  <ClipboardPaste className="h-3 w-3" />
+                  <span>Paste</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2">
+              <input
+                type="text"
+                value={webTitle}
+                onChange={(e) => setWebTitle(e.target.value)}
+                placeholder="Optional name (auto-detected from site)"
+                className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+              />
+              <select
+                value={webCategory}
+                onChange={(e) => setWebCategory(e.target.value as WebCategory)}
+                className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none"
+              >
+                <option value="tools">Tools</option>
+                <option value="docs">Docs</option>
+                <option value="news">News</option>
+                <option value="media">Media</option>
+                <option value="social">Social</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+
+            <input
+              type="text"
+              value={webDesc}
+              onChange={(e) => setWebDesc(e.target.value)}
+              placeholder="Optional description or group note"
+              className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+            />
+
+            <div className="flex flex-wrap gap-1.5">
+              {WEB_STARTER_PRESETS.slice(0, 4).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setWebValue(preset.url);
+                    setWebTitle(preset.name);
+                    setWebDesc(preset.description);
+                    setWebCategory(preset.category);
+                    setError(null);
+                  }}
+                  className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)] transition-colors"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          </form>
+        )}
+
         <div className="px-5 py-3 border-b border-[var(--border-subtle)] dark:border-white/[0.08] shrink-0">
           <div className="relative">
             <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] dark:text-[var(--text-secondary)]" />
@@ -1519,6 +1713,35 @@ export function NewChatModal({
                     ? 'Generate Space'
                     : 'Create Space'}
               </span>
+            </button>
+          </div>
+        )}
+
+        {tab === 'web' && onCreateWeb && (
+          <div className="shrink-0 px-5 py-3 border-t border-[var(--border-subtle)] dark:border-white/[0.08] bg-[var(--bg-surface)] flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">
+              {selectedIds.length === 0
+                ? 'Solo website workspace'
+                : `${selectedIds.length} member${selectedIds.length === 1 ? '' : 's'} invited`}
+            </span>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => {
+                void handleWebSubmit();
+              }}
+              className={`px-4 py-2 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-all ${
+                !webUrl.trim()
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
+                  : 'bg-[var(--accent-primary)] hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] shadow-sm ring-2 ring-[var(--accent-primary)]/35'
+              } disabled:opacity-60`}
+            >
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Globe className="h-3.5 w-3.5" />
+              )}
+              <span>{submitting ? 'Opening...' : 'Open & Create'}</span>
             </button>
           </div>
         )}

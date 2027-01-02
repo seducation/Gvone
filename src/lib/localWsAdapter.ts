@@ -355,6 +355,14 @@ export function createLocalWsAdapter(): ChatAdapter {
       });
     },
 
+    async createWebConversation(title, configJson, participantIds) {
+      return request<ChatConversation>('conversation:web', {
+        title,
+        configJson,
+        participantIds,
+      });
+    },
+
     async updateConversationMeta(conversationId, patch) {
       sendPacket('conversation:meta', { conversationId, ...patch });
     },

@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
+  Globe,
   Hash,
   Layers,
   MessageSquarePlus,
@@ -26,10 +27,13 @@ import {
   getInitials,
   getSpaceConfig,
   getThreadParentId,
+  getWebConfig,
+  getWebHostLabel,
   isBotConversation,
   isRssConversation,
   isSpaceConversation,
   isThreadConversation,
+  isWebConversation,
 } from '../lib/appwriteConfig';
 import type { ChatSortMode } from '../lib/productivity';
 import type {
@@ -71,6 +75,7 @@ interface SidebarProps {
   onOpenNewChat: () => void;
   onFilterChange?: (filter: ChatFilterTab) => void;
   onOpenSpacesHome?: () => void;
+  onOpenWebHome?: () => void;
   onSelectTheme: (themeId: ThemeId) => void;
   onOpenSetup: () => void;
   onUpdateProfile: (name: string, about: string) => Promise<void>;
@@ -142,6 +147,7 @@ const FILTER_TABS: { id: ChatFilterTab; label: string }[] = [
   { id: 'unread', label: 'Unread' },
   { id: 'groups', label: 'Groups' },
   { id: 'spaces', label: 'Spaces' },
+  { id: 'web', label: 'Web' },
   { id: 'archived', label: 'Archived' },
 ];
 
@@ -167,6 +173,7 @@ export function Sidebar({
   onOpenNewChat,
   onFilterChange,
   onOpenSpacesHome,
+  onOpenWebHome,
   onSelectTheme,
   onOpenSetup,
   onUpdateProfile,
@@ -334,6 +341,7 @@ export function Sidebar({
         }
         if (filter === 'groups' && conv.type !== 'group') return false;
         if (filter === 'spaces' && !isSpaceConversation(conv)) return false;
+        if (filter === 'web' && !isWebConversation(conv)) return false;
         if (!normalizedQuery) return true;
         const display = getConversationDisplay(conv, currentUser.id, profilesMap);
         const parentMatch =
@@ -537,6 +545,16 @@ export function Sidebar({
             Open Spaces Home &amp; Templates
           </button>
         )}
+        {filter === 'web' && onOpenWebHome && (
+          <button
+            type="button"
+            onClick={onOpenWebHome}
+            className="w-full h-8 px-3 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:opacity-90 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all"
+          >
+            <Globe className="h-3.5 w-3.5" strokeWidth={1.85} />
+            Open Web Home &amp; Paste Link
+          </button>
+        )}
       </div>
 
       {showNotificationPrompt && onEnableSystemNotifications && (
@@ -586,24 +604,38 @@ export function Sidebar({
             <p className="text-sm font-medium text-[var(--text-primary)] dark:text-[var(--text-primary)]">
               {filter === 'spaces'
                 ? 'No Spaces yet'
-                : filter === 'all' && !search
-                  ? 'No conversations yet'
-                  : 'No chats match this view'}
+                : filter === 'web'
+                  ? 'No Websites yet'
+                  : filter === 'all' && !search
+                    ? 'No conversations yet'
+                    : 'No chats match this view'}
             </p>
             <p className="text-xs text-[var(--text-muted)] dark:text-[var(--text-secondary)] leading-relaxed">
               {filter === 'spaces'
                 ? 'Create an AI mini-app from a prompt or start from a template.'
-                : filter === 'all' && !search
-                  ? 'Start a direct message, group chat, RSS feed, AI bot, or Space.'
-                  : 'Try switching filters or clearing your search query.'}
+                : filter === 'web'
+                  ? 'Paste any website link to open and save it inside GVONE.'
+                  : filter === 'all' && !search
+                    ? 'Start a direct message, group chat, RSS feed, AI bot, Space, or Website.'
+                    : 'Try switching filters or clearing your search query.'}
             </p>
-            {(filter === 'all' || filter === 'spaces') && !search && (
+            {(filter === 'all' || filter === 'spaces' || filter === 'web') && !search && (
               <button
                 type="button"
-                onClick={filter === 'spaces' && onOpenSpacesHome ? onOpenSpacesHome : onOpenNewChat}
+                onClick={
+                  filter === 'spaces' && onOpenSpacesHome
+                    ? onOpenSpacesHome
+                    : filter === 'web' && onOpenWebHome
+                      ? onOpenWebHome
+                      : onOpenNewChat
+                }
                 className="px-4 py-2 rounded-lg bg-[var(--accent-primary)] hover:opacity-90 dark:bg-[var(--accent-primary)] dark:hover:opacity-90 text-white dark:text-[var(--accent-primary-ink)] text-xs font-semibold transition-all active:scale-[0.98]"
               >
-                {filter === 'spaces' ? 'Open Spaces Home' : 'New conversation'}
+                {filter === 'spaces'
+                  ? 'Open Spaces Home'
+                  : filter === 'web'
+                    ? 'Open Web Home'
+                    : 'New conversation'}
               </button>
             )}
           </div>
@@ -669,6 +701,15 @@ export function Sidebar({
                       className="relative z-10 h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
                     >
                       <Layers className="h-[16px] w-[16px]" strokeWidth={1.85} />
+                    </button>
+                  ) : isWebConversation(conv) ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectConversation(conv.id)}
+                      aria-label={`Open Website ${display.title}`}
+                      className="relative z-10 h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
+                    >
+                      <Globe className="h-[16px] w-[16px]" strokeWidth={1.85} />
                     </button>
                   ) : isBotConversation(conv) ? (
                     <button
@@ -821,7 +862,14 @@ export function Sidebar({
                                       ? `Space · v${sc.version}`
                                       : conv.lastMessageText || 'GVONE Space';
                                   })()
-                                : conv.lastMessageText || 'No messages yet'}
+                                : isWebConversation(conv)
+                                  ? (() => {
+                                      const wc = getWebConfig(conv);
+                                      return wc?.url
+                                        ? `Web · ${getWebHostLabel(wc.url)}`
+                                        : conv.lastMessageText || 'Website';
+                                    })()
+                                  : conv.lastMessageText || 'No messages yet'}
                             </span>
                           </>
                         )}

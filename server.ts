@@ -1154,6 +1154,176 @@ async function startServer() {
     }
   });
 
+  function checkIframeBlocked(headers: Headers): { embeddable: boolean; blockReason?: string } {
+    const xfo = (headers.get('x-frame-options') || '').trim().toLowerCase();
+    if (xfo) {
+      if (xfo.includes('deny') || xfo.includes('sameorigin')) {
+        return {
+          embeddable: false,
+          blockReason: `This site sets X-Frame-Options: ${headers.get('x-frame-options')}.`,
+        };
+      }
+    }
+    const csp = headers.get('content-security-policy') || '';
+    if (csp) {
+      const match = csp.match(/frame-ancestors\s+([^;]+)/i);
+      if (match) {
+        const directive = match[1].trim().toLowerCase();
+        if (directive === "'none'" || (!directive.includes('*') && !directive.includes('https:'))) {
+          return {
+            embeddable: false,
+            blockReason: 'This site restricts embedding via Content-Security-Policy.',
+          };
+        }
+      }
+    }
+    return { embeddable: true };
+  }
+
+  function decodeHtmlEntities(input: string): string {
+    return input
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&#(\d+);/g, (_m, n) => {
+        const code = Number(n);
+        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+      });
+  }
+
+  app.post('/api/web/preview', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const safeUrl = isSafeExternalUrl(rawUrl);
+    if (!safeUrl) {
+      res.status(400).json({ error: 'Enter a valid public http:// or https:// website URL.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(safeUrl.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'GvoneWebPreview/1.0 (+https://gvone.local)',
+          Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+        },
+      });
+      const finalUrlObj = isSafeExternalUrl(response.url || safeUrl.toString());
+      if (!finalUrlObj) {
+        res.status(400).json({ error: 'Website redirected to an unsupported address.' });
+        return;
+      }
+
+      const frameCheck = checkIframeBlocked(response.headers);
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      let title = finalUrlObj.hostname.replace(/^www\./i, '');
+      let description = '';
+      let faviconUrl: string | undefined;
+      let readerText = '';
+      const links: Array<{ label: string; url: string }> = [];
+
+      if (response.ok && contentType.includes('text/html')) {
+        const html = (await response.text()).slice(0, 600 * 1024);
+
+        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        if (titleMatch?.[1]) {
+          const t = decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          if (t) title = t.slice(0, 100);
+        }
+
+        const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
+          || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
+        if (ogTitle?.[1] && (!titleMatch || title.length < 3)) {
+          title = decodeHtmlEntities(ogTitle[1]).trim().slice(0, 100);
+        }
+
+        const descMatch = html.match(/<meta[^>]+(?:name=["']description["']|property=["']og:description["'])[^>]+content=["']([^"']+)["']/i)
+          || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:name=["']description["']|property=["']og:description["'])/i);
+        if (descMatch?.[1]) {
+          description = decodeHtmlEntities(descMatch[1]).replace(/\s+/g, ' ').trim().slice(0, 260);
+        }
+
+        const iconMatch = html.match(/<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']/i)
+          || html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']/i);
+        if (iconMatch?.[1]) {
+          try {
+            const absIcon = new URL(iconMatch[1], finalUrlObj.toString());
+            if (isSafeExternalUrl(absIcon.toString())) {
+              faviconUrl = absIcon.toString().slice(0, 260);
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+        const bodyHtml = bodyMatch ? bodyMatch[1] : html;
+        const cleanedHtml = bodyHtml
+          .replace(/<(script|style|noscript|svg|template|iframe|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+
+        const blocks = cleanedHtml.match(/<(h1|h2|h3|p|li|blockquote)[^>]*>[\s\S]*?<\/\1>/gi) || [];
+        const lines: string[] = [];
+        const seenLines = new Set<string>();
+        for (const blk of blocks) {
+          const text = decodeHtmlEntities(blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          if (text.length < 18 || text.length > 600) continue;
+          const key = text.toLowerCase().slice(0, 60);
+          if (seenLines.has(key)) continue;
+          seenLines.add(key);
+          lines.push(text);
+          if (lines.length >= 24) break;
+        }
+        readerText = lines.join('\n\n').slice(0, 6000);
+
+        const anchorRe = /<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+        const seenUrls = new Set<string>();
+        let m: RegExpExecArray | null;
+        while ((m = anchorRe.exec(cleanedHtml)) !== null && links.length < 12) {
+          const rawHref = m[1].trim();
+          if (/^(javascript|mailto|tel|data):/i.test(rawHref)) continue;
+          const label = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          if (label.length < 3 || label.length > 72) continue;
+          try {
+            const abs = new URL(rawHref, finalUrlObj.toString()).toString();
+            if (!isSafeExternalUrl(abs) || seenUrls.has(abs)) continue;
+            seenUrls.add(abs);
+            links.push({ label, url: abs });
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        url: finalUrlObj.toString(),
+        title,
+        description,
+        faviconUrl,
+        embeddable: frameCheck.embeddable,
+        blockReason: frameCheck.blockReason,
+        readerText: readerText || undefined,
+        links: links.length > 0 ? links : undefined,
+        contentType: contentType || undefined,
+      });
+    } catch {
+      res.json({
+        ok: true,
+        url: safeUrl.toString(),
+        title: safeUrl.hostname.replace(/^www\./i, ''),
+        description: '',
+        embeddable: true,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   function redactSecret(message: string, ...secrets: (string | undefined)[]): string {
     let out = message || 'Bot request failed.';
     for (const s of secrets) {
@@ -2927,6 +3097,59 @@ async function startServer() {
           directKey: 'space',
           createdBy: currentUser.id,
           lastMessageText: 'Space created',
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          createdAt: now,
+        };
+        store.conversations.push(conv);
+        scheduleSave();
+        reply('conversation:upserted', conv);
+        broadcastToParticipants(conv.participantIds, {
+          type: 'conversation:upserted',
+          payload: conv,
+        });
+        return;
+      }
+
+      if (msg.type === 'conversation:web') {
+        const title = sanitizeText(payload.title, 100) || 'Website';
+        const configJson = sanitizeText(payload.configJson, 2000);
+        const participantIdsRaw: unknown[] = Array.isArray(payload.participantIds) ? payload.participantIds : [];
+        const validSet = new Set<string>([currentUser.id]);
+        for (const id of participantIdsRaw) {
+          if (typeof id === 'string' && store.users.some((u) => u.id === id)) {
+            validSet.add(id);
+          }
+        }
+        let hostLabel = 'Website pinned';
+        try {
+          const parsed = JSON.parse(configJson) as { url?: string };
+          if (parsed?.url) {
+            const safe = isSafeExternalUrl(parsed.url);
+            if (!safe) {
+              reply('error', { message: 'Enter a valid http:// or https:// website URL.' });
+              return;
+            }
+            hostLabel = safe.hostname.replace(/^www\./i, '');
+          }
+        } catch {
+          // ignore
+        }
+        const now = new Date().toISOString();
+        const conv: StoredConversation = {
+          id: crypto.randomUUID(),
+          type: 'group',
+          title,
+          description: configJson,
+          avatarUrl: '',
+          participantIds: Array.from(validSet),
+          directKey: 'web',
+          createdBy: currentUser.id,
+          lastMessageText: hostLabel,
           lastMessageSenderId: currentUser.id,
           lastMessageAt: now,
           lastMessageStatus: 'sent',

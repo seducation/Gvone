@@ -18,9 +18,11 @@ import { InfoDrawer } from './components/InfoDrawer';
 import { LightboxModal } from './components/LightboxModal';
 import { CalendarEventModal } from './components/CalendarEventModal';
 import { DatabaseComposerModal } from './components/DatabaseComposerModal';
-import { NewChatModal, type CreateBotInput, type CreateSpaceInput } from './components/NewChatModal';
+import { NewChatModal, type CreateBotInput, type CreateSpaceInput, type CreateWebInput } from './components/NewChatModal';
 import { SpacesHome } from './components/SpacesHome';
 import { SpaceWorkspace } from './components/SpaceWorkspace';
+import { WebHome } from './components/WebHome';
+import { WebWorkspace } from './components/WebWorkspace';
 import { toggleChecklistLine } from './components/NotionBlockRenderer';
 import { NotionSidePeekDrawer } from './components/NotionSidePeekDrawer';
 import { NotificationAlertStack, type MessageAlertItem } from './components/NotificationAlert';
@@ -62,14 +64,18 @@ import {
   getRssFeedUrl,
   getSpaceConfig,
   getThreadParentId,
+  getWebConfig,
+  getWebHostLabel,
   isAppwriteConfigured,
   isBotConversation,
   isRssConversation,
   isSpaceConversation,
+  isWebConversation,
   loadAppwriteConfig,
   makeThreadDirectKey,
   serializeBotConfig,
   serializeSpaceConfig,
+  serializeWebConfig,
 } from './lib/appwriteConfig';
 import {
   applyThemeToDocument,
@@ -163,6 +169,7 @@ import {
   saveSpaceVersion,
 } from './lib/spaces/storage';
 import { SPACE_STARTER_TEMPLATES, type SpaceStarterTemplate } from './lib/spaces/templates';
+import { fetchWebPreview, getFaviconForUrl } from './lib/webClient';
 import type { SpaceRecord } from './lib/spaces/types';
 import type {
   AppwriteConfig,
@@ -183,6 +190,8 @@ import type {
   TransportMode,
   TypingState,
   UserStatus,
+  WebCategory,
+  WebConversationConfig,
 } from './types/chat';
 
 function generateClientId(): string {
@@ -210,10 +219,11 @@ export default function App() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newChatInitialTab, setNewChatInitialTab] = useState<
-    'direct' | 'group' | 'rss' | 'bot' | 'space' | undefined
+    'direct' | 'group' | 'rss' | 'bot' | 'space' | 'web' | undefined
   >(undefined);
   const [sidebarFilter, setSidebarFilter] = useState<ChatFilterTab>('all');
   const [showSpacesHomeMobile, setShowSpacesHomeMobile] = useState(false);
+  const [showWebHomeMobile, setShowWebHomeMobile] = useState(false);
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
   const [hydratingSpaceId, setHydratingSpaceId] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -535,7 +545,8 @@ export default function App() {
             convObj &&
             !isBotConversation(convObj) &&
             !isRssConversation(convObj) &&
-            !isSpaceConversation(convObj)
+            !isSpaceConversation(convObj) &&
+            !isWebConversation(convObj)
           ) {
             const recipients = convObj.participantIds.filter(
               (pid) => pid !== me.id && !convObj.mutedBy.includes(pid)
@@ -1644,7 +1655,7 @@ export default function App() {
   const handleStartCall = useCallback(
     (conv: ChatConversation | null, callType: CallType) => {
       if (!conv || !currentUser) return;
-      if (isRssConversation(conv) || isBotConversation(conv) || isSpaceConversation(conv)) return;
+      if (isRssConversation(conv) || isBotConversation(conv) || isSpaceConversation(conv) || isWebConversation(conv)) return;
       const display = getConversationDisplay(conv, currentUser.id, profilesMap);
       const targets = conv.participantIds
         .filter((pid) => pid !== currentUser.id)
@@ -2201,7 +2212,8 @@ export default function App() {
       !activeConversation ||
       !currentUser ||
       isRssConversation(activeConversation) ||
-      isSpaceConversation(activeConversation)
+      isSpaceConversation(activeConversation) ||
+      isWebConversation(activeConversation)
     )
       return [];
     if (activeConversation.type === 'group') {
@@ -2839,6 +2851,135 @@ export default function App() {
     setNewChatInitialTab('space');
     setNewChatOpen(true);
   }, []);
+
+  const openNewWebModal = useCallback(() => {
+    setNewChatInitialTab('web');
+    setNewChatOpen(true);
+  }, []);
+
+  const webConversations = useMemo(
+    () => conversations.filter((c) => isWebConversation(c) && !c.archivedBy.includes(currentUser?.id || '')),
+    [conversations, currentUser?.id]
+  );
+
+  const handleCreateWeb = useCallback(
+    async (input: CreateWebInput) => {
+      const adapter = adapterRef.current;
+      const me = currentUserRef.current;
+      if (!adapter || !me) throw new Error('Sign in before opening a website.');
+
+      const preview = await fetchWebPreview(input.url);
+      const finalUrl = preview.url || input.url;
+      const finalTitle = (input.title?.trim() || preview.title || getWebHostLabel(finalUrl)).slice(0, 80);
+      const finalDesc = (input.description?.trim() || preview.description || '').slice(0, 240);
+      const now = new Date().toISOString();
+      const webConfig: WebConversationConfig = {
+        kind: 'gvone-web',
+        url: finalUrl,
+        title: finalTitle,
+        description: finalDesc,
+        category: input.category || 'custom',
+        faviconUrl: preview.faviconUrl || getFaviconForUrl(finalUrl) || undefined,
+        updatedAt: now,
+      };
+      const configJson = serializeWebConfig(webConfig);
+
+      const conv = adapter.createWebConversation
+        ? await adapter.createWebConversation(finalTitle, configJson, input.participantIds)
+        : await adapter.createGroupConversation(finalTitle, configJson, input.participantIds);
+
+      setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+      setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
+      setShowSpacesHomeMobile(false);
+      setShowWebHomeMobile(false);
+      setActiveConversationId(conv.id);
+      setInfoOpen(false);
+      setThreadsOpen(false);
+      setActiveTab('chat');
+      showToast(`Opened "${finalTitle}".`);
+    },
+    [showToast]
+  );
+
+  const handleQuickOpenWebUrl = useCallback(
+    async (url: string, name?: string, description?: string, category: WebCategory = 'tools') => {
+      await handleCreateWeb({
+        url,
+        title: name,
+        description,
+        category,
+        participantIds: [],
+      });
+    },
+    [handleCreateWeb]
+  );
+
+  const handleUpdateWeb = useCallback(
+    async (conversationId: string, patch: { title: string; config: WebConversationConfig }) => {
+      const configJson = serializeWebConfig(patch.config);
+      const hostLabel = getWebHostLabel(patch.config.url);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                title: patch.title,
+                description: configJson,
+                lastMessageText: hostLabel,
+                lastMessageAt: new Date().toISOString(),
+              }
+            : c
+        )
+      );
+      await adapterRef.current?.updateConversationMeta?.(conversationId, {
+        title: patch.title,
+        description: configJson,
+        lastMessageText: hostLabel,
+      });
+    },
+    []
+  );
+
+  const handleRenameWeb = useCallback(
+    async (conversationId: string, newTitle: string) => {
+      const trimmed = newTitle.trim().slice(0, 80);
+      if (!trimmed) return;
+      const conv = conversationsRef.current.find((c) => c.id === conversationId);
+      if (!conv) return;
+      const existing = getWebConfig(conv) || {
+        kind: 'gvone-web' as const,
+        url: '',
+        title: conv.title,
+        description: '',
+        category: 'custom' as WebCategory,
+        updatedAt: new Date().toISOString(),
+      };
+      await handleUpdateWeb(conversationId, {
+        title: trimmed,
+        config: { ...existing, title: trimmed, updatedAt: new Date().toISOString() },
+      });
+      showToast(`Renamed to "${trimmed}".`);
+    },
+    [handleUpdateWeb, showToast]
+  );
+
+  const handleDeleteWeb = useCallback(
+    async (conversationId: string) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId && currentUserRef.current
+            ? { ...c, archivedBy: Array.from(new Set([...c.archivedBy, currentUserRef.current.id])) }
+            : c
+        )
+      );
+      if (activeConvRef.current === conversationId) {
+        setActiveConversationId(null);
+      }
+      adapterRef.current?.toggleConversationPref(conversationId, 'archivedBy', true).catch(() => {});
+      showToast('Website removed from your list.');
+    },
+    [showToast]
+  );
 
   const handleSpaceChange = useCallback(
     async (updated: SpaceRecord, options?: { syncCloud?: boolean }) => {
@@ -3635,7 +3776,8 @@ export default function App() {
         activeConvObj &&
         !isBotChat &&
         !isRssConversation(activeConvObj) &&
-        !isSpaceConversation(activeConvObj)
+        !isSpaceConversation(activeConvObj) &&
+        !isWebConversation(activeConvObj)
       ) {
         const recipients = activeConvObj.participantIds.filter(
           (pid) => pid !== currentUser.id && !activeConvObj.mutedBy.includes(pid)
@@ -3700,7 +3842,8 @@ export default function App() {
         conv &&
         !isBotConversation(conv) &&
         !isRssConversation(conv) &&
-        !isSpaceConversation(conv)
+        !isSpaceConversation(conv) &&
+        !isWebConversation(conv)
       ) {
         const recipients = conv.participantIds.filter(
           (pid) => pid !== currentUser.id && !conv.mutedBy.includes(pid)
@@ -4481,7 +4624,7 @@ export default function App() {
               {/* Resizable Sidebar (hidden on mobile when a chat or Spaces Home is open) */}
               <div
                 className={`${
-                  activeConversationId || showSpacesHomeMobile ? 'hidden md:flex' : 'flex'
+                  activeConversationId || showSpacesHomeMobile || showWebHomeMobile ? 'hidden md:flex' : 'flex'
                 } w-full md:w-[var(--sidebar-w)] h-full shrink-0 relative`}
                 style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
               >
@@ -4506,6 +4649,7 @@ export default function App() {
                   onSelectConversation={(id) => {
                     setChatOriginTab(null);
                     setShowSpacesHomeMobile(false);
+                    setShowWebHomeMobile(false);
                     setActiveConversationId(id);
                     setInfoOpen(false);
                   }}
@@ -4514,13 +4658,25 @@ export default function App() {
                     if (nextFilter !== 'spaces') {
                       setShowSpacesHomeMobile(false);
                     }
+                    if (nextFilter !== 'web') {
+                      setShowWebHomeMobile(false);
+                    }
                   }}
                   onOpenSpacesHome={() => {
                     setSidebarFilter('spaces');
                     setActiveConversationId(null);
                     setInfoOpen(false);
                     setThreadsOpen(false);
+                    setShowWebHomeMobile(false);
                     setShowSpacesHomeMobile(true);
+                  }}
+                  onOpenWebHome={() => {
+                    setSidebarFilter('web');
+                    setActiveConversationId(null);
+                    setInfoOpen(false);
+                    setThreadsOpen(false);
+                    setShowSpacesHomeMobile(false);
+                    setShowWebHomeMobile(true);
                   }}
                   onOpenNewChat={() => {
                     setNewChatInitialTab(undefined);
@@ -4566,13 +4722,23 @@ export default function App() {
                 />
               </div>
 
-              {/* Main Right Pane: Space Workspace, Spaces Home, or Chat Thread */}
+              {/* Main Right Pane: Space Workspace, Web Workspace, Homes, or Chat Thread */}
               <div
                 className={`${
-                  activeConversationId || showSpacesHomeMobile ? 'flex' : 'hidden md:flex'
+                  activeConversationId || showSpacesHomeMobile || showWebHomeMobile ? 'flex' : 'hidden md:flex'
                 } flex-1 min-w-0 h-full relative`}
               >
-                {activeConversation && isSpaceConversation(activeConversation) ? (
+                {activeConversation && isWebConversation(activeConversation) ? (
+                  <WebWorkspace
+                    conversation={activeConversation}
+                    onBackMobile={() => {
+                      setActiveConversationId(null);
+                    }}
+                    onUpdateWeb={handleUpdateWeb}
+                    onDeleteWeb={handleDeleteWeb}
+                    onNotify={showToast}
+                  />
+                ) : activeConversation && isSpaceConversation(activeConversation) ? (
                   activeSpace ? (
                     <SpaceWorkspace
                       space={activeSpace}
@@ -4639,6 +4805,35 @@ export default function App() {
                         onDeleteSpace={handleDeleteSpace}
                         onExportSpace={handleExportSpace}
                         onSyncAll={mode === 'appwrite' ? handleSyncAllSpaces : undefined}
+                      />
+                    </div>
+                  </div>
+                ) : !activeConversation &&
+                  (sidebarFilter === 'web' || showWebHomeMobile) ? (
+                  <div className="h-full w-full flex flex-col min-w-0">
+                    {showWebHomeMobile && (
+                      <div className="md:hidden h-12 px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowWebHomeMobile(false)}
+                          className="text-xs font-semibold text-[var(--accent-primary)] px-2 py-1 rounded-lg hover:bg-[var(--accent-soft)]"
+                        >
+                          &larr; Back to list
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex-1 min-h-0">
+                      <WebHome
+                        webConversations={webConversations}
+                        onOpenWeb={(id) => {
+                          setShowWebHomeMobile(false);
+                          setActiveConversationId(id);
+                        }}
+                        onCreateWebModal={openNewWebModal}
+                        onQuickOpenUrl={handleQuickOpenWebUrl}
+                        onRenameWeb={handleRenameWeb}
+                        onDeleteWeb={handleDeleteWeb}
+                        onNotify={showToast}
                       />
                     </div>
                   </div>
@@ -4938,7 +5133,8 @@ export default function App() {
               const nonRssActive =
                 activeConversation &&
                 !isRssConversation(activeConversation) &&
-                !isSpaceConversation(activeConversation)
+                !isSpaceConversation(activeConversation) &&
+                !isWebConversation(activeConversation)
                   ? activeConversation.id
                   : null;
               setSnapModal({
@@ -4953,7 +5149,7 @@ export default function App() {
             }}
             unreadCount={totalUnreadCount}
             className={
-              activeTab === 'chat' && (activeConversationId || showSpacesHomeMobile)
+              activeTab === 'chat' && (activeConversationId || showSpacesHomeMobile || showWebHomeMobile)
                 ? 'hidden md:flex'
                 : 'flex'
             }
@@ -4987,6 +5183,7 @@ export default function App() {
         onCreateRss={handleCreateRss}
         onCreateBot={handleCreateBot}
         onCreateSpace={handleCreateSpace}
+        onCreateWeb={handleCreateWeb}
       />
 
       <LightboxModal
@@ -5158,6 +5355,7 @@ export default function App() {
                   (c) =>
                     !isRssConversation(c) &&
                     !isSpaceConversation(c) &&
+                    !isWebConversation(c) &&
                     !getThreadParentId(c)
                 )
                 .map((c) => {

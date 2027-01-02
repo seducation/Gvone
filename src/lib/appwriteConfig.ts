@@ -268,6 +268,215 @@ export function getSpaceCategoryLabel(category?: string): string {
   }
 }
 
+export const WEB_KEY_PREFIX = 'web';
+
+export function isWebConversation(conv: Pick<ChatConversation, 'directKey'>): boolean {
+  const key = (conv.directKey || '').trim().toLowerCase();
+  return key === WEB_KEY_PREFIX || key.startsWith(`${WEB_KEY_PREFIX}:`);
+}
+
+export function getWebHostLabel(url?: string): string {
+  if (!url) return 'Website';
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return url.slice(0, 32) || 'Website';
+  }
+}
+
+export function getWebCategoryLabel(category?: string): string {
+  switch (category) {
+    case 'tools':
+      return 'Tools';
+    case 'docs':
+      return 'Docs';
+    case 'news':
+      return 'News';
+    case 'media':
+      return 'Media';
+    case 'social':
+      return 'Social';
+    default:
+      return 'Website';
+  }
+}
+
+export function getSafeWebUrl(raw: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  let candidate = trimmed;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$|\?|#|:)/i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else {
+      return null;
+    }
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function serializeWebConfig(config: {
+  kind: 'gvone-web';
+  url: string;
+  title: string;
+  description: string;
+  category: 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
+  faviconUrl?: string;
+  bookmarks?: Array<{ id: string; label: string; url: string }>;
+  updatedAt: string;
+}): string {
+  const safeBookmarks = Array.isArray(config.bookmarks)
+    ? config.bookmarks
+        .slice(0, 12)
+        .map((b) => ({
+          id: String(b.id || '').slice(0, 24),
+          label: String(b.label || '').trim().slice(0, 48),
+          url: getSafeWebUrl(b.url) || '',
+        }))
+        .filter((b) => b.label && b.url)
+    : undefined;
+  return JSON.stringify({
+    kind: 'gvone-web',
+    url: getSafeWebUrl(config.url) || '',
+    title: String(config.title || 'Website').trim().slice(0, 80),
+    description: String(config.description || '').trim().slice(0, 240),
+    category: config.category || 'custom',
+    faviconUrl:
+      config.faviconUrl && /^https?:\/\//i.test(config.faviconUrl)
+        ? config.faviconUrl.slice(0, 240)
+        : undefined,
+    bookmarks: safeBookmarks && safeBookmarks.length > 0 ? safeBookmarks : undefined,
+    updatedAt: config.updatedAt || new Date().toISOString(),
+  });
+}
+
+export function getWebConfig(
+  conv: Pick<ChatConversation, 'directKey' | 'description' | 'title' | 'id' | 'createdAt'>
+): {
+  kind: 'gvone-web';
+  url: string;
+  title: string;
+  description: string;
+  category: 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
+  faviconUrl?: string;
+  bookmarks?: Array<{ id: string; label: string; url: string }>;
+  updatedAt: string;
+} | null {
+  if (!isWebConversation(conv)) return null;
+  const raw = (conv.description || '').trim();
+  const validCats = new Set(['tools', 'docs', 'news', 'media', 'social', 'custom']);
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, any>;
+      const safeUrl = typeof parsed.url === 'string' ? getSafeWebUrl(parsed.url) || '' : '';
+      const bookmarks = Array.isArray(parsed.bookmarks)
+        ? parsed.bookmarks
+            .filter(
+              (b: any) =>
+                b &&
+                typeof b.label === 'string' &&
+                typeof b.url === 'string' &&
+                getSafeWebUrl(b.url)
+            )
+            .slice(0, 12)
+            .map((b: any, i: number) => ({
+              id: typeof b.id === 'string' && b.id ? b.id : `bm_${i}`,
+              label: b.label.trim().slice(0, 48),
+              url: getSafeWebUrl(b.url)!,
+            }))
+        : undefined;
+      return {
+        kind: 'gvone-web',
+        url: safeUrl,
+        title:
+          typeof parsed.title === 'string' && parsed.title.trim()
+            ? parsed.title.trim()
+            : conv.title || getWebHostLabel(safeUrl),
+        description: typeof parsed.description === 'string' ? parsed.description.trim() : '',
+        category: validCats.has(parsed.category) ? parsed.category : 'custom',
+        faviconUrl:
+          typeof parsed.faviconUrl === 'string' && /^https?:\/\//i.test(parsed.faviconUrl)
+            ? parsed.faviconUrl
+            : undefined,
+        bookmarks,
+        updatedAt:
+          typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
+            ? parsed.updatedAt.trim()
+            : conv.createdAt,
+      };
+    } catch {
+      // Fallback below
+    }
+  }
+  const fallbackUrl = getSafeWebUrl(raw) || '';
+  return {
+    kind: 'gvone-web',
+    url: fallbackUrl,
+    title: conv.title || getWebHostLabel(fallbackUrl),
+    description: '',
+    category: 'custom',
+    updatedAt: conv.createdAt,
+  };
+}
+
+export const WEB_STARTER_PRESETS: Array<{
+  id: string;
+  name: string;
+  url: string;
+  description: string;
+  category: 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
+}> = [
+  {
+    id: 'wikipedia',
+    name: 'Wikipedia',
+    url: 'https://en.m.wikipedia.org/wiki/Main_Page',
+    description: 'Open encyclopedia for quick research and shared group reading.',
+    category: 'docs',
+  },
+  {
+    id: 'openstreetmap',
+    name: 'OpenStreetMap',
+    url: 'https://www.openstreetmap.org',
+    description: 'Collaborative world map for locations, routes, and planning.',
+    category: 'tools',
+  },
+  {
+    id: 'excalidraw',
+    name: 'Excalidraw',
+    url: 'https://excalidraw.com',
+    description: 'Virtual hand-drawn whiteboard for diagrams and brainstorming.',
+    category: 'tools',
+  },
+  {
+    id: 'archive',
+    name: 'Internet Archive',
+    url: 'https://archive.org',
+    description: 'Digital library of books, web pages, audio, and videos.',
+    category: 'media',
+  },
+  {
+    id: 'duckduckgo',
+    name: 'DuckDuckGo Lite',
+    url: 'https://lite.duckduckgo.com/lite/',
+    description: 'Fast, minimal web search inside your workspace.',
+    category: 'tools',
+  },
+  {
+    id: 'npr-text',
+    name: 'NPR Text News',
+    url: 'https://text.npr.org',
+    description: 'Fast, distraction-free world news and headlines.',
+    category: 'news',
+  },
+];
+
+
 export function loadAppwriteConfig(): AppwriteConfig {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);

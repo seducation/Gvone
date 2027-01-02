@@ -1684,6 +1684,49 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
       return mapped;
     },
 
+    async createWebConversation(title, configJson, participantIds) {
+      if (!currentUser) throw new Error('Not signed in.');
+      if (!hasConversationsTable || !config.conversationsCollectionId.trim()) {
+        throw new Error('Conversations table is required in Appwrite to sync Websites.');
+      }
+      const cleanTitle = title.trim() || 'Website';
+      let hostLabel = 'Website pinned';
+      try {
+        const parsed = JSON.parse(configJson) as { url?: string };
+        if (parsed?.url) hostLabel = new URL(parsed.url).hostname.replace(/^www\./i, '');
+      } catch {
+        // ignore
+      }
+      const members = Array.from(new Set([currentUser.id, ...participantIds]));
+      const now = new Date().toISOString();
+      const rowId = ID.unique();
+      let created: AnyRecord;
+      try {
+        created = await writeRowResilient('create', config.conversationsCollectionId, rowId, {
+          type: 'group',
+          title: cleanTitle,
+          description: configJson.slice(0, 2000),
+          avatarUrl: '',
+          participantIds: members,
+          directKey: `web:${rowId}`,
+          createdBy: currentUser.id,
+          lastMessageText: hostLabel,
+          lastMessageSenderId: currentUser.id,
+          lastMessageAt: now,
+          lastMessageStatus: 'sent',
+          pinnedBy: [],
+          mutedBy: [],
+          archivedBy: [],
+          typingJson: '{}',
+        });
+      } catch (err) {
+        throw friendlyAppwriteError(err, 'Creating Website');
+      }
+      const mapped = mapConversation(created);
+      conversationsCache.set(mapped.id, mapped);
+      return mapped;
+    },
+
     async updateConversationMeta(conversationId, patch) {
       if (!currentUser || !hasConversationsTable || !config.conversationsCollectionId.trim()) return;
       const update: Record<string, any> = {};
