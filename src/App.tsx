@@ -1096,6 +1096,18 @@ export default function App() {
       );
       return;
     }
+    if (perm === 'granted') {
+      setNotificationPrefs((prev) => ({ ...prev, desktop: true }));
+      const myId = currentUserRef.current?.id;
+      if (myId) {
+        const syncFn = native ? syncFcmTokenWithServer : syncPushSubscription;
+        syncFn(myId)
+          .then((ok) => setPushSubscribed(ok))
+          .catch(() => {});
+      }
+      showToast(native ? 'Android notifications enabled.' : 'Background phone & desktop alerts enabled.');
+      return;
+    }
     const result = await requestNotificationPermission();
     setNotificationPermission(result);
     if (result === 'granted') {
@@ -1115,7 +1127,9 @@ export default function App() {
       }
       showToast(
         native
-          ? 'Permission blocked — enable Notifications in App Info.'
+          ? result === 'denied'
+            ? 'Permission blocked — enable Notifications in App Info.'
+            : 'Notification permission was not granted — please try again.'
           : 'Permission not granted for desktop alerts.'
       );
     }

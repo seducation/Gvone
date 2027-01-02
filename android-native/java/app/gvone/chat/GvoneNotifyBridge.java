@@ -1,14 +1,18 @@
 package app.gvone.chat;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.core.content.ContextCompat;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
 import java.util.Locale;
@@ -113,6 +117,28 @@ public class GvoneNotifyBridge {
                         vibrate
                 )
         );
+    }
+
+    @JavascriptInterface
+    public boolean areNotificationsEnabled() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                NotificationManager nm =
+                        (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null && !nm.areNotificationsEnabled()) {
+                    return false;
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                return ContextCompat.checkSelfPermission(
+                        appContext,
+                        Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @JavascriptInterface

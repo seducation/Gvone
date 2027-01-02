@@ -355,6 +355,7 @@ interface GvoneNotifyNativeBridge {
     vibrate: boolean
   ) => void;
   isIgnoringBatteryOptimizations?: () => boolean;
+  areNotificationsEnabled?: () => boolean;
   requestIgnoreBatteryOptimizations?: () => void;
   openAppSettings?: () => void;
   isFcmConfigured?: () => boolean;
@@ -917,14 +918,26 @@ export function getNotificationPermission(): NotificationPermission | 'unsupport
 
 export async function refreshNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (isCapacitorNative()) {
+    const bridge = getGvoneNotifyBridge();
+    if (bridge?.areNotificationsEnabled) {
+      try {
+        if (bridge.areNotificationsEnabled()) {
+          cachedNativePermission = 'granted';
+          return 'granted';
+        }
+      } catch {
+        // Fall through to Capacitor plugin check
+      }
+    }
     const nativePlugin = getCapacitorLocalNotifications();
     if (!nativePlugin?.checkPermissions) {
       return cachedNativePermission ?? 'default';
     }
     try {
       const res = await nativePlugin.checkPermissions();
-      cachedNativePermission = normalizeNativePermission(res?.display);
-      return cachedNativePermission;
+      const normalized = normalizeNativePermission(res?.display);
+      cachedNativePermission = normalized;
+      return normalized;
     } catch {
       return cachedNativePermission ?? 'default';
     }
@@ -934,23 +947,46 @@ export async function refreshNotificationPermission(): Promise<NotificationPermi
 
 export async function requestNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (isCapacitorNative()) {
+    const bridge = getGvoneNotifyBridge();
+    const isOsGranted = (): boolean => {
+      try {
+        return Boolean(bridge?.areNotificationsEnabled?.());
+      } catch {
+        return false;
+      }
+    };
+
+    if (isOsGranted()) {
+      cachedNativePermission = 'granted';
+      ensureAndroidNotificationChannels().catch(() => {});
+      return 'granted';
+    }
+
     const nativePlugin = getCapacitorLocalNotifications();
     if (!nativePlugin?.requestPermissions) {
       return cachedNativePermission ?? 'unsupported';
     }
     try {
-      await ensureAndroidNotificationChannels();
+      await ensureAndroidNotificationChannels().catch(() => {});
       const current = await nativePlugin.checkPermissions?.();
-      if (current?.display === 'granted') {
+      if (current?.display === 'granted' || isOsGranted()) {
         cachedNativePermission = 'granted';
         return 'granted';
       }
       const res = await nativePlugin.requestPermissions();
+      if (res?.display === 'granted' || isOsGranted()) {
+        cachedNativePermission = 'granted';
+        return 'granted';
+      }
       const normalized = normalizeNativePermission(res?.display);
       cachedNativePermission = normalized;
       return normalized;
     } catch {
-      return cachedNativePermission ?? 'denied';
+      if (isOsGranted()) {
+        cachedNativePermission = 'granted';
+        return 'granted';
+      }
+      return cachedNativePermission ?? 'default';
     }
   }
   if (typeof window === 'undefined' || !('Notification' in window)) {
