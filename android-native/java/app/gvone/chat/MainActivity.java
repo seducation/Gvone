@@ -72,22 +72,55 @@ public class MainActivity extends BridgeActivity {
         if (convId == null || convId.trim().isEmpty()) {
             convId = intent.getStringExtra("conversationId");
         }
-        if (convId == null || convId.trim().isEmpty()) return;
-        if (notifyBridge != null) {
-            notifyBridge.setPendingConversationId(convId);
+        String callId = intent.getStringExtra(GvoneBackgroundService.EXTRA_CALL_ID);
+        if (callId == null || callId.trim().isEmpty()) {
+            callId = intent.getStringExtra("callId");
         }
+        String callAction = intent.getStringExtra(GvoneBackgroundService.EXTRA_CALL_ACTION);
+        if (callAction == null || callAction.trim().isEmpty()) {
+            callAction = intent.getStringExtra("callAction");
+        }
+        String safeConv = convId != null ? convId.trim() : "";
+        String safeCallId = callId != null ? callId.trim() : "";
+        String safeCallAction = callAction != null ? callAction.trim() : "";
+
+        if (!safeCallAction.isEmpty() && ("answer".equals(safeCallAction) || "decline".equals(safeCallAction))) {
+            GvoneBackgroundService.cancelCallNotification(this, safeCallId);
+        }
+
+        if (!safeConv.isEmpty() && notifyBridge != null) {
+            notifyBridge.setPendingConversationId(safeConv);
+        }
+        if (!safeCallAction.isEmpty() && notifyBridge != null) {
+            notifyBridge.setPendingCallAction(safeCallId, safeCallAction, safeConv);
+        }
+
         if (getBridge() != null && getBridge().getWebView() != null) {
             final WebView webView = getBridge().getWebView();
-            final String quotedConv = JSONObject.quote(convId.trim());
-            final String script =
-                    "(function(){try{" +
-                    "window.dispatchEvent(new CustomEvent('gvone:open-conversation',{detail:{conversationId:" + quotedConv + "}}));" +
-                    "}catch(e){}})();";
-            webView.post(() -> {
-                if (!isFinishing() && !isDestroyed()) {
-                    webView.evaluateJavascript(script, null);
-                }
-            });
+            final StringBuilder scriptBuilder = new StringBuilder("(function(){try{");
+            if (!safeConv.isEmpty()) {
+                scriptBuilder.append("window.dispatchEvent(new CustomEvent('gvone:open-conversation',{detail:{conversationId:")
+                        .append(JSONObject.quote(safeConv))
+                        .append("}}));");
+            }
+            if (!safeCallAction.isEmpty()) {
+                scriptBuilder.append("window.dispatchEvent(new CustomEvent('gvone:call-action',{detail:{callId:")
+                        .append(JSONObject.quote(safeCallId))
+                        .append(",action:")
+                        .append(JSONObject.quote(safeCallAction))
+                        .append(",conversationId:")
+                        .append(JSONObject.quote(safeConv))
+                        .append("}}));");
+            }
+            scriptBuilder.append("}catch(e){}})();");
+            final String script = scriptBuilder.toString();
+            if (!safeConv.isEmpty() || !safeCallAction.isEmpty()) {
+                webView.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        webView.evaluateJavascript(script, null);
+                    }
+                });
+            }
         }
     }
 

@@ -12,6 +12,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -54,16 +56,24 @@ import org.json.JSONObject;
 public class GvoneBackgroundService extends Service {
     private static final String TAG = "GvoneBgNotify";
     public static final String EXTRA_CONVERSATION_ID = "gvone_conversation_id";
+    public static final String EXTRA_CALL_ID = "gvone_call_id";
+    public static final String EXTRA_CALL_ACTION = "gvone_call_action";
+    public static final String EXTRA_CALL_TYPE = "gvone_call_type";
     public static final String ACTION_START = "app.gvone.chat.action.START_BG_NOTIFY";
     public static final String ACTION_STOP = "app.gvone.chat.action.STOP_BG_NOTIFY";
+    public static final String ACTION_DECLINE_CALL = "app.gvone.chat.action.DECLINE_CALL";
 
     private static final String PREFS_NAME = "gvone_bg_notify_prefs";
+    private static final String KEY_LAST_CALL_NOTIF_ID = "lastCallNotifId";
     private static final String CHANNEL_BG_SYNC_OLD = "gvone_bg_sync";
     private static final String CHANNEL_BG_SYNC = "gvone_bg_sync_v2";
     private static final String CHANNEL_MESSAGES = "gvone_messages";
     private static final String CHANNEL_QUIET_MESSAGES = "gvone_messages_quiet";
+    private static final String CHANNEL_CALLS_MISSED = "gvone_calls";
+    private static final String CHANNEL_CALLS_RINGING = "gvone_calls_ringing_v2";
     private static final int FG_NOTIFICATION_ID = 900001;
     private static final long POLL_INTERVAL_MS = 10_000L;
+    private static final long CALL_RING_TIMEOUT_MS = 55_000L;
     private static final int MAX_SEEN_IDS = 300;
     private static final String INTERNAL_CALL_CONV = "rtc_call_signal";
     private static final String INTERNAL_POSTS_CONV = "profile_posts";
@@ -237,11 +247,23 @@ public class GvoneBackgroundService extends Service {
     }
 
     public static void cancelCallNotification(Context context, String callId) {
-        if (context == null || callId == null || callId.trim().isEmpty()) return;
+        if (context == null) return;
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.cancel(stableNotifId("gvone_call_" + callId.trim()));
+            if (nm == null) return;
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            if (callId != null && !callId.trim().isEmpty()) {
+                int id = stableNotifId("gvone_call_" + callId.trim());
+                nm.cancel(id);
+                if (prefs.getInt(KEY_LAST_CALL_NOTIF_ID, 0) == id) {
+                    prefs.edit().remove(KEY_LAST_CALL_NOTIF_ID).apply();
+                }
+            } else {
+                int lastId = prefs.getInt(KEY_LAST_CALL_NOTIF_ID, 0);
+                if (lastId != 0) {
+                    nm.cancel(lastId);
+                    prefs.edit().remove(KEY_LAST_CALL_NOTIF_ID).apply();
+                }
             }
         } catch (Exception ignored) {
             // Ignore
@@ -255,18 +277,137 @@ public class GvoneBackgroundService extends Service {
             String title,
             String body
     ) {
+        return postCallNotification(context, callId, conversationId, "audio", title, body);
+    }
+
+    public static boolean postCallNotification(
+            Context context,
+            String callId,
+            String conversationId,
+            String callType,
+            String title,
+            String body
+    ) {
         if (context == null || !hasNotificationPermission(context)) return false;
         ensureChannels(context);
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return false;
 
-        String safeCallId = (callId != null && !callId.trim().isEmpty()) ? callId.trim() : String.valueOf(System.currentTimeMillis());
+        String safeCallId = (callId != null && !callId.trim().isEmpty())
+                ? callId.trim()
+                : String.valueOf(System.currentTimeMillis());
         String safeConvId = conversationId != null ? conversationId.trim() : "";
+        String safeCallType = "video".equalsIgnoreCase(callType) ? "video" : "audio";
         String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Incoming call";
-        String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Tap to answer";
+        String safeBody = (body != null && !body.trim().isEmpty())
+                ? body.trim()
+                : ("video".equals(safeCallType) ? "Incoming video call — tap to answer" : "Incoming voice call — tap to answer");
+
+        int notifId = stableNotifId("gvone_call_" + safeCallId);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+
+        // Body tap & full-screen intent -> opens the incoming call screen inside MainActivity
+        Intent tapIntent = new Intent(context, MainActivity.class);
+        tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!safeConvId.isEmpty()) {
+            tapIntent.putExtra(EXTRA_CONVERSATION_ID, safeConvId);
+        }
+        tapIntent.putExtra(EXTRA_CALL_ID, safeCallId);
+        tapIntent.putExtra(EXTRA_CALL_TYPE, safeCallType);
+        tapIntent.putExtra(EXTRA_CALL_ACTION, "open");
+        PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, tapIntent, piFlags);
+
+        // Answer action -> launches MainActivity and auto-answers the call
+        Intent answerIntent = new Intent(context, MainActivity.class);
+        answerIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (!safeConvId.isEmpty()) {
+            answerIntent.putExtra(EXTRA_CONVERSATION_ID, safeConvId);
+        }
+        answerIntent.putExtra(EXTRA_CALL_ID, safeCallId);
+        answerIntent.putExtra(EXTRA_CALL_TYPE, safeCallType);
+        answerIntent.putExtra(EXTRA_CALL_ACTION, "answer");
+        PendingIntent answerPi = PendingIntent.getActivity(context, notifId + 1, answerIntent, piFlags);
+
+        // Decline action -> broadcast cancels the ringing notification immediately without opening UI
+        Intent declineIntent = new Intent(context, GvoneRestartReceiver.class);
+        declineIntent.setAction(ACTION_DECLINE_CALL);
+        declineIntent.putExtra(EXTRA_CALL_ID, safeCallId);
+        declineIntent.putExtra(EXTRA_CONVERSATION_ID, safeConvId);
+        declineIntent.putExtra(EXTRA_CALL_ACTION, "decline");
+        PendingIntent declinePi = PendingIntent.getBroadcast(context, notifId + 2, declineIntent, piFlags);
+
+        Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        if (ringtoneUri == null) {
+            ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        }
+        long[] vibratePattern = new long[] { 0L, 600L, 400L, 600L, 400L };
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_CALLS_RINGING)
+                .setSmallIcon(getSmallIconResId(context))
+                .setColor(Color.parseColor("#22C55E"))
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setSubText("video".equals(safeCallType) ? "Incoming video call" : "Incoming voice call")
+                .setAutoCancel(false)
+                .setOngoing(true)
+                .setTimeoutAfter(CALL_RING_TIMEOUT_MS)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVibrate(vibratePattern)
+                .setContentIntent(contentIntent)
+                .setFullScreenIntent(contentIntent, true)
+                .addAction(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        "Decline",
+                        declinePi
+                )
+                .addAction(
+                        "video".equals(safeCallType)
+                                ? android.R.drawable.presence_video_online
+                                : android.R.drawable.sym_action_call,
+                        "video".equals(safeCallType) ? "Answer Video" : "Answer",
+                        answerPi
+                );
+        if (ringtoneUri != null) {
+            builder.setSound(ringtoneUri);
+        }
+
+        Notification notif = builder.build();
+        notif.flags |= Notification.FLAG_INSISTENT;
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_LAST_CALL_NOTIF_ID, notifId)
+                .apply();
+        nm.notify(notifId, notif);
+        return true;
+    }
+
+    public static boolean postMissedCallNotification(
+            Context context,
+            String callId,
+            String conversationId,
+            String title,
+            String body
+    ) {
+        if (context == null || !hasNotificationPermission(context)) return false;
+        ensureChannels(context);
+        cancelCallNotification(context, callId);
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+
+        String safeCallId = (callId != null && !callId.trim().isEmpty())
+                ? callId.trim()
+                : String.valueOf(System.currentTimeMillis());
+        String safeConvId = conversationId != null ? conversationId.trim() : "";
+        String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Missed call";
+        String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Tap to return call";
 
         Intent tapIntent = new Intent(context, MainActivity.class);
-        tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         if (!safeConvId.isEmpty()) {
             tapIntent.putExtra(EXTRA_CONVERSATION_ID, safeConvId);
         }
@@ -277,19 +418,17 @@ public class GvoneBackgroundService extends Service {
         }
         PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, tapIntent, piFlags);
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, "gvone_calls")
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_CALLS_MISSED)
                 .setSmallIcon(getSmallIconResId(context))
-                .setColor(Color.parseColor("#22C55E"))
+                .setColor(Color.parseColor("#F43F5E"))
                 .setContentTitle(safeTitle)
                 .setContentText(safeBody)
                 .setAutoCancel(true)
-                .setOngoing(true)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setContentIntent(contentIntent)
-                .setFullScreenIntent(contentIntent, true);
+                .setContentIntent(contentIntent);
         nm.notify(notifId, builder.build());
         return true;
     }
@@ -1032,16 +1171,42 @@ public class GvoneBackgroundService extends Service {
         nm.createNotificationChannel(quiet);
 
         NotificationChannel calls = new NotificationChannel(
-                "gvone_calls",
-                "Voice & Video Calls",
+                CHANNEL_CALLS_MISSED,
+                "Missed Calls",
                 NotificationManager.IMPORTANCE_HIGH
         );
-        calls.setDescription("Incoming and missed voice or video calls");
+        calls.setDescription("Missed voice or video call alerts");
         calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         calls.enableVibration(true);
         calls.enableLights(true);
-        calls.setLightColor(Color.parseColor("#22C55E"));
+        calls.setLightColor(Color.parseColor("#F43F5E"));
         nm.createNotificationChannel(calls);
+
+        NotificationChannel ringingCalls = new NotificationChannel(
+                CHANNEL_CALLS_RINGING,
+                "Incoming Calls",
+                NotificationManager.IMPORTANCE_HIGH
+        );
+        ringingCalls.setDescription("Full-screen ringing alerts for incoming voice and video calls");
+        ringingCalls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        ringingCalls.enableVibration(true);
+        ringingCalls.setVibrationPattern(new long[] { 0L, 600L, 400L, 600L, 400L });
+        ringingCalls.enableLights(true);
+        ringingCalls.setLightColor(Color.parseColor("#22C55E"));
+        Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        if (ringtoneUri != null) {
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .build();
+            ringingCalls.setSound(ringtoneUri, attrs);
+        }
+        try {
+            ringingCalls.setBypassDnd(true);
+        } catch (Exception ignored) {
+            // Ignore if OEM blocks DND override
+        }
+        nm.createNotificationChannel(ringingCalls);
     }
 
     private static int getSmallIconResId(Context context) {

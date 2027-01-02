@@ -34,6 +34,7 @@ public class GvoneFirebaseMessagingService extends FirebaseMessagingService {
         String convId = data != null ? safe(data.get("conversationId")) : "";
         String msgId = data != null ? safe(data.get("messageId")) : "";
         String callId = data != null ? safe(data.get("callId")) : "";
+        String callType = data != null ? safe(data.get("callType")) : "audio";
         String title = data != null ? safe(data.get("title")) : "";
         if (title.isEmpty() && notif != null) title = safe(notif.getTitle());
         String body = data != null ? safe(data.get("body")) : "";
@@ -41,7 +42,11 @@ public class GvoneFirebaseMessagingService extends FirebaseMessagingService {
         boolean force = data != null && "true".equalsIgnoreCase(safe(data.get("force")));
 
         // Skip showing a duplicate alert while the user is actively viewing the app
-        if (GvoneBackgroundService.isAppInForeground() && !force && !"call".equals(kind)) {
+        if (GvoneBackgroundService.isAppInForeground()
+                && !force
+                && !"call".equals(kind)
+                && !"call_ended".equals(kind)
+                && !"missed_call".equals(kind)) {
             if (!msgId.isEmpty()) {
                 GvoneBackgroundService.markMessageSeen(getApplicationContext(), msgId);
             }
@@ -53,11 +58,22 @@ public class GvoneFirebaseMessagingService extends FirebaseMessagingService {
                 GvoneBackgroundService.cancelCallNotification(getApplicationContext(), callId);
                 return;
             }
+            if ("missed_call".equals(kind)) {
+                GvoneBackgroundService.postMissedCallNotification(
+                        getApplicationContext(),
+                        callId,
+                        convId,
+                        title.isEmpty() ? "Missed call" : title,
+                        body.isEmpty() ? "Tap to return call" : body
+                );
+                return;
+            }
             if ("call".equals(kind)) {
                 GvoneBackgroundService.postCallNotification(
                         getApplicationContext(),
                         callId,
                         convId,
+                        callType,
                         title.isEmpty() ? "Incoming call" : title,
                         body.isEmpty() ? "Tap to answer" : body
                 );

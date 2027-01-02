@@ -29,6 +29,7 @@ public class GvoneNotifyBridge {
     private final Context appContext;
     private final WeakReference<WebView> webViewRef;
     private volatile String pendingConversationId = "";
+    private volatile String pendingCallActionJson = "";
 
     public GvoneNotifyBridge(Context context, WebView webView) {
         this.appContext = context.getApplicationContext();
@@ -42,6 +43,19 @@ public class GvoneNotifyBridge {
     public void setPendingConversationId(String conversationId) {
         if (conversationId != null && !conversationId.trim().isEmpty()) {
             this.pendingConversationId = conversationId.trim();
+        }
+    }
+
+    public void setPendingCallAction(String callId, String action, String conversationId) {
+        if (action == null || action.trim().isEmpty()) return;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("callId", callId != null ? callId.trim() : "");
+            obj.put("action", action.trim());
+            obj.put("conversationId", conversationId != null ? conversationId.trim() : "");
+            this.pendingCallActionJson = obj.toString();
+        } catch (Exception ignored) {
+            // Ignore
         }
     }
 
@@ -99,6 +113,13 @@ public class GvoneNotifyBridge {
     }
 
     @JavascriptInterface
+    public String consumePendingCallAction() {
+        String json = pendingCallActionJson;
+        pendingCallActionJson = "";
+        return json != null ? json : "";
+    }
+
+    @JavascriptInterface
     public void showNotification(
             String title,
             String body,
@@ -116,6 +137,31 @@ public class GvoneNotifyBridge {
                         vibrate
                 )
         );
+    }
+
+    @JavascriptInterface
+    public void showCallNotification(
+            String callId,
+            String conversationId,
+            String callType,
+            String title,
+            String body
+    ) {
+        runIfTrustedOrigin(() ->
+                GvoneBackgroundService.postCallNotification(
+                        appContext,
+                        callId,
+                        conversationId,
+                        callType,
+                        title,
+                        body
+                )
+        );
+    }
+
+    @JavascriptInterface
+    public void cancelCallNotification(String callId) {
+        runIfTrustedOrigin(() -> GvoneBackgroundService.cancelCallNotification(appContext, callId));
     }
 
     @JavascriptInterface

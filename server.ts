@@ -1335,6 +1335,60 @@ async function startServer() {
     res.json({ ok: true, sent: pushSentCount, pushTargets });
   });
 
+  app.post('/api/push/call-ended', (req, res) => {
+    const callerId = sanitizeText(req.body?.callerId, 120);
+    const callId = sanitizeText(req.body?.callId, 100);
+    const conversationId = sanitizeText(req.body?.conversationId, 120);
+    const callType: 'audio' | 'video' = req.body?.callType === 'video' ? 'video' : 'audio';
+    const callerName = sanitizeText(req.body?.callerName, 80) || 'Caller';
+    const callerAvatarUrl = sanitizeText(req.body?.callerAvatarUrl, 500);
+    const conversationTitle = sanitizeText(req.body?.conversationTitle, 120) || callerName;
+    const isGroup = Boolean(req.body?.isGroup);
+    const rawReason = sanitizeText(req.body?.reason, 20);
+    const reason: 'ended' | 'missed' | 'canceled' | 'declined' | 'busy' =
+      rawReason === 'missed' ||
+      rawReason === 'canceled' ||
+      rawReason === 'declined' ||
+      rawReason === 'busy'
+        ? rawReason
+        : 'ended';
+    const rawTargets: unknown[] = Array.isArray(req.body?.targetUserIds) ? req.body.targetUserIds : [];
+    const targetIds = Array.from(
+      new Set(
+        rawTargets
+          .map((id) => sanitizeText(id, 120))
+          .filter((id) => id && id !== callerId)
+      )
+    ).slice(0, 50);
+
+    if (!callId || targetIds.length === 0) {
+      res.json({ ok: true, sent: 0 });
+      return;
+    }
+    if (!allowPushNotify(`call_end:${callerId || callId}`)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+    const existing = activeCalls.get(callId);
+    const session: ActiveCallSession = existing || {
+      callId,
+      conversationId,
+      callType,
+      callerId,
+      callerName,
+      callerAvatarUrl,
+      conversationTitle,
+      isGroup,
+      participantIds: [callerId, ...targetIds].filter(Boolean),
+      acceptedIds: new Set(callerId ? [callerId] : []),
+      rejectedIds: new Set(),
+      status: 'ringing',
+      createdAt: new Date().toISOString(),
+    };
+    sendCallEndedPush(targetIds, session, reason);
+    res.json({ ok: true, sent: targetIds.length });
+  });
+
   function decodeXmlEntities(input: string): string {
     return input
       .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')

@@ -4,6 +4,7 @@ import {
   closeSystemCallNotification,
   getNotificationPermission,
   isCapacitorNative,
+  notifyCallEndedViaServerPush,
   notifyCallTargetsViaServerPush,
   showMissedCallSystemNotification,
   showSystemCallNotification,
@@ -1366,9 +1367,22 @@ export function useWebRTCCall({
       }
       ringTimerRef.current = setTimeout(() => {
         if (phaseRef.current === 'outgoing' && callInfoRef.current?.callId === callId) {
+          const curInfo = callInfoRef.current;
           emitSignal('call:hangup', { callId, reason: 'missed' }, { targetUserIds });
+          notifyCallEndedViaServerPush({
+            callerId: me.id,
+            callId,
+            conversationId: input.conversationId,
+            callType: input.callType,
+            callerName: me.name,
+            callerAvatarUrl: me.avatarUrl || '',
+            conversationTitle: input.conversationTitle,
+            isGroup: input.isGroup,
+            reason: 'missed',
+            targetUserIds,
+          });
           onNotifyRef.current('No answer');
-          resetToIdle(callInfoRef.current, 'missed', 0);
+          resetToIdle(curInfo, 'missed', 0);
         }
       }, RING_TIMEOUT_MS);
 
@@ -1522,6 +1536,21 @@ export function useWebRTCCall({
       callId: info.callId,
       reason: serverReason,
     });
+    const me = currentUserRef.current;
+    if (me && info.targetUserIds.length > 0 && (curPhase === 'outgoing' || serverReason === 'ended')) {
+      notifyCallEndedViaServerPush({
+        callerId: info.callerId || me.id,
+        callId: info.callId,
+        conversationId: info.conversationId,
+        callType: info.callType,
+        callerName: info.callerName || me.name,
+        callerAvatarUrl: me.avatarUrl || '',
+        conversationTitle: info.conversationTitle,
+        isGroup: info.isGroup,
+        reason: serverReason,
+        targetUserIds: info.targetUserIds,
+      });
+    }
     resetToIdle(info, reason, durationSeconds);
   }, [emitSignal, resetToIdle]);
 

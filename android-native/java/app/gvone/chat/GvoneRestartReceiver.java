@@ -93,6 +93,11 @@ public class GvoneRestartReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
+        if (intent != null && GvoneBackgroundService.ACTION_DECLINE_CALL.equals(intent.getAction())) {
+            String callId = intent.getStringExtra(GvoneBackgroundService.EXTRA_CALL_ID);
+            GvoneBackgroundService.cancelCallNotification(appCtx, callId);
+            return;
+        }
         if (!GvoneBackgroundService.shouldRun(appCtx)) {
             cancel(appCtx);
             GvoneSyncJobService.cancel(appCtx);

@@ -101,6 +101,7 @@ import type { ChatAdapter } from './lib/chatAdapter';
 import { createLocalWsAdapter } from './lib/localWsAdapter';
 import {
   clearConversationNotifications,
+  consumeNativePendingCallAction,
   consumeNativePendingConversationId,
   ensureAndroidNotificationChannels,
   formatMessageAlertPreview,
@@ -593,19 +594,47 @@ export default function App() {
       setThreadsOpen(false);
       setActiveTab('chat');
     };
+    const applyCallAction = (payload: {
+      callId?: string;
+      action?: 'answer' | 'decline' | 'open';
+      conversationId?: string;
+    }) => {
+      if (payload.conversationId) {
+        openFromNative(payload.conversationId);
+      }
+      if (payload.action === 'answer' || payload.action === 'decline' || payload.action === 'open') {
+        externalCallActionRef.current?.(payload.action, payload.callId || undefined);
+      }
+    };
     const pending = consumeNativePendingConversationId();
     if (pending) openFromNative(pending);
+    const pendingCall = consumeNativePendingCallAction();
+    if (pendingCall) applyCallAction(pendingCall);
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent<{ conversationId?: string }>).detail;
       if (detail?.conversationId) openFromNative(detail.conversationId);
     };
+    const callHandler = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          callId?: string;
+          action?: 'answer' | 'decline' | 'open';
+          conversationId?: string;
+        }>
+      ).detail;
+      if (detail?.action) applyCallAction(detail);
+    };
     window.addEventListener('gvone:open-conversation', handler);
+    window.addEventListener('gvone:call-action', callHandler);
     const cleanupResume = registerNativeAppResumeListener(() => {
       const next = consumeNativePendingConversationId();
       if (next) openFromNative(next);
+      const nextCall = consumeNativePendingCallAction();
+      if (nextCall) applyCallAction(nextCall);
     });
     return () => {
       window.removeEventListener('gvone:open-conversation', handler);
+      window.removeEventListener('gvone:call-action', callHandler);
       cleanupResume();
     };
   }, []);

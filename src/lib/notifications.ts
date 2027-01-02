@@ -347,6 +347,7 @@ interface GvoneNotifyNativeBridge {
   setAppForeground?: (inForeground: boolean) => void;
   markSeen?: (messageId: string) => void;
   consumePendingConversationId?: () => string;
+  consumePendingCallAction?: () => string;
   showNotification?: (
     title: string,
     body: string,
@@ -354,6 +355,14 @@ interface GvoneNotifyNativeBridge {
     quiet: boolean,
     vibrate: boolean
   ) => void;
+  showCallNotification?: (
+    callId: string,
+    conversationId: string,
+    callType: string,
+    title: string,
+    body: string
+  ) => void;
+  cancelCallNotification?: (callId: string) => void;
   isIgnoringBatteryOptimizations?: () => boolean;
   areNotificationsEnabled?: () => boolean;
   requestIgnoreBatteryOptimizations?: () => void;
@@ -459,6 +468,33 @@ export function consumeNativePendingConversationId(): string {
     return bridge.consumePendingConversationId() || '';
   } catch {
     return '';
+  }
+}
+
+export function consumeNativePendingCallAction(): {
+  callId: string;
+  action: 'answer' | 'decline' | 'open';
+  conversationId: string;
+} | null {
+  const bridge = getGvoneNotifyBridge();
+  if (!bridge?.consumePendingCallAction) return null;
+  try {
+    const raw = bridge.consumePendingCallAction();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      callId?: string;
+      action?: string;
+      conversationId?: string;
+    };
+    const action = parsed?.action;
+    if (action !== 'answer' && action !== 'decline' && action !== 'open') return null;
+    return {
+      callId: typeof parsed.callId === 'string' ? parsed.callId : '',
+      action,
+      conversationId: typeof parsed.conversationId === 'string' ? parsed.conversationId : '',
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -1571,8 +1607,24 @@ export async function showSystemCallNotification(options: {
     : `Incoming ${typeLabel} call — tap to answer`;
   const tag = `gvone_call_${options.callId}`;
 
-  // Native Capacitor APK call channel
+  // Native Capacitor APK call channel: prefer native GvoneNotify bridge for real ringtone,
+  // FLAG_INSISTENT looping, full-screen intent, and instant Answer/Decline actions.
   if (isCapacitorNative()) {
+    const bridge = getGvoneNotifyBridge();
+    if (bridge?.showCallNotification) {
+      try {
+        bridge.showCallNotification(
+          options.callId,
+          options.conversationId,
+          options.callType,
+          options.title,
+          body
+        );
+        return true;
+      } catch {
+        // Fall through to Capacitor LocalNotifications
+      }
+    }
     const nativePlugin = getCapacitorLocalNotifications();
     if (!nativePlugin?.schedule) return false;
     try {
@@ -1698,6 +1750,14 @@ export async function showSystemCallNotification(options: {
 
 export async function closeSystemCallNotification(callId: string): Promise<void> {
   if (!callId) return;
+  const bridge = getGvoneNotifyBridge();
+  if (bridge?.cancelCallNotification) {
+    try {
+      bridge.cancelCallNotification(callId);
+    } catch {
+      // Ignore
+    }
+  }
   const nativePlugin = getCapacitorLocalNotifications();
   if (nativePlugin?.cancel) {
     try {
@@ -2036,4 +2096,22 @@ export async function notifyCallTargetsViaServerPush(input: {
   } catch {
     return { sent: 0, pushTargets: [] };
   }
+}
+
+export function notifyCallEndedViaServerPush(input: {
+  callerId: string;
+  callId: string;
+  conversationId: string;
+  callType: 'audio' | 'video';
+  callerName: string;
+  callerAvatarUrl?: string;
+  conversationTitle: string;
+  isGroup: boolean;
+  reason: 'ended' | 'missed' | 'canceled' | 'declined' | 'busy';
+  targetUserIds: string[];
+}): void {
+  const endpoint = resolvePushApiEndpoint('/api/push/call-ended');
+  if (!endpoint) return;
+  if (!input.callId || input.targetUserIds.length === 0) return;
+  pushApiPost(endpoint, input).catch(() => {});
 }
