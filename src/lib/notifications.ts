@@ -333,6 +333,13 @@ interface GvoneNotifyNativeBridge {
   setAppForeground?: (inForeground: boolean) => void;
   markSeen?: (messageId: string) => void;
   consumePendingConversationId?: () => string;
+  showNotification?: (
+    title: string,
+    body: string,
+    conversationId: string,
+    quiet: boolean,
+    vibrate: boolean
+  ) => void;
   stop?: () => void;
   isServiceRunning?: () => boolean;
 }
@@ -971,8 +978,25 @@ export async function showSystemMessageNotification(options: {
 
   // Prefer native Capacitor LocalNotifications when running inside the Android APK
   if (isCapacitorNative()) {
+    const nativeBridge = getGvoneNotifyBridge();
     const nativePlugin = getCapacitorLocalNotifications();
-    if (!nativePlugin?.schedule) return false;
+    if (!nativePlugin?.schedule) {
+      if (nativeBridge?.showNotification) {
+        try {
+          nativeBridge.showNotification(
+            options.title,
+            options.body,
+            options.conversationId || '',
+            quiet,
+            useVibration
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
     try {
       await ensureAndroidNotificationChannels();
       const perm = await nativePlugin.checkPermissions?.();
@@ -1045,6 +1069,20 @@ export async function showSystemMessageNotification(options: {
       }
     } catch (err) {
       console.warn('[Notifications] Android LocalNotifications schedule failed:', err);
+      if (nativeBridge?.showNotification) {
+        try {
+          nativeBridge.showNotification(
+            options.title,
+            options.body,
+            options.conversationId || '',
+            quiet,
+            useVibration
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      }
       return false;
     }
   }

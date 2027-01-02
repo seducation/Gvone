@@ -415,10 +415,19 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
               ]);
               msgRows.reverse();
             } catch {
-              msgRows = await listRows(config.messagesCollectionId, [
-                Query.equal('conversationId', c.id),
-                Query.limit(100),
-              ]);
+              try {
+                msgRows = await listRows(config.messagesCollectionId, [
+                  Query.equal('conversationId', c.id),
+                  Query.orderDesc('createdAt'),
+                  Query.limit(50),
+                ]);
+                msgRows.reverse();
+              } catch {
+                msgRows = await listRows(config.messagesCollectionId, [
+                  Query.equal('conversationId', c.id),
+                  Query.limit(100),
+                ]);
+              }
             }
             for (const mRow of msgRows) {
               const m = mapMessage(mRow);
@@ -917,8 +926,12 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
             const rawFallback = localStorage.getItem('cookieFallback');
             if (rawFallback) {
               const parsed = JSON.parse(rawFallback) as Record<string, string>;
-              const sessionName = `a_session_${config.projectId.trim()}`;
-              const sessionSecret = parsed?.[sessionName];
+              const proj = config.projectId.trim();
+              const sessionKey = `a_session_${proj}`;
+              const sessionSecret =
+                parsed?.[sessionKey] ||
+                parsed?.[`${sessionKey}_legacy`] ||
+                Object.entries(parsed || {}).find(([k, v]) => k.startsWith(sessionKey) && v)?.[1];
               if (sessionSecret) {
                 ws.send(
                   JSON.stringify({
@@ -1276,10 +1289,29 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
 
         for (const conv of conversations) {
           try {
-            const msgRows = await listRows(config.messagesCollectionId, [
-              Query.equal('conversationId', conv.id),
-              Query.limit(100),
-            ]);
+            let msgRows: AnyRecord[];
+            try {
+              msgRows = await listRows(config.messagesCollectionId, [
+                Query.equal('conversationId', conv.id),
+                Query.orderDesc('$createdAt'),
+                Query.limit(100),
+              ]);
+              msgRows.reverse();
+            } catch {
+              try {
+                msgRows = await listRows(config.messagesCollectionId, [
+                  Query.equal('conversationId', conv.id),
+                  Query.orderDesc('createdAt'),
+                  Query.limit(100),
+                ]);
+                msgRows.reverse();
+              } catch {
+                msgRows = await listRows(config.messagesCollectionId, [
+                  Query.equal('conversationId', conv.id),
+                  Query.limit(100),
+                ]);
+              }
+            }
             for (const row of msgRows) {
               const mapped = mapMessage(row);
               messagesCache.set(mapped.id, mapped);

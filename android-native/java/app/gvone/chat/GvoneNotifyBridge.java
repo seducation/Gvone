@@ -69,6 +69,26 @@ public class GvoneNotifyBridge {
     }
 
     @JavascriptInterface
+    public void showNotification(
+            String title,
+            String body,
+            String conversationId,
+            boolean quiet,
+            boolean vibrate
+    ) {
+        runIfTrustedOrigin(() ->
+                GvoneBackgroundService.postMessageNotification(
+                        appContext,
+                        conversationId,
+                        title,
+                        body,
+                        quiet,
+                        vibrate
+                )
+        );
+    }
+
+    @JavascriptInterface
     public void stop() {
         runIfTrustedOrigin(() -> {
             GvoneBackgroundService.clearConfig(appContext);

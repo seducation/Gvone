@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 import android.webkit.CookieManager;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -27,13 +28,17 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -46,6 +51,7 @@ import org.json.JSONObject;
  * notification panel without requiring Firebase/FCM.
  */
 public class GvoneBackgroundService extends Service {
+    private static final String TAG = "GvoneBgNotify";
     public static final String EXTRA_CONVERSATION_ID = "gvone_conversation_id";
     public static final String ACTION_START = "app.gvone.chat.action.START_BG_NOTIFY";
     public static final String ACTION_STOP = "app.gvone.chat.action.STOP_BG_NOTIFY";
@@ -55,7 +61,7 @@ public class GvoneBackgroundService extends Service {
     private static final String CHANNEL_MESSAGES = "gvone_messages";
     private static final String CHANNEL_QUIET_MESSAGES = "gvone_messages_quiet";
     private static final int FG_NOTIFICATION_ID = 900001;
-    private static final long POLL_INTERVAL_MS = 12_000L;
+    private static final long POLL_INTERVAL_MS = 10_000L;
     private static final int MAX_SEEN_IDS = 300;
     private static final String INTERNAL_CALL_CONV = "rtc_call_signal";
     private static final String INTERNAL_POSTS_CONV = "profile_posts";
@@ -105,6 +111,9 @@ public class GvoneBackgroundService extends Service {
             putIfPresent(ed, obj, "quietHoursStart");
             putIfPresent(ed, obj, "quietHoursEnd");
 
+            if (!prefs.contains("configuredAtMs")) {
+                ed.putLong("configuredAtMs", System.currentTimeMillis());
+            }
             if (obj.has("useTablesApi")) ed.putBoolean("useTablesApi", obj.optBoolean("useTablesApi", true));
             if (obj.has("enabled")) ed.putBoolean("enabled", obj.optBoolean("enabled", true));
             if (obj.has("previews")) ed.putBoolean("previews", obj.optBoolean("previews", true));
@@ -127,7 +136,7 @@ public class GvoneBackgroundService extends Service {
             }
             if (obj.has("seenMessageIds")) {
                 JSONArray seenArr = obj.optJSONArray("seenMessageIds");
-                if (seenArr != null) {
+                if (seenArr != null && seenArr.length() > 0) {
                     LinkedHashSet<String> merged = loadSeenSet(prefs);
                     for (int i = 0; i < seenArr.length(); i++) {
                         String id = seenArr.optString(i, "").trim();
@@ -137,8 +146,8 @@ public class GvoneBackgroundService extends Service {
                 }
             }
             ed.apply();
-        } catch (Exception ignored) {
-            // Ignore malformed config payloads
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to save config: " + e.getMessage());
         }
     }
 
@@ -183,8 +192,8 @@ public class GvoneBackgroundService extends Service {
             } else {
                 context.startService(intent);
             }
-        } catch (Exception ignored) {
-            // Some Android OEMs restrict background service starts under extreme battery saver
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to start background service: " + e.getMessage());
         }
     }
 
@@ -197,6 +206,62 @@ public class GvoneBackgroundService extends Service {
         } catch (Exception ignored) {
             // Ignore
         }
+    }
+
+    public static boolean postMessageNotification(
+            Context context,
+            String conversationId,
+            String title,
+            String body,
+            boolean quiet,
+            boolean vibrate
+    ) {
+        if (context == null || !hasNotificationPermission(context)) return false;
+        ensureChannels(context);
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+
+        String safeConvId = conversationId != null ? conversationId.trim() : "";
+        String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Gvone Chat";
+        String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "New message";
+
+        Intent tapIntent = new Intent(context, MainActivity.class);
+        tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (!safeConvId.isEmpty()) {
+            tapIntent.putExtra(EXTRA_CONVERSATION_ID, safeConvId);
+        }
+        int notifId = stableNotifId(safeConvId.isEmpty() ? ("msg_" + System.currentTimeMillis()) : ("conv_" + safeConvId));
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent contentIntent = PendingIntent.getActivity(context, notifId, tapIntent, piFlags);
+
+        String channelId = quiet ? CHANNEL_QUIET_MESSAGES : CHANNEL_MESSAGES;
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(getSmallIconResId(context))
+                .setColor(Color.parseColor("#3EA6FF"))
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+                .setVisibility(quiet ? NotificationCompat.VISIBILITY_PRIVATE : NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(quiet ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(contentIntent)
+                .setWhen(System.currentTimeMillis());
+
+        if (!quiet) {
+            int defaults = NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_LIGHTS;
+            if (vibrate) defaults |= NotificationCompat.DEFAULT_VIBRATE;
+            builder.setDefaults(defaults);
+        } else {
+            builder.setSilent(true);
+        }
+
+        nm.notify(notifId, builder.build());
+        return true;
     }
 
     @Override
@@ -251,10 +316,12 @@ public class GvoneBackgroundService extends Service {
             } else {
                 startForeground(FG_NOTIFICATION_ID, notification);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.w(TAG, "Typed startForeground failed, retrying untyped: " + e.getMessage());
             try {
                 startForeground(FG_NOTIFICATION_ID, notification);
-            } catch (Exception ignored2) {
+            } catch (Exception e2) {
+                Log.w(TAG, "Untyped startForeground failed: " + e2.getMessage());
                 stopSelf();
             }
         }
@@ -302,8 +369,8 @@ public class GvoneBackgroundService extends Service {
         executor.execute(() -> {
             try {
                 pollForNewMessages();
-            } catch (Exception ignored) {
-                // Retry on next tick
+            } catch (Exception e) {
+                Log.w(TAG, "Poll failed: " + e.getMessage());
             } finally {
                 pollInFlight = false;
             }
@@ -321,7 +388,8 @@ public class GvoneBackgroundService extends Service {
         String myUserId = prefs.getString("userId", "").trim();
         String cookieFallback = prefs.getString("cookieFallback", "").trim();
         boolean useTablesApi = prefs.getBoolean("useTablesApi", true);
-        Set<String> mutedIds = prefs.getStringSet("mutedIds", new HashSet<>());
+        long configuredAtMs = prefs.getLong("configuredAtMs", System.currentTimeMillis());
+        Set<String> mutedIds = new HashSet<>(prefs.getStringSet("mutedIds", new HashSet<>()));
         LinkedHashSet<String> seenIds = loadSeenSet(prefs);
 
         if (endpoint.isEmpty() || projectId.isEmpty() || databaseId.isEmpty() || msgsCol.isEmpty() || myUserId.isEmpty()) {
@@ -352,9 +420,7 @@ public class GvoneBackgroundService extends Service {
                         myConvIds.add(cid);
                         String title = c.optString("title", "").trim();
                         if (!title.isEmpty()) convTitles.put(cid, title);
-                        // Also respect server-side mutedBy
                         if (containsString(c.opt("mutedBy"), myUserId)) {
-                            mutedIds = new HashSet<>(mutedIds);
                             mutedIds.add(cid);
                         }
                     }
@@ -362,23 +428,31 @@ public class GvoneBackgroundService extends Service {
             }
         }
 
-        String[] msgQueries = new String[] {
-                queryJson("orderDesc", "$createdAt", null),
-                queryJson("limit", null, 30)
-        };
-        JSONArray msgDocs = fetchRows(endpoint, projectId, databaseId, msgsCol, cookieFallback, useTablesApi, msgQueries);
+        JSONArray msgDocs = fetchRows(endpoint, projectId, databaseId, msgsCol, cookieFallback, useTablesApi,
+                new String[] {
+                        queryJson("orderDesc", "$createdAt", null),
+                        queryJson("limit", null, 30)
+                });
         if (msgDocs == null) {
             msgDocs = fetchRows(endpoint, projectId, databaseId, msgsCol, cookieFallback, useTablesApi,
-                    new String[] { queryJson("limit", null, 40) });
+                    new String[] {
+                            queryJson("orderDesc", "createdAt", null),
+                            queryJson("limit", null, 30)
+                    });
+        }
+        if (msgDocs == null) {
+            msgDocs = fetchRows(endpoint, projectId, databaseId, msgsCol, cookieFallback, useTablesApi,
+                    new String[] { queryJson("limit", null, 50) });
         }
         if (msgDocs == null || msgDocs.length() == 0) return;
 
-        boolean firstBaselineSeed = seenIds.isEmpty();
         boolean seenChanged = false;
         boolean quiet = isWithinQuietHours(prefs)
                 || (!prefs.getBoolean("sound", true) && !prefs.getBoolean("headsUp", true));
         boolean showPreviews = prefs.getBoolean("previews", true);
         boolean vibrate = !quiet && prefs.getBoolean("vibration", true);
+        long freshCutoffMs = configuredAtMs - 10_000L;
+        boolean hadBaseline = !seenIds.isEmpty();
 
         // Iterate oldest-to-newest so notification text ends on the latest message
         for (int i = msgDocs.length() - 1; i >= 0; i--) {
@@ -390,7 +464,12 @@ public class GvoneBackgroundService extends Service {
             seenIds.add(msgId);
             seenChanged = true;
 
-            if (firstBaselineSeed) continue;
+            if (!hadBaseline) {
+                long createdMs = parseIsoTimestampMs(doc.optString("createdAt", doc.optString("$createdAt", "")));
+                if (createdMs <= 0 || createdMs < freshCutoffMs) {
+                    continue;
+                }
+            }
             if (doc.optBoolean("deleted", false)) continue;
 
             String convId = doc.optString("conversationId", "").trim();
@@ -407,7 +486,6 @@ public class GvoneBackgroundService extends Service {
 
             String senderId = doc.optString("senderId", "").trim();
             if (senderId.isEmpty() || myUserId.equals(senderId)) continue;
-
             if (containsString(doc.opt("readBy"), myUserId)) continue;
 
             String senderName = doc.optString("senderName", "").trim();
@@ -419,62 +497,13 @@ public class GvoneBackgroundService extends Service {
             String body = formatPreview(doc, showPreviews);
 
             if (!appInForeground) {
-                showMessageNotification(convId, msgId, title, body, quiet, vibrate);
+                postMessageNotification(this, convId, title, body, quiet, vibrate);
             }
         }
 
         if (seenChanged) {
             prefs.edit().putString("seenMessageIdsCsv", joinTrimmed(seenIds, MAX_SEEN_IDS)).apply();
         }
-    }
-
-    private void showMessageNotification(
-            String conversationId,
-            String messageId,
-            String title,
-            String body,
-            boolean quiet,
-            boolean vibrate
-    ) {
-        if (!hasNotificationPermission(this)) return;
-        ensureChannels(this);
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
-
-        Intent tapIntent = new Intent(this, MainActivity.class);
-        tapIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        tapIntent.putExtra(EXTRA_CONVERSATION_ID, conversationId);
-        int notifId = stableNotifId("conv_" + conversationId);
-        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            piFlags |= PendingIntent.FLAG_IMMUTABLE;
-        }
-        PendingIntent contentIntent = PendingIntent.getActivity(this, notifId, tapIntent, piFlags);
-
-        String channelId = quiet ? CHANNEL_QUIET_MESSAGES : CHANNEL_MESSAGES;
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, channelId)
-                .setSmallIcon(getSmallIconResId(this))
-                .setColor(Color.parseColor("#3EA6FF"))
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(false)
-                .setVisibility(quiet ? NotificationCompat.VISIBILITY_PRIVATE : NotificationCompat.VISIBILITY_PUBLIC)
-                .setPriority(quiet ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setContentIntent(contentIntent)
-                .setWhen(System.currentTimeMillis());
-
-        if (!quiet) {
-            int defaults = NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_LIGHTS;
-            if (vibrate) defaults |= NotificationCompat.DEFAULT_VIBRATE;
-            builder.setDefaults(defaults);
-        } else {
-            builder.setSilent(true);
-        }
-
-        nm.notify(notifId, builder.build());
     }
 
     private JSONArray fetchRows(
@@ -516,26 +545,31 @@ public class GvoneBackgroundService extends Service {
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
             conn.setRequestProperty("X-Appwrite-Project", projectId);
+            conn.setRequestProperty("Origin", "https://localhost");
             conn.setRequestProperty("Accept", "application/json");
+
             if (cookieFallback != null && !cookieFallback.isEmpty()) {
                 conn.setRequestProperty("X-Fallback-Cookies", cookieFallback);
+                String sessionSecret = extractSessionSecret(cookieFallback, projectId);
+                if (!sessionSecret.isEmpty()) {
+                    conn.setRequestProperty("X-Appwrite-Session", sessionSecret);
+                }
                 String sessionCookie = buildCookieFromFallback(cookieFallback);
                 if (!sessionCookie.isEmpty()) {
                     conn.setRequestProperty("Cookie", sessionCookie);
                 }
             } else {
-                try {
-                    String webCookies = CookieManager.getInstance().getCookie(endpoint);
-                    if (webCookies != null && !webCookies.isEmpty()) {
-                        conn.setRequestProperty("Cookie", webCookies);
-                    }
-                } catch (Exception ignored) {
-                    // Ignore CookieManager failures in background process
+                String webCookies = readWebViewCookies(endpoint);
+                if (!webCookies.isEmpty()) {
+                    conn.setRequestProperty("Cookie", webCookies);
                 }
             }
 
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return null;
+            if (code < 200 || code >= 300) {
+                Log.w(TAG, "Appwrite GET " + (useTablesApi ? "tablesdb" : "databases") + " HTTP " + code);
+                return null;
+            }
 
             InputStream stream = conn.getInputStream();
             BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
@@ -551,10 +585,47 @@ public class GvoneBackgroundService extends Service {
             if (json.has("documents")) return json.optJSONArray("documents");
             return null;
         } catch (Exception e) {
+            Log.w(TAG, "fetchRows error: " + e.getMessage());
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static String readWebViewCookies(String endpoint) {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            String c = cm.getCookie(endpoint);
+            if (c != null && !c.trim().isEmpty()) return c.trim();
+            Uri uri = Uri.parse(endpoint);
+            String origin = uri.getScheme() + "://" + uri.getHost();
+            c = cm.getCookie(origin);
+            return c != null ? c.trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String extractSessionSecret(String rawJson, String projectId) {
+        try {
+            JSONObject obj = new JSONObject(rawJson);
+            String key = "a_session_" + projectId;
+            String secret = obj.optString(key, "");
+            if (!secret.isEmpty()) return secret;
+            String legacy = obj.optString(key + "_legacy", "");
+            if (!legacy.isEmpty()) return legacy;
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                if (k.startsWith("a_session_" + projectId)) {
+                    String val = obj.optString(k, "");
+                    if (!val.isEmpty()) return val;
+                }
+            }
+        } catch (Exception ignored) {
+            // Ignore malformed JSON
+        }
+        return "";
     }
 
     private static String buildCookieFromFallback(String rawJson) {
@@ -574,6 +645,37 @@ public class GvoneBackgroundService extends Service {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    private static long parseIsoTimestampMs(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return 0L;
+        String clean = raw.trim();
+        // Normalize trailing Z or +HH:MM to parse cleanly across all Android API levels
+        if (clean.endsWith("Z")) {
+            clean = clean.substring(0, clean.length() - 1) + "+0000";
+        } else if (clean.length() > 6) {
+            String tail = clean.substring(clean.length() - 6);
+            if ((tail.startsWith("+") || tail.startsWith("-")) && tail.charAt(3) == ':') {
+                clean = clean.substring(0, clean.length() - 6) + tail.replace(":", "");
+            }
+        }
+        String[] patterns = new String[] {
+                "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                "yyyy-MM-dd'T'HH:mm:ssZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS",
+                "yyyy-MM-dd'T'HH:mm:ss"
+        };
+        for (String pattern : patterns) {
+            try {
+                SimpleDateFormat sdf = new SimpleDateFormat(pattern, Locale.US);
+                sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date d = sdf.parse(clean);
+                if (d != null) return d.getTime();
+            } catch (Exception ignored) {
+                // Try next format
+            }
+        }
+        return 0L;
     }
 
     private static String queryJson(String method, String attribute, Integer value) {

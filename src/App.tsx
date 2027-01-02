@@ -1212,6 +1212,23 @@ export default function App() {
       setMessages(mergedMessages);
       seenMessageIdsRef.current = new Set(mergedMessages.map((m) => m.id));
       hasBootedRef.current = true;
+      if (isCapacitorNative() && mode === 'appwrite' && isAppwriteConfigured(config)) {
+        syncNativeBackgroundNotifier({
+          endpoint: config.endpoint,
+          projectId: config.projectId,
+          databaseId: config.databaseId,
+          conversationsCollectionId: config.conversationsCollectionId,
+          messagesCollectionId: config.messagesCollectionId,
+          profilesCollectionId: config.profilesCollectionId,
+          userId: data.user.id,
+          prefs: notificationPrefsRef.current,
+          mutedIds: data.conversations
+            .filter((c) => isConversationMuted(c, data.user.id))
+            .map((c) => c.id),
+          seenMessageIds: mergedMessages.map((m) => m.id).slice(-250),
+          permissionGranted: getNotificationPermission() === 'granted',
+        });
+      }
       if (Array.isArray(data.scheduledMessages)) {
         setScheduledMessages(
           [...data.scheduledMessages].sort((a, b) => a.sendAt.localeCompare(b.sendAt))
@@ -1342,7 +1359,11 @@ export default function App() {
           });
           const activeId = activeConvRef.current;
           const myId = currentUserRef.current?.id;
-          if (activeId === msg.conversationId && myId && msg.senderId !== myId) {
+          const isTabHidden =
+            !isNativeAppActiveRef.current ||
+            (typeof document !== 'undefined' &&
+              (document.hidden || document.visibilityState !== 'visible'));
+          if (activeId === msg.conversationId && !isTabHidden && myId && msg.senderId !== myId) {
             adapter.markConversationRead(msg.conversationId).catch(() => {});
           }
 
@@ -1359,10 +1380,6 @@ export default function App() {
             if (!isConversationMuted(conv, myId)) {
               const isViewingThisChat =
                 activeTabRef.current === 'chat' && activeId === msg.conversationId;
-              const isTabHidden =
-                !isNativeAppActiveRef.current ||
-                (typeof document !== 'undefined' &&
-                  (document.hidden || document.visibilityState !== 'visible'));
               const prefs = notificationPrefsRef.current;
 
               if (prefs.enabled && (!isViewingThisChat || isTabHidden)) {
