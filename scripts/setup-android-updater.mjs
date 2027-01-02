@@ -98,6 +98,7 @@ function updateAndroidManifest() {
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING',
     'android.permission.WAKE_LOCK',
+    'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   ];
   const toInsert = requiredPermissions
     .filter((perm) => !xml.includes(`android:name="${perm}"`))

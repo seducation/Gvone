@@ -180,6 +180,7 @@ jobs:
               "android.permission.SCHEDULE_EXACT_ALARM",
               "android.permission.USE_FULL_SCREEN_INTENT",
               "android.permission.WAKE_LOCK",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
             ];
             const toInsert = perms
               .filter((p) => !xml.includes(p))

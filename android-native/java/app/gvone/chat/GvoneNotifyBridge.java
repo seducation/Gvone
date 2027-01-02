@@ -1,6 +1,7 @@
 package app.gvone.chat;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
@@ -151,6 +152,7 @@ public class GvoneNotifyBridge {
         }
     }
 
+    @SuppressLint("BatteryLife")
     @JavascriptInterface
     public void requestIgnoreBatteryOptimizations() {
         runIfTrustedOrigin(() -> {
@@ -161,11 +163,18 @@ public class GvoneNotifyBridge {
                     openAppSettingsInternal();
                     return;
                 }
-                Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + appContext.getPackageName()));
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 appContext.startActivity(intent);
-            } catch (Exception ignored) {
-                openAppSettingsInternal();
+            } catch (Exception e) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    appContext.startActivity(fallback);
+                } catch (Exception ignored) {
+                    openAppSettingsInternal();
+                }
             }
         });
     }
