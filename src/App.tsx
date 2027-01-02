@@ -111,6 +111,7 @@ import {
   loadNotificationPrefs,
   markNativeMessageSeen,
   notifyRecipientsViaServerPush,
+  openNativeAppSettings,
   playMessageAlertSound,
   refreshNotificationPermission,
   registerNativeAppResumeListener,
@@ -1085,9 +1086,12 @@ export default function App() {
       return;
     }
     if (perm === 'denied') {
+      if (native) {
+        openNativeAppSettings();
+      }
       showToast(
         native
-          ? 'Blocked in Android settings. Open App Info → Notifications to allow.'
+          ? 'Blocked in Android settings — enable Notifications in App Info.'
           : 'Notifications are blocked in your browser site settings.'
       );
       return;
@@ -1096,17 +1100,22 @@ export default function App() {
     setNotificationPermission(result);
     if (result === 'granted') {
       setNotificationPrefs((prev) => ({ ...prev, desktop: true }));
-      if (!native && currentUserRef.current?.id) {
-        syncPushSubscription(currentUserRef.current.id)
+      const myId = currentUserRef.current?.id;
+      if (myId) {
+        const syncFn = native ? syncFcmTokenWithServer : syncPushSubscription;
+        syncFn(myId)
           .then((ok) => setPushSubscribed(ok))
           .catch(() => {});
       }
       showToast(native ? 'Android notifications enabled.' : 'Background phone & desktop alerts enabled.');
     } else {
       setNotificationPrefs((prev) => ({ ...prev, desktop: false }));
+      if (native && result === 'denied') {
+        openNativeAppSettings();
+      }
       showToast(
         native
-          ? 'Permission not granted for Android notifications.'
+          ? 'Permission blocked — enable Notifications in App Info.'
           : 'Permission not granted for desktop alerts.'
       );
     }
@@ -1135,8 +1144,9 @@ export default function App() {
     const myId = currentUserRef.current?.id;
     const native = isCapacitorNative();
     if (prefs.desktop && (native || getNotificationPermission() === 'granted')) {
-      if (!native && myId) {
-        syncPushSubscription(myId)
+      if (myId) {
+        const syncFn = native ? syncFcmTokenWithServer : syncPushSubscription;
+        syncFn(myId)
           .then(async (ok) => {
             setPushSubscribed(ok);
             const pushed = ok ? await sendServerTestPush(myId, sampleBody) : false;
@@ -1185,11 +1195,15 @@ export default function App() {
         // Ignore
       }
       const myId = currentUserRef.current?.id;
-      const subscribed = !native && myId ? await syncPushSubscription(myId) : false;
+      const subscribed = myId
+        ? await (native ? syncFcmTokenWithServer(myId) : syncPushSubscription(myId))
+        : false;
       setPushSubscribed(subscribed);
       showToast(
         native
-          ? 'Android notifications enabled.'
+          ? subscribed
+            ? 'FCM push notifications enabled (works after closing app).'
+            : 'Android notifications enabled.'
           : subscribed
             ? 'Background push alerts enabled (works while screen is off).'
             : 'Pop-up chat notifications enabled.'
@@ -1207,6 +1221,9 @@ export default function App() {
         }).catch(() => {});
       }
     } else if (result === 'denied') {
+      if (native) {
+        openNativeAppSettings();
+      }
       showToast(
         native
           ? 'Blocked in Android settings. Open App Info → Notifications to enable.'
