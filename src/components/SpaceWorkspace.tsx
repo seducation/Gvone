@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   AlertTriangle,
   ArrowLeft,
+  ClipboardPaste,
   Cloud,
   Code2,
   Database,
   Download,
+  Eye,
+  EyeOff,
   History,
   KeyRound,
   Layers,
@@ -21,6 +24,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatSidebarTimestamp, GEMINI_MODEL_OPTIONS, OPENAI_MODEL_OPTIONS } from '../lib/appwriteConfig';
+import { cleanApiKey, readClipboardText } from '../lib/clipboard';
 import { editSpaceWithAi, loadSpaceAiKey, saveSpaceAiKey } from '../lib/spaces/generator';
 import { buildSandboxedSpaceSrcDoc, readActiveThemePalette } from '../lib/spaces/runtime';
 import {
@@ -107,6 +111,20 @@ export function SpaceWorkspace({
   );
   const [endpoint, setEndpoint] = useState<string>(space.endpoint || '');
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(() => loadSpaceAiKey());
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [apiKeyFocused, setApiKeyFocused] = useState(false);
+  const [apiKeyHint, setApiKeyHint] = useState<string | null>(null);
+  const apiKeyInputRef = useRef<HTMLInputElement>(null);
+  const apiKeyDraftRef = useRef(apiKeyDraft);
+  apiKeyDraftRef.current = apiKeyDraft;
+
+  const setApiKeyDraftValue = useCallback((next: string) => {
+    apiKeyDraftRef.current = next;
+    setApiKeyDraft(next);
+    if (apiKeyInputRef.current && apiKeyInputRef.current.value !== next) {
+      apiKeyInputRef.current.value = next;
+    }
+  }, []);
   const [history, setHistory] = useState<EditorHistoryEntry[]>([
     {
       id: 'intro',
@@ -164,6 +182,50 @@ export function SpaceWorkspace({
     setRuntimeError(null);
     void refreshVersionsAndData();
   }, [space.id, space.revision, refreshVersionsAndData]);
+
+  // Keep Space AI key input synced with device storage when the panel opens
+  useEffect(() => {
+    if (!showKeyConfig) return;
+    setApiKeyDraftValue(loadSpaceAiKey());
+    setApiKeyHint(null);
+    setShowApiKey(false);
+  }, [showKeyConfig, space.id, setApiKeyDraftValue]);
+
+  // Native DOM listeners + lightweight 150ms watcher bypass React's valueTracker so
+  // Android keyboard clipboard-strip pastes always update state before Save is clicked.
+  useEffect(() => {
+    if (!editorOpen || !showKeyConfig) return;
+    const el = apiKeyInputRef.current;
+    if (!el) return;
+    const sync = () => {
+      const live = el.value;
+      if (live !== apiKeyDraftRef.current) {
+        apiKeyDraftRef.current = live;
+        setApiKeyDraft(live);
+        setApiKeyHint(null);
+      }
+    };
+    const onPaste = () => {
+      window.requestAnimationFrame(sync);
+      window.setTimeout(sync, 0);
+      window.setTimeout(sync, 80);
+      window.setTimeout(sync, 200);
+    };
+    el.addEventListener('input', sync);
+    el.addEventListener('change', sync);
+    el.addEventListener('compositionend', sync);
+    el.addEventListener('textInput', sync);
+    el.addEventListener('paste', onPaste);
+    const pollId = window.setInterval(sync, 150);
+    return () => {
+      el.removeEventListener('input', sync);
+      el.removeEventListener('change', sync);
+      el.removeEventListener('compositionend', sync);
+      el.removeEventListener('textInput', sync);
+      el.removeEventListener('paste', onPaste);
+      window.clearInterval(pollId);
+    };
+  }, [editorOpen, showKeyConfig, space.id]);
 
   // Push live theme changes into the running sandboxed iframe without losing app state
   useEffect(() => {
@@ -363,7 +425,7 @@ export function SpaceWorkspace({
         currentFiles: space.files,
         dataKeys: dataKeys.map((d) => d.key),
         provider,
-        apiKey: apiKeyDraft.trim() || undefined,
+        apiKey: cleanApiKey(apiKeyInputRef.current?.value ?? apiKeyDraft) || undefined,
         model: model.trim() || undefined,
         endpoint: endpoint.trim() || undefined,
       });
@@ -951,26 +1013,103 @@ export function SpaceWorkspace({
                     className="w-full h-8 px-2.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] outline-none font-mono"
                   />
                 )}
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="password"
-                    value={apiKeyDraft}
-                    onChange={(e) => setApiKeyDraft(e.target.value)}
-                    placeholder={provider === 'gemini' ? 'Gemini API key (optional on web)' : 'API key'}
-                    autoComplete="off"
-                    className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] outline-none font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      saveSpaceAiKey(apiKeyDraft, true);
-                      setShowKeyConfig(false);
-                      onNotify('Space AI key saved on this device.');
-                    }}
-                    className="h-8 px-2.5 rounded-md bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-xs font-semibold shrink-0"
+                <div className="space-y-1.5">
+                  <div
+                    className={`flex items-center gap-1 rounded-md bg-[var(--bg-surface)] border px-2 py-0.5 transition-all ${
+                      apiKeyDraft.trim()
+                        ? 'border-[#10B981]/60 ring-1 ring-[#10B981]/20'
+                        : 'border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:ring-1 focus-within:ring-[var(--accent-primary)]/20'
+                    }`}
                   >
-                    Save
-                  </button>
+                    <input
+                      ref={apiKeyInputRef}
+                      type="text"
+                      enterKeyHint="done"
+                      defaultValue={apiKeyDraft}
+                      onFocus={() => setApiKeyFocused(true)}
+                      onBlur={() => setApiKeyFocused(false)}
+                      placeholder={provider === 'gemini' ? 'Gemini API key (optional on web)' : 'API key'}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className={`flex-1 min-w-0 h-7 bg-transparent px-0.5 text-xs text-[var(--text-primary)] outline-none font-mono ${
+                        !showApiKey && apiKeyDraft.trim() && !apiKeyFocused ? 'mask-secret' : ''
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setApiKeyHint(null);
+                        const text = await readClipboardText();
+                        if (text && text.trim()) {
+                          setApiKeyDraftValue(cleanApiKey(text));
+                          return;
+                        }
+                        apiKeyInputRef.current?.focus();
+                        setApiKeyHint(
+                          text === ''
+                            ? 'Clipboard is empty.'
+                            : 'Long-press inside the highlighted field and tap Paste.'
+                        );
+                      }}
+                      aria-label="Paste API key"
+                      className="h-6 px-1.5 rounded bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[10.5px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0 active:scale-95 transition-all"
+                    >
+                      <ClipboardPaste className="h-3 w-3" />
+                      <span>Paste</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKey((v) => !v)}
+                      aria-label={showApiKey ? 'Hide key' : 'Show key'}
+                      className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
+                    >
+                      {showApiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  {apiKeyHint && (
+                    <p className="text-[10.5px] text-amber-600 dark:text-amber-400">{apiKeyHint}</p>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] text-[var(--text-muted)] truncate">
+                      {apiKeyDraft.trim()
+                        ? `Key ready (••••${apiKeyDraft.trim().slice(-4)})`
+                        : 'Saved only on this device'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {loadSpaceAiKey() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveSpaceAiKey('', true);
+                            setApiKeyDraftValue('');
+                            setApiKeyHint(null);
+                            onNotify('Space AI key removed from this device.');
+                          }}
+                          className="h-7 px-2 rounded-md text-[11px] font-medium text-rose-500 hover:bg-rose-500/10 transition-colors"
+                        >
+                          Remove
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const live = cleanApiKey(apiKeyInputRef.current?.value ?? apiKeyDraft);
+                          saveSpaceAiKey(live, true);
+                          setApiKeyDraftValue(live);
+                          setApiKeyHint(null);
+                          setShowKeyConfig(false);
+                          onNotify(
+                            live ? 'Space AI key saved on this device.' : 'Space AI key cleared.'
+                          );
+                        }}
+                        className="h-7 px-2.5 rounded-md bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] text-xs font-semibold shrink-0"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

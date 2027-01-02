@@ -1,4 +1,5 @@
 import { canUseNativeHttp, nativeHttpRequest } from '../capacitorHttp';
+import { cleanApiKey } from '../clipboard';
 import { isCapacitorNative } from '../notifications';
 import { buildEditSystemPrompt, buildEditUserPrompt, buildGenerationSystemPrompt } from './prompts';
 import { isAllowedSpacePatchFile, sanitizeManifest, validateSpaceFiles } from './security';
@@ -16,7 +17,7 @@ const SPACE_KEY_LOCAL = 'gvone_space_ai_key_v1';
 const SPACE_KEY_SESSION = 'gvone_space_ai_key_sess_v1';
 
 export function saveSpaceAiKey(apiKey: string, remember: boolean): void {
-  const cleaned = apiKey.trim();
+  const cleaned = cleanApiKey(apiKey);
   try {
     if (!cleaned) {
       localStorage.removeItem(SPACE_KEY_LOCAL);

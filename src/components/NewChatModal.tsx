@@ -144,19 +144,23 @@ export function NewChatModal({
   const [error, setError] = useState<string | null>(null);
   const [rssFetchFailedUrl, setRssFetchFailedUrl] = useState<string | null>(null);
   const [botKeyFocused, setBotKeyFocused] = useState(false);
+  const [spaceKeyFocused, setSpaceKeyFocused] = useState(false);
   const pointerDownOnBackdropRef = useRef(false);
   const rssInputRef = useRef<HTMLInputElement>(null);
   const webInputRef = useRef<HTMLInputElement>(null);
   const mcpInputRef = useRef<HTMLInputElement>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
+  const spaceKeyInputRef = useRef<HTMLInputElement>(null);
   const rssUrlRef = useRef(rssUrl);
   const webUrlRef = useRef(webUrl);
   const botEndpointRef = useRef(botEndpoint);
   const botApiKeyRef = useRef(botApiKey);
+  const spaceApiKeyRef = useRef(spaceApiKey);
   rssUrlRef.current = rssUrl;
   webUrlRef.current = webUrl;
   botEndpointRef.current = botEndpoint;
   botApiKeyRef.current = botApiKey;
+  spaceApiKeyRef.current = spaceApiKey;
 
   const setRssValue = (next: string) => {
     rssUrlRef.current = next;
@@ -190,10 +194,18 @@ export function NewChatModal({
     }
   };
 
+  const setSpaceKeyValue = (next: string) => {
+    spaceApiKeyRef.current = next;
+    setSpaceApiKey(next);
+    if (spaceKeyInputRef.current && spaceKeyInputRef.current.value !== next) {
+      spaceKeyInputRef.current.value = next;
+    }
+  };
+
   // Native DOM listeners + lightweight 150ms watcher bypass React's valueTracker so
   // Android keyboard clipboard-strip pastes (Gboard / Samsung Keyboard) always update state.
   useEffect(() => {
-    if (!open || (tab !== 'rss' && tab !== 'bot' && tab !== 'web')) return;
+    if (!open || (tab !== 'rss' && tab !== 'bot' && tab !== 'web' && tab !== 'space')) return;
 
     const cleanups: (() => void)[] = [];
     const bindInput = (
@@ -253,6 +265,11 @@ export function NewChatModal({
         setBotApiKey(live);
         setError(null);
       });
+    } else if (tab === 'space' && spaceMode === 'ai') {
+      bindInput(spaceKeyInputRef.current, spaceApiKeyRef, (live) => {
+        setSpaceApiKey(live);
+        setError(null);
+      });
     }
 
     const pollId = window.setInterval(() => {
@@ -284,13 +301,24 @@ export function NewChatModal({
           setError(null);
         }
       }
+      if (
+        tab === 'space' &&
+        spaceMode === 'ai' &&
+        spaceKeyInputRef.current &&
+        spaceKeyInputRef.current.value !== spaceApiKeyRef.current
+      ) {
+        const live = spaceKeyInputRef.current.value;
+        spaceApiKeyRef.current = live;
+        setSpaceApiKey(live);
+        setError(null);
+      }
     }, 150);
 
     return () => {
       cleanups.forEach((fn) => fn());
       window.clearInterval(pollId);
     };
-  }, [open, tab, botProvider]);
+  }, [open, tab, botProvider, spaceMode]);
 
   useEffect(() => {
     if (open && initialTab) {
@@ -298,7 +326,7 @@ export function NewChatModal({
       setError(null);
     }
     if (open) {
-      setSpaceApiKey(loadSpaceAiKey());
+      setSpaceKeyValue(loadSpaceAiKey());
     }
   }, [open, initialTab]);
 
@@ -599,7 +627,9 @@ export function NewChatModal({
       setError('Describe the mini-app you want GVONE AI to build.');
       return;
     }
-    const cleanedKey = cleanApiKey(spaceApiKey);
+    const liveKey = spaceKeyInputRef.current?.value ?? spaceApiKey;
+    const cleanedKey = cleanApiKey(liveKey);
+    if (cleanedKey !== spaceApiKey) setSpaceKeyValue(cleanedKey);
     const trimmedEndpoint = normalizeFeedUrl(spaceEndpoint);
     if (spaceProvider === 'openai' && trimmedEndpoint && !/^https?:\/\/.+/i.test(trimmedEndpoint)) {
       setError('Custom base URL must start with http:// or https://.');
@@ -1320,32 +1350,66 @@ export function NewChatModal({
                 )}
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-2 py-1 focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/15">
+                  <div
+                    className={`flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] border px-2 py-1 transition-all ${
+                      spaceApiKey.trim()
+                        ? 'border-[#10B981]/60 ring-2 ring-[#10B981]/15'
+                        : 'border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/15'
+                    }`}
+                  >
                     <input
-                      type={showSpaceKey ? 'text' : 'password'}
-                      value={spaceApiKey}
-                      onChange={(e) => setSpaceApiKey(e.target.value)}
+                      ref={spaceKeyInputRef}
+                      type="text"
+                      enterKeyHint="go"
+                      defaultValue={spaceApiKey}
+                      onFocus={() => setSpaceKeyFocused(true)}
+                      onBlur={() => setSpaceKeyFocused(false)}
                       autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       placeholder={
                         spaceProvider === 'gemini'
                           ? 'Optional Gemini API key (uses server key if configured)'
                           : 'OpenAI / Omniroute API key (sk-...)'
                       }
-                      className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
+                      className={`flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono ${
+                        !showSpaceKey && spaceApiKey.trim() && !spaceKeyFocused ? 'mask-secret' : ''
+                      }`}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowSpaceKey((v) => !v)}
-                      aria-label={showSpaceKey ? 'Hide key' : 'Show key'}
-                      className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      {showSpaceKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void readClipboardInto(
+                            (text) => {
+                              setSpaceKeyValue(cleanApiKey(text));
+                            },
+                            spaceKeyInputRef
+                          );
+                        }}
+                        className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 active:scale-95 transition-all"
+                        aria-label="Paste API key"
+                      >
+                        <ClipboardPaste className="h-3 w-3" />
+                        <span>Paste</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowSpaceKey((v) => !v)}
+                        aria-label={showSpaceKey ? 'Hide key' : 'Show key'}
+                        className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                      >
+                        {showSpaceKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                     <span className="inline-flex items-center gap-1">
                       <ShieldCheck className="h-3.5 w-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
-                      Device-only key, never stored in Appwrite or generated apps
+                      {spaceApiKey.trim()
+                        ? `Key ready (••••${spaceApiKey.trim().slice(-4)})`
+                        : 'Device-only key, never stored in Appwrite or generated apps'}
                     </span>
                     <label className="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
                       <input
