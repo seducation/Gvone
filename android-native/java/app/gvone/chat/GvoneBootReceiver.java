@@ -17,6 +17,7 @@ public class GvoneBootReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             if (GvoneBackgroundService.shouldRun(context)) {
                 GvoneBackgroundService.setAppForeground(false);
+                GvoneRestartReceiver.scheduleNext(context, 10_000L);
                 GvoneBackgroundService.startIfAllowed(context);
             }
         }

@@ -128,9 +128,22 @@ function updateAndroidManifest() {
             android:name=".GvoneBackgroundService"
             android:enabled="true"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="remoteMessaging" />`;
     xml = xml.replace(/<\/application>/, `${serviceXml}\n    </application>`);
     console.log('Added GvoneBackgroundService declaration to AndroidManifest.xml');
+  } else {
+    const patchedService = xml.replace(
+      /<service\b[^>]*android:name="(?:\.GvoneBackgroundService|app\.gvone\.chat\.GvoneBackgroundService)"[^>]*?(\/?>)/,
+      (match, close) => {
+        if (match.includes('android:stopWithTask=')) return match;
+        return match.slice(0, match.length - close.length) + `\n            android:stopWithTask="false" ${close}`;
+      },
+    );
+    if (patchedService !== xml) {
+      xml = patchedService;
+      console.log('Added android:stopWithTask="false" to existing GvoneBackgroundService declaration');
+    }
   }
 
   // Restart background message alert service after reboot or app update
@@ -147,6 +160,17 @@ function updateAndroidManifest() {
         </receiver>`;
     xml = xml.replace(/<\/application>/, `${receiverXml}\n    </application>`);
     console.log('Added GvoneBootReceiver declaration to AndroidManifest.xml');
+  }
+
+  // Internal AlarmManager wakeup receiver so alerts survive task swipe-away
+  if (!xml.includes('android:name=".GvoneRestartReceiver"') && !xml.includes('app.gvone.chat.GvoneRestartReceiver')) {
+    const restartReceiverXml = `
+        <receiver
+            android:name=".GvoneRestartReceiver"
+            android:enabled="true"
+            android:exported="false" />`;
+    xml = xml.replace(/<\/application>/, `${restartReceiverXml}\n    </application>`);
+    console.log('Added GvoneRestartReceiver declaration to AndroidManifest.xml');
   }
 
   // Ensure MainActivity points to our custom subclass

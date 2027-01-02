@@ -68,7 +68,8 @@ public class GvoneBackgroundService extends Service {
     private static final String INTERNAL_STATUSES_CONV = "user_statuses";
 
     private static volatile boolean serviceRunning = false;
-    private static volatile boolean appInForeground = true;
+    private static volatile boolean appInForeground = false;
+    private static final Object POLL_LOCK = new Object();
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -88,6 +89,10 @@ public class GvoneBackgroundService extends Service {
 
     public static boolean isRunning() {
         return serviceRunning;
+    }
+
+    public static boolean isAppInForeground() {
+        return appInForeground;
     }
 
     public static void setAppForeground(boolean inForeground) {
@@ -199,6 +204,7 @@ public class GvoneBackgroundService extends Service {
 
     public static void stopServiceNow(Context context) {
         if (context == null) return;
+        GvoneRestartReceiver.cancel(context);
         try {
             Intent intent = new Intent(context, GvoneBackgroundService.class);
             intent.setAction(ACTION_STOP);
@@ -278,6 +284,7 @@ public class GvoneBackgroundService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(action) || !shouldRun(this)) {
+            GvoneRestartReceiver.cancel(this);
             stopForegroundSafely();
             stopSelf();
             return START_NOT_STICKY;
@@ -285,9 +292,20 @@ public class GvoneBackgroundService extends Service {
         startForegroundSafely();
         serviceRunning = true;
         if (!appInForeground) {
+            GvoneRestartReceiver.scheduleNext(this, 45_000L);
             triggerPollAsync();
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        appInForeground = false;
+        if (shouldRun(this)) {
+            GvoneRestartReceiver.scheduleNext(this, 2_000L);
+            startIfAllowed(this);
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -296,6 +314,9 @@ public class GvoneBackgroundService extends Service {
         serviceRunning = false;
         mainHandler.removeCallbacks(pollRunnable);
         executor.shutdownNow();
+        if (!appInForeground && shouldRun(this)) {
+            GvoneRestartReceiver.scheduleNext(this, 5_000L);
+        }
         super.onDestroy();
     }
 
@@ -366,9 +387,10 @@ public class GvoneBackgroundService extends Service {
     private void triggerPollAsync() {
         if (pollInFlight || destroyed) return;
         pollInFlight = true;
+        final Context appCtx = getApplicationContext();
         executor.execute(() -> {
             try {
-                pollForNewMessages();
+                pollOnceBlocking(appCtx);
             } catch (Exception e) {
                 Log.w(TAG, "Poll failed: " + e.getMessage());
             } finally {
@@ -377,9 +399,16 @@ public class GvoneBackgroundService extends Service {
         });
     }
 
-    private void pollForNewMessages() {
-        if (appInForeground || !shouldRun(this)) return;
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    public static void pollOnceBlocking(Context context) {
+        if (context == null) return;
+        synchronized (POLL_LOCK) {
+            pollForNewMessagesInternal(context.getApplicationContext());
+        }
+    }
+
+    private static void pollForNewMessagesInternal(Context context) {
+        if (appInForeground || !shouldRun(context)) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String endpoint = trimTrailingSlash(prefs.getString("endpoint", ""));
         String projectId = prefs.getString("projectId", "").trim();
         String databaseId = prefs.getString("databaseId", "").trim();
@@ -497,7 +526,7 @@ public class GvoneBackgroundService extends Service {
             String body = formatPreview(doc, showPreviews);
 
             if (!appInForeground) {
-                postMessageNotification(this, convId, title, body, quiet, vibrate);
+                postMessageNotification(context, convId, title, body, quiet, vibrate);
             }
         }
 
@@ -506,7 +535,7 @@ public class GvoneBackgroundService extends Service {
         }
     }
 
-    private JSONArray fetchRows(
+    private static JSONArray fetchRows(
             String endpoint,
             String projectId,
             String databaseId,

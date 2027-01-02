@@ -41,6 +41,7 @@ public class GvoneNotifyBridge {
             if (GvoneBackgroundService.shouldRun(appContext)) {
                 GvoneBackgroundService.startIfAllowed(appContext);
             } else {
+                GvoneRestartReceiver.cancel(appContext);
                 GvoneBackgroundService.stopServiceNow(appContext);
             }
         });
@@ -50,7 +51,10 @@ public class GvoneNotifyBridge {
     public void setAppForeground(boolean inForeground) {
         runIfTrustedOrigin(() -> {
             GvoneBackgroundService.setAppForeground(inForeground);
-            if (!inForeground && GvoneBackgroundService.shouldRun(appContext)) {
+            if (inForeground) {
+                GvoneRestartReceiver.cancel(appContext);
+            } else if (GvoneBackgroundService.shouldRun(appContext)) {
+                GvoneRestartReceiver.scheduleNext(appContext, 15_000L);
                 GvoneBackgroundService.startIfAllowed(appContext);
             }
         });
@@ -91,6 +95,7 @@ public class GvoneNotifyBridge {
     @JavascriptInterface
     public void stop() {
         runIfTrustedOrigin(() -> {
+            GvoneRestartReceiver.cancel(appContext);
             GvoneBackgroundService.clearConfig(appContext);
             GvoneBackgroundService.stopServiceNow(appContext);
         });
