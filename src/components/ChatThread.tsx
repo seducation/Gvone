@@ -155,6 +155,7 @@ interface ChatThreadProps {
   backlinkCountsByMessageId?: Map<string, number>;
   wikiLinkOptions?: WikiLinkOption[];
   onOpenWikiLink?: (target: { title: string; id?: string }) => void;
+  onOpenWebUrl?: (url: string) => void;
   mode?: TransportMode;
 }
 
@@ -224,6 +225,7 @@ export function ChatThread({
   backlinkCountsByMessageId,
   wikiLinkOptions,
   onOpenWikiLink,
+  onOpenWebUrl,
   mode = 'local',
 }: ChatThreadProps) {
   const [subjectDraft, setSubjectDraft] = useState('');
@@ -1803,6 +1805,7 @@ export function ChatThread({
                       wikiResolvedIds={wikiResolvedIds}
                       backlinkCount={backlinkCountsByMessageId?.get(msg.id) || 0}
                       onOpenWikiLink={onOpenWikiLink}
+                      onOpenWebUrl={onOpenWebUrl}
                     />
                   )}
                 </div>

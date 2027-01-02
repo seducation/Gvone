@@ -60,16 +60,17 @@ function renderMessageText(
   keyPrefix: string,
   resolvedTitles?: Set<string>,
   resolvedIds?: Set<string>,
-  onOpenWikiLink?: (target: { title: string; id?: string }) => void
+  onOpenWikiLink?: (target: { title: string; id?: string }) => void,
+  onOpenWebUrl?: (url: string) => void
 ) {
   if (!text.includes('[[')) {
-    return renderTextWithTimestamps(text, keyPrefix);
+    return renderTextWithTimestamps(text, keyPrefix, onOpenWebUrl);
   }
   return splitByWikiLinks(text).map((seg, idx) => {
     if (seg.type === 'text') {
       return (
         <span key={`${keyPrefix}-seg-${idx}`}>
-          {renderTextWithTimestamps(seg.value, `${keyPrefix}-seg-${idx}`)}
+          {renderTextWithTimestamps(seg.value, `${keyPrefix}-seg-${idx}`, onOpenWebUrl)}
         </span>
       );
     }
@@ -134,6 +135,7 @@ interface MessageBubbleProps {
   wikiResolvedIds?: Set<string>;
   backlinkCount?: number;
   onOpenWikiLink?: (target: { title: string; id?: string }) => void;
+  onOpenWebUrl?: (url: string) => void;
 }
 
 const ACTION_ROW_EMOJIS = new Set(['👍', '👎', '❤️']);
@@ -240,6 +242,7 @@ export function MessageBubble({
   wikiResolvedIds,
   backlinkCount = 0,
   onOpenWikiLink,
+  onOpenWebUrl,
 }: MessageBubbleProps) {
   const [reactOpen, setReactOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -631,7 +634,7 @@ export function MessageBubble({
           </div>
           {hasSubjectHeading && (
             <div className="text-[14px] leading-[1.48] font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)] whitespace-pre-wrap break-words">
-              {renderTextWithTimestamps(contentHeadingSplit.subjectText, `msg-${message.id}-subj`)}
+              {renderTextWithTimestamps(contentHeadingSplit.subjectText, `msg-${message.id}-subj`, onOpenWebUrl)}
             </div>
           )}
           </div>
@@ -786,43 +789,103 @@ export function MessageBubble({
             ) : rssMeta ? (
               <div className="space-y-2 pt-0.5">
                 {rssMeta.imageUrl && (
+                  onOpenWebUrl ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenWebUrl(rssMeta.link);
+                      }}
+                      className="block w-full text-left rounded-xl overflow-hidden bg-black/5 border border-black/[0.06] dark:border-white/[0.08] cursor-pointer"
+                    >
+                      <img
+                        src={rssMeta.imageUrl}
+                        alt={rssMeta.title}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        className="w-full max-h-64 object-cover"
+                      />
+                    </button>
+                  ) : (
+                    <a
+                      href={rssMeta.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block rounded-xl overflow-hidden bg-black/5 border border-black/[0.06] dark:border-white/[0.08]"
+                    >
+                      <img
+                        src={rssMeta.imageUrl}
+                        alt={rssMeta.title}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        className="w-full max-h-64 object-cover"
+                      />
+                    </a>
+                  )
+                )}
+                {onOpenWebUrl ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenWebUrl(rssMeta.link);
+                    }}
+                    className="block w-full text-left text-[15px] font-medium leading-snug text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                  >
+                    {rssMeta.title}
+                  </button>
+                ) : (
                   <a
                     href={rssMeta.link}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="block rounded-xl overflow-hidden bg-black/5 border border-black/[0.06] dark:border-white/[0.08]"
+                    className="block text-[15px] font-medium leading-snug text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] transition-colors"
                   >
-                    <img
-                      src={rssMeta.imageUrl}
-                      alt={rssMeta.title}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      className="w-full max-h-64 object-cover"
-                    />
+                    {rssMeta.title}
                   </a>
                 )}
-                <a
-                  href={rssMeta.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block text-[15px] font-medium leading-snug text-[var(--text-primary)] dark:text-[var(--text-primary)] hover:text-[var(--accent-primary)] dark:hover:text-[var(--accent-primary)] transition-colors"
-                >
-                  {rssMeta.title}
-                </a>
                 {rssMeta.summary && (
                   <p className="text-[13.5px] leading-relaxed text-[var(--text-secondary)] dark:text-[var(--text-secondary)] line-clamp-3">
                     {rssMeta.summary}
                   </p>
                 )}
-                <a
-                  href={rssMeta.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline"
-                >
-                  <span>Read article</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <div className="inline-flex items-center gap-2.5">
+                  {onOpenWebUrl ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenWebUrl(rssMeta.link);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline cursor-pointer"
+                    >
+                      <span>Read article</span>
+                    </button>
+                  ) : (
+                    <a
+                      href={rssMeta.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent-primary)] dark:text-[var(--accent-primary)] hover:underline"
+                    >
+                      <span>Read article</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                  {onOpenWebUrl && (
+                    <a
+                      href={rssMeta.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title="Open in new tab"
+                      aria-label="Open article in new tab"
+                      className="inline-flex items-center text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
               </div>
             ) : botMeta ? (
               <div className="space-y-2 whitespace-pre-wrap break-words">
@@ -838,7 +901,7 @@ export function MessageBubble({
                       </pre>
                     );
                   }
-                  return <span key={idx}>{renderTextWithTimestamps(segment, `bot-${idx}`)}</span>;
+                  return <span key={idx}>{renderTextWithTimestamps(segment, `bot-${idx}`, onOpenWebUrl)}</span>;
                 })}
               </div>
             ) : pollMeta ? (
@@ -1039,6 +1102,7 @@ export function MessageBubble({
                           resolvedTitles={wikiResolvedTitles}
                           resolvedIds={wikiResolvedIds}
                           onNavigateWikiLink={onOpenWikiLink}
+                          onOpenWebUrl={onOpenWebUrl}
                           onToggleChecklist={
                             onToggleChecklist
                               ? (lineIdx, checked) => {
@@ -1065,7 +1129,8 @@ export function MessageBubble({
                             `msg-${message.id}-t`,
                             wikiResolvedTitles,
                             wikiResolvedIds,
-                            onOpenWikiLink
+                            onOpenWikiLink,
+                            onOpenWebUrl
                           )}
                           <button
                             type="button"
@@ -1082,7 +1147,8 @@ export function MessageBubble({
                             `msg-${message.id}-f`,
                             wikiResolvedTitles,
                             wikiResolvedIds,
-                            onOpenWikiLink
+                            onOpenWikiLink,
+                            onOpenWebUrl
                           )}
                           {plainTrunc.isTruncated && (
                             <button

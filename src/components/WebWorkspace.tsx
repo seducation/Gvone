@@ -34,6 +34,8 @@ type WebWorkspaceView = 'live' | 'reader' | 'details';
 interface WebWorkspaceProps {
   conversation: ChatConversation;
   onBackMobile?: () => void;
+  onBackToChat?: () => void;
+  backLabel?: string;
   onUpdateWeb: (
     conversationId: string,
     patch: { title: string; config: WebConversationConfig }
@@ -54,6 +56,8 @@ const CATEGORY_OPTIONS: { id: WebCategory; label: string }[] = [
 export function WebWorkspace({
   conversation,
   onBackMobile,
+  onBackToChat,
+  backLabel,
   onUpdateWeb,
   onDeleteWeb,
   onNotify,
@@ -73,8 +77,10 @@ export function WebWorkspace({
   }, [conversation]);
 
   const [view, setView] = useState<WebWorkspaceView>('live');
-  const [history, setHistory] = useState<string[]>(() => (initialConfig.url ? [initialConfig.url] : []));
-  const [historyIndex, setHistoryIndex] = useState<number>(() => (initialConfig.url ? 0 : -1));
+  const [historyState, setHistoryState] = useState<{ items: string[]; index: number }>(() => ({
+    items: initialConfig.url ? [initialConfig.url] : [],
+    index: initialConfig.url ? 0 : -1,
+  }));
   const [addressDraft, setAddressDraft] = useState<string>(initialConfig.url);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [faviconFailed, setFaviconFailed] = useState(false);
@@ -97,12 +103,14 @@ export function WebWorkspace({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const addressInputRef = useRef<HTMLInputElement>(null);
-  const activeUrl = historyIndex >= 0 ? history[historyIndex] || '' : '';
+  const activeUrl = historyState.index >= 0 ? historyState.items[historyState.index] || '' : '';
 
   // Sync state when switching to a different web conversation
   useEffect(() => {
-    setHistory(initialConfig.url ? [initialConfig.url] : []);
-    setHistoryIndex(initialConfig.url ? 0 : -1);
+    setHistoryState({
+      items: initialConfig.url ? [initialConfig.url] : [],
+      index: initialConfig.url ? 0 : -1,
+    });
     setAddressDraft(initialConfig.url);
     setEditTitle(initialConfig.title);
     setEditUrl(initialConfig.url);
@@ -153,19 +161,16 @@ export function WebWorkspace({
         onNotify('Enter a valid http:// or https:// website URL.');
         return;
       }
-      setHistory((prev) => {
-        const sliced = prev.slice(0, historyIndex + 1);
-        if (sliced[sliced.length - 1] === safe) return sliced;
-        return [...sliced, safe];
-      });
-      setHistoryIndex((prev) => {
-        const current = history[prev];
-        return current === safe ? prev : prev + 1;
+      setHistoryState((prev) => {
+        const sliced = prev.items.slice(0, prev.index + 1);
+        if (sliced[sliced.length - 1] === safe) return prev;
+        const nextItems = [...sliced, safe];
+        return { items: nextItems, index: nextItems.length - 1 };
       });
       setAddressDraft(safe);
       setForceIframeAnyway(false);
     },
-    [history, historyIndex, onNotify]
+    [onNotify]
   );
 
   const handleAddressSubmit = (e: FormEvent) => {
@@ -291,8 +296,8 @@ export function WebWorkspace({
   const faviconSrc =
     (activeUrl === initialConfig.url ? initialConfig.faviconUrl : preview?.faviconUrl) ||
     getFaviconForUrl(activeUrl || initialConfig.url);
-  const canGoBack = historyIndex > 0;
-  const canGoForward = historyIndex >= 0 && historyIndex < history.length - 1;
+  const canGoBack = historyState.index > 0;
+  const canGoForward = historyState.index >= 0 && historyState.index < historyState.items.length - 1;
   const isBlocked = Boolean(preview && !preview.embeddable && !forceIframeAnyway);
   const showSaveDefault = Boolean(activeUrl && activeUrl !== initialConfig.url);
   const memberCount = conversation.participantIds.length;
@@ -302,14 +307,22 @@ export function WebWorkspace({
       {/* Compact Top Header */}
       <header className="h-[56px] px-3 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
-          {onBackMobile && (
+          {(onBackToChat || onBackMobile) && (
             <button
               type="button"
-              onClick={onBackMobile}
-              className="md:hidden h-9 w-9 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] shrink-0"
-              aria-label="Back to list"
+              onClick={onBackToChat || onBackMobile}
+              className={`${
+                onBackToChat ? 'flex' : 'flex md:hidden'
+              } h-9 ${
+                onBackToChat && backLabel ? 'px-2.5 gap-1.5 w-auto max-w-[160px]' : 'w-9'
+              } rounded-lg items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] shrink-0`}
+              title={onBackToChat ? (backLabel ? `Back to ${backLabel}` : 'Back to chat') : 'Back to list'}
+              aria-label={onBackToChat ? (backLabel ? `Back to ${backLabel}` : 'Back to chat') : 'Back to list'}
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4.5 w-4.5 shrink-0" />
+              {onBackToChat && backLabel && (
+                <span className="hidden sm:inline text-xs font-medium truncate">{backLabel}</span>
+              )}
             </button>
           )}
           {faviconSrc && !faviconFailed ? (
@@ -418,10 +431,12 @@ export function WebWorkspace({
           type="button"
           disabled={!canGoBack}
           onClick={() => {
-            if (!canGoBack) return;
-            const nextIdx = historyIndex - 1;
-            setHistoryIndex(nextIdx);
-            setAddressDraft(history[nextIdx] || '');
+            setHistoryState((prev) => {
+              if (prev.index <= 0) return prev;
+              const nextIdx = prev.index - 1;
+              setAddressDraft(prev.items[nextIdx] || '');
+              return { items: prev.items, index: nextIdx };
+            });
           }}
           aria-label="Back"
           title="Back"
@@ -433,10 +448,12 @@ export function WebWorkspace({
           type="button"
           disabled={!canGoForward}
           onClick={() => {
-            if (!canGoForward) return;
-            const nextIdx = historyIndex + 1;
-            setHistoryIndex(nextIdx);
-            setAddressDraft(history[nextIdx] || '');
+            setHistoryState((prev) => {
+              if (prev.index < 0 || prev.index >= prev.items.length - 1) return prev;
+              const nextIdx = prev.index + 1;
+              setAddressDraft(prev.items[nextIdx] || '');
+              return { items: prev.items, index: nextIdx };
+            });
           }}
           aria-label="Forward"
           title="Forward"

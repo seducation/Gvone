@@ -62,6 +62,7 @@ import {
   getBotConfig,
   getConversationDisplay,
   getRssFeedUrl,
+  getSafeWebUrl,
   getSpaceConfig,
   getThreadParentId,
   getWebConfig,
@@ -224,6 +225,7 @@ export default function App() {
   const [sidebarFilter, setSidebarFilter] = useState<ChatFilterTab>('all');
   const [showSpacesHomeMobile, setShowSpacesHomeMobile] = useState(false);
   const [showWebHomeMobile, setShowWebHomeMobile] = useState(false);
+  const [webReturnConvId, setWebReturnConvId] = useState<string | null>(null);
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
   const [hydratingSpaceId, setHydratingSpaceId] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -2862,58 +2864,6 @@ export default function App() {
     [conversations, currentUser?.id]
   );
 
-  const handleCreateWeb = useCallback(
-    async (input: CreateWebInput) => {
-      const adapter = adapterRef.current;
-      const me = currentUserRef.current;
-      if (!adapter || !me) throw new Error('Sign in before opening a website.');
-
-      const preview = await fetchWebPreview(input.url);
-      const finalUrl = preview.url || input.url;
-      const finalTitle = (input.title?.trim() || preview.title || getWebHostLabel(finalUrl)).slice(0, 80);
-      const finalDesc = (input.description?.trim() || preview.description || '').slice(0, 240);
-      const now = new Date().toISOString();
-      const webConfig: WebConversationConfig = {
-        kind: 'gvone-web',
-        url: finalUrl,
-        title: finalTitle,
-        description: finalDesc,
-        category: input.category || 'custom',
-        faviconUrl: preview.faviconUrl || getFaviconForUrl(finalUrl) || undefined,
-        updatedAt: now,
-      };
-      const configJson = serializeWebConfig(webConfig);
-
-      const conv = adapter.createWebConversation
-        ? await adapter.createWebConversation(finalTitle, configJson, input.participantIds)
-        : await adapter.createGroupConversation(finalTitle, configJson, input.participantIds);
-
-      setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
-      setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
-      setShowSpacesHomeMobile(false);
-      setShowWebHomeMobile(false);
-      setActiveConversationId(conv.id);
-      setInfoOpen(false);
-      setThreadsOpen(false);
-      setActiveTab('chat');
-      showToast(`Opened "${finalTitle}".`);
-    },
-    [showToast]
-  );
-
-  const handleQuickOpenWebUrl = useCallback(
-    async (url: string, name?: string, description?: string, category: WebCategory = 'tools') => {
-      await handleCreateWeb({
-        url,
-        title: name,
-        description,
-        category,
-        participantIds: [],
-      });
-    },
-    [handleCreateWeb]
-  );
-
   const handleUpdateWeb = useCallback(
     async (conversationId: string, patch: { title: string; config: WebConversationConfig }) => {
       const configJson = serializeWebConfig(patch.config);
@@ -2938,6 +2888,143 @@ export default function App() {
       });
     },
     []
+  );
+
+  const handleCreateWeb = useCallback(
+    async (input: CreateWebInput) => {
+      const adapter = adapterRef.current;
+      const me = currentUserRef.current;
+      if (!adapter || !me) throw new Error('Sign in before opening a website.');
+
+      const safeUrl = getSafeWebUrl(input.url);
+      if (!safeUrl) throw new Error('Enter a valid http:// or https:// website URL.');
+
+      const hasCustomTitle = Boolean(input.title?.trim());
+      const hasCustomDesc = Boolean(input.description?.trim());
+      const initialTitle = (input.title?.trim() || getWebHostLabel(safeUrl)).slice(0, 80);
+      const initialDesc = (input.description?.trim() || '').slice(0, 240);
+      const now = new Date().toISOString();
+      const webConfig: WebConversationConfig = {
+        kind: 'gvone-web',
+        url: safeUrl,
+        title: initialTitle,
+        description: initialDesc,
+        category: input.category || 'custom',
+        faviconUrl: getFaviconForUrl(safeUrl) || undefined,
+        updatedAt: now,
+      };
+      const configJson = serializeWebConfig(webConfig);
+
+      const conv = adapter.createWebConversation
+        ? await adapter.createWebConversation(initialTitle, configJson, input.participantIds)
+        : await adapter.createGroupConversation(initialTitle, configJson, input.participantIds);
+
+      setConversations((prev) => (prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]));
+      setChatOriginTab(activeTabRef.current !== 'chat' ? activeTabRef.current : null);
+      setShowSpacesHomeMobile(false);
+      setShowWebHomeMobile(false);
+      setActiveConversationId(conv.id);
+      setInfoOpen(false);
+      setThreadsOpen(false);
+      setActiveTab('chat');
+      showToast(`Opened "${initialTitle}".`);
+
+      // Enrich title, description, and favicon asynchronously without blocking navigation
+      void fetchWebPreview(safeUrl)
+        .then((preview) => {
+          const latest = conversationsRef.current.find((c) => c.id === conv.id);
+          if (!latest || latest.archivedBy.includes(me.id)) return;
+          const currentCfg = getWebConfig(latest);
+          if (!currentCfg || currentCfg.url !== safeUrl) return;
+          const nextTitle = hasCustomTitle
+            ? currentCfg.title
+            : (preview.title || currentCfg.title || getWebHostLabel(safeUrl)).slice(0, 80);
+          const nextDesc = hasCustomDesc
+            ? currentCfg.description
+            : (preview.description || currentCfg.description || '').slice(0, 240);
+          const nextFavicon = preview.faviconUrl || currentCfg.faviconUrl;
+          const nextUrl = preview.url && getSafeWebUrl(preview.url) ? preview.url : currentCfg.url;
+          if (
+            nextTitle === currentCfg.title &&
+            nextDesc === currentCfg.description &&
+            nextFavicon === currentCfg.faviconUrl &&
+            nextUrl === currentCfg.url
+          ) {
+            return;
+          }
+          void handleUpdateWeb(conv.id, {
+            title: nextTitle,
+            config: {
+              ...currentCfg,
+              url: nextUrl,
+              title: nextTitle,
+              description: nextDesc,
+              faviconUrl: nextFavicon,
+              updatedAt: new Date().toISOString(),
+            },
+          });
+        })
+        .catch(() => {});
+    },
+    [handleUpdateWeb, showToast]
+  );
+
+  const handleOpenWebUrlFromChat = useCallback(
+    (rawUrl: string) => {
+      const safeUrl = getSafeWebUrl(rawUrl);
+      if (!safeUrl) {
+        showToast('Invalid website link.');
+        return;
+      }
+      const me = currentUserRef.current;
+      const originatingId = activeConvRef.current;
+      const normalizedTarget = safeUrl.replace(/\/$/, '');
+
+      // Reuse any existing non-archived Web conversation for this URL to avoid duplicates
+      const existing = conversationsRef.current.find((c) => {
+        if (!isWebConversation(c)) return false;
+        if (me && c.archivedBy.includes(me.id)) return false;
+        const cfg = getWebConfig(c);
+        return Boolean(cfg?.url && cfg.url.replace(/\/$/, '') === normalizedTarget);
+      });
+
+      if (originatingId && originatingId !== existing?.id) {
+        setWebReturnConvId(originatingId);
+      }
+
+      if (existing) {
+        setShowSpacesHomeMobile(false);
+        setShowWebHomeMobile(false);
+        setActiveConversationId(existing.id);
+        setInfoOpen(false);
+        setThreadsOpen(false);
+        setActiveTab('chat');
+        return;
+      }
+
+      void handleCreateWeb({
+        url: safeUrl,
+        category: 'custom',
+        participantIds: [],
+      }).catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : 'Could not open website link.');
+      });
+    },
+    [handleCreateWeb, showToast]
+  );
+
+  const handleQuickOpenWebUrl = useCallback(
+    async (url: string, name?: string, description?: string, category: WebCategory = 'tools') => {
+      setWebReturnConvId(null);
+      await handleCreateWeb({
+        url,
+        title: name,
+        description,
+        category,
+        participantIds: [],
+      });
+    },
+    [handleCreateWeb]
   );
 
   const handleRenameWeb = useCallback(
@@ -2972,13 +3059,16 @@ export default function App() {
             : c
         )
       );
+      if (webReturnConvId === conversationId) {
+        setWebReturnConvId(null);
+      }
       if (activeConvRef.current === conversationId) {
         setActiveConversationId(null);
       }
       adapterRef.current?.toggleConversationPref(conversationId, 'archivedBy', true).catch(() => {});
       showToast('Website removed from your list.');
     },
-    [showToast]
+    [showToast, webReturnConvId]
   );
 
   const handleSpaceChange = useCallback(
@@ -4648,6 +4738,7 @@ export default function App() {
                   onToggleFollowThread={handleToggleFollowThread}
                   onSelectConversation={(id) => {
                     setChatOriginTab(null);
+                    setWebReturnConvId(null);
                     setShowSpacesHomeMobile(false);
                     setShowWebHomeMobile(false);
                     setActiveConversationId(id);
@@ -4729,15 +4820,31 @@ export default function App() {
                 } flex-1 min-w-0 h-full relative`}
               >
                 {activeConversation && isWebConversation(activeConversation) ? (
-                  <WebWorkspace
-                    conversation={activeConversation}
-                    onBackMobile={() => {
-                      setActiveConversationId(null);
-                    }}
-                    onUpdateWeb={handleUpdateWeb}
-                    onDeleteWeb={handleDeleteWeb}
-                    onNotify={showToast}
-                  />
+                  (() => {
+                    const returnConv = webReturnConvId
+                      ? conversations.find((c) => c.id === webReturnConvId)
+                      : undefined;
+                    return (
+                      <WebWorkspace
+                        conversation={activeConversation}
+                        onBackMobile={() => {
+                          setActiveConversationId(null);
+                        }}
+                        onBackToChat={
+                          returnConv
+                            ? () => {
+                                setActiveConversationId(returnConv.id);
+                                setWebReturnConvId(null);
+                              }
+                            : undefined
+                        }
+                        backLabel={returnConv?.title || (returnConv ? 'Chat' : undefined)}
+                        onUpdateWeb={handleUpdateWeb}
+                        onDeleteWeb={handleDeleteWeb}
+                        onNotify={showToast}
+                      />
+                    );
+                  })()
                 ) : activeConversation && isSpaceConversation(activeConversation) ? (
                   activeSpace ? (
                     <SpaceWorkspace
@@ -4885,6 +4992,7 @@ export default function App() {
                   backlinkCountsByMessageId={wikiIndex.backlinkCountsByMessageId}
                   wikiLinkOptions={wikiIndex.autocompleteOptions}
                   onOpenWikiLink={handleOpenWikiLink}
+                  onOpenWebUrl={handleOpenWebUrlFromChat}
                   onOpenThread={(threadId) => {
                     setActiveConversationId(threadId);
                     setInfoOpen(false);

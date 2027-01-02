@@ -6,6 +6,7 @@ export interface WikiLinkRenderContext {
   resolvedTitles?: Set<string>;
   resolvedIds?: Set<string>;
   onNavigateWikiLink?: (target: { title: string; id?: string }) => void;
+  onOpenWebUrl?: (url: string) => void;
 }
 
 interface NotionBlockRendererProps extends WikiLinkRenderContext {
@@ -75,7 +76,7 @@ function renderInlineFormatting(
     }
 
     const chunk = seg.value;
-    const pattern = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|https?:\/\/[^\s<]+)/g;
+    const pattern = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|https?:\/\/[^\s<>()"']+|www\.[^\s<>()"']+)/gi;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
@@ -107,17 +108,41 @@ function renderInlineFormatting(
           </code>
         );
       } else {
-        nodes.push(
-          <a
-            key={key}
-            href={token}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--accent-primary)] hover:underline break-all"
-          >
-            {token}
-          </a>
-        );
+        const trailingMatch = token.match(/([.,!?;:)\]]+)$/);
+        const urlToken = trailingMatch ? token.slice(0, token.length - trailingMatch[1].length) : token;
+        const trailing = trailingMatch ? trailingMatch[1] : '';
+        const href = /^https?:\/\//i.test(urlToken) ? urlToken : `https://${urlToken}`;
+        if (wiki?.onOpenWebUrl) {
+          nodes.push(
+            <button
+              key={key}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                wiki.onOpenWebUrl?.(href);
+              }}
+              title={`Open ${href} in GVONE Web`}
+              className="text-[var(--accent-primary)] hover:underline break-all text-left cursor-pointer"
+            >
+              {urlToken}
+            </button>
+          );
+        } else {
+          nodes.push(
+            <a
+              key={key}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--accent-primary)] hover:underline break-all"
+            >
+              {urlToken}
+            </a>
+          );
+        }
+        if (trailing) {
+          nodes.push(trailing);
+        }
       }
       lastIndex = pattern.lastIndex;
     }
@@ -199,8 +224,14 @@ export function NotionBlockRenderer({
   resolvedTitles,
   resolvedIds,
   onNavigateWikiLink,
+  onOpenWebUrl,
 }: NotionBlockRendererProps) {
-  const wiki: WikiLinkRenderContext = { resolvedTitles, resolvedIds, onNavigateWikiLink };
+  const wiki: WikiLinkRenderContext = {
+    resolvedTitles,
+    resolvedIds,
+    onNavigateWikiLink,
+    onOpenWebUrl,
+  };
   const lines = text.split('\n');
   const blocks: ReactNode[] = [];
   let i = 0;

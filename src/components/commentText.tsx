@@ -65,7 +65,15 @@ function TimestampPill({ value }: { value: string }) {
   );
 }
 
-export function renderTextWithTimestamps(text: string, keyPrefix: string) {
+const URL_PATTERN = /(https?:\/\/[^\s<>()"']+|www\.[^\s<>()"']+)/gi;
+
+function trimTrailingPunctuation(raw: string): { url: string; trailing: string } {
+  const match = raw.match(/([.,!?;:)\]]+)$/);
+  if (!match) return { url: raw, trailing: '' };
+  return { url: raw.slice(0, raw.length - match[1].length), trailing: match[1] };
+}
+
+function renderTimestampsOnly(text: string, keyPrefix: string) {
   const parts = text.split(TIMESTAMP_PATTERN);
   return parts.map((part, idx) => {
     if (idx % 2 === 1) {
@@ -73,6 +81,86 @@ export function renderTextWithTimestamps(text: string, keyPrefix: string) {
     }
     return <span key={`${keyPrefix}-tx-${idx}`}>{part}</span>;
   });
+}
+
+function renderChunkWithLinks(
+  text: string,
+  keyPrefix: string,
+  onOpenWebUrl?: (url: string) => void
+) {
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  URL_PATTERN.lastIndex = 0;
+
+  while ((match = URL_PATTERN.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(
+        <span key={`${keyPrefix}-t-${lastIndex}`}>
+          {renderTimestampsOnly(text.slice(lastIndex, match.index), `${keyPrefix}-t-${lastIndex}`)}
+        </span>
+      );
+    }
+    const { url, trailing } = trimTrailingPunctuation(match[0]);
+    const href = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+    const key = `${keyPrefix}-u-${match.index}`;
+
+    if (onOpenWebUrl) {
+      nodes.push(
+        <button
+          key={key}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenWebUrl(href);
+          }}
+          title={`Open ${href} in GVONE Web`}
+          className="text-[var(--accent-primary)] hover:underline underline-offset-2 break-all text-left cursor-pointer font-normal"
+        >
+          {url}
+        </button>
+      );
+    } else {
+      nodes.push(
+        <a
+          key={key}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-[var(--accent-primary)] hover:underline underline-offset-2 break-all"
+        >
+          {url}
+        </a>
+      );
+    }
+
+    if (trailing) {
+      nodes.push(
+        <span key={`${key}-p`}>
+          {renderTimestampsOnly(trailing, `${key}-p`)}
+        </span>
+      );
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(
+      <span key={`${keyPrefix}-end`}>
+        {renderTimestampsOnly(text.slice(lastIndex), `${keyPrefix}-end`)}
+      </span>
+    );
+  }
+  return nodes;
+}
+
+export function renderTextWithTimestamps(
+  text: string,
+  keyPrefix: string,
+  onOpenWebUrl?: (url: string) => void
+) {
+  return renderChunkWithLinks(text, keyPrefix, onOpenWebUrl);
 }
 
 export function CreatorHeartBadge({
