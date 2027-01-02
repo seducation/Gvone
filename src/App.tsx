@@ -78,6 +78,7 @@ import {
   serializeSpaceConfig,
   serializeWebConfig,
 } from './lib/appwriteConfig';
+import { fetchWebPreview, getFaviconForUrl } from './lib/webClient';
 import {
   applyThemeToDocument,
   loadStoredThemeId,
@@ -170,7 +171,6 @@ import {
   saveSpaceVersion,
 } from './lib/spaces/storage';
 import { SPACE_STARTER_TEMPLATES, type SpaceStarterTemplate } from './lib/spaces/templates';
-import { fetchWebPreview, getFaviconForUrl } from './lib/webClient';
 import type { SpaceRecord } from './lib/spaces/types';
 import type {
   AppwriteConfig,
@@ -1657,7 +1657,13 @@ export default function App() {
   const handleStartCall = useCallback(
     (conv: ChatConversation | null, callType: CallType) => {
       if (!conv || !currentUser) return;
-      if (isRssConversation(conv) || isBotConversation(conv) || isSpaceConversation(conv) || isWebConversation(conv)) return;
+      if (
+        isRssConversation(conv) ||
+        isBotConversation(conv) ||
+        isSpaceConversation(conv) ||
+        isWebConversation(conv)
+      )
+        return;
       const display = getConversationDisplay(conv, currentUser.id, profilesMap);
       const targets = conv.participantIds
         .filter((pid) => pid !== currentUser.id)
@@ -2860,7 +2866,10 @@ export default function App() {
   }, []);
 
   const webConversations = useMemo(
-    () => conversations.filter((c) => isWebConversation(c) && !c.archivedBy.includes(currentUser?.id || '')),
+    () =>
+      conversations.filter(
+        (c) => isWebConversation(c) && !c.archivedBy.includes(currentUser?.id || '')
+      ),
     [conversations, currentUser?.id]
   );
 
@@ -4932,9 +4941,9 @@ export default function App() {
                     <div className="flex-1 min-h-0">
                       <WebHome
                         webConversations={webConversations}
-                        onOpenWeb={(id) => {
+                        onOpenWeb={(conversationId) => {
                           setShowWebHomeMobile(false);
-                          setActiveConversationId(id);
+                          setActiveConversationId(conversationId);
                         }}
                         onCreateWebModal={openNewWebModal}
                         onQuickOpenUrl={handleQuickOpenWebUrl}

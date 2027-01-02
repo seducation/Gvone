@@ -1,6 +1,12 @@
 import { getSafeWebUrl, getWebHostLabel } from './appwriteConfig';
 
+export interface WebPreviewLink {
+  label: string;
+  url: string;
+}
+
 export interface WebPagePreview {
+  ok: boolean;
   url: string;
   title: string;
   description: string;
@@ -8,25 +14,38 @@ export interface WebPagePreview {
   embeddable: boolean;
   blockReason?: string;
   readerText?: string;
-  links?: Array<{ label: string; url: string }>;
-  contentType?: string;
+  links?: WebPreviewLink[];
+}
+
+export function getFaviconForUrl(rawUrl: string): string {
+  const safe = getSafeWebUrl(rawUrl);
+  if (!safe) return '';
+  try {
+    const parsed = new URL(safe);
+    return `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(parsed.hostname)}`;
+  } catch {
+    return '';
+  }
 }
 
 export async function fetchWebPreview(rawUrl: string): Promise<WebPagePreview> {
   const safeUrl = getSafeWebUrl(rawUrl);
   if (!safeUrl) {
-    throw new Error('Enter a valid http:// or https:// website URL.');
+    return {
+      ok: false,
+      url: rawUrl,
+      title: 'Invalid URL',
+      description: '',
+      embeddable: false,
+      blockReason: 'Enter a valid http:// or https:// website URL.',
+    };
   }
 
-  const fallback: WebPagePreview = {
-    url: safeUrl,
-    title: getWebHostLabel(safeUrl),
-    description: '',
-    embeddable: true,
-  };
-
+  const hostFallback = getWebHostLabel(safeUrl);
+  const faviconFallback = getFaviconForUrl(safeUrl);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = window.setTimeout(() => controller.abort(), 12000);
+
   try {
     const res = await fetch('/api/web/preview', {
       method: 'POST',
@@ -34,40 +53,38 @@ export async function fetchWebPreview(rawUrl: string): Promise<WebPagePreview> {
       body: JSON.stringify({ url: safeUrl }),
       signal: controller.signal,
     });
-    const data = (await res.json().catch(() => null)) as
-      | (WebPagePreview & { ok?: boolean; error?: string })
-      | null;
-    if (!res.ok || !data) {
-      return fallback;
+    if (!res.ok) {
+      return {
+        ok: false,
+        url: safeUrl,
+        title: hostFallback,
+        description: '',
+        faviconUrl: faviconFallback || undefined,
+        embeddable: true,
+      };
     }
+    const data = (await res.json()) as Partial<WebPagePreview>;
     return {
-      url: data.url && getSafeWebUrl(data.url) ? data.url : safeUrl,
-      title: (typeof data.title === 'string' && data.title.trim()) || fallback.title,
-      description: typeof data.description === 'string' ? data.description.trim() : '',
-      faviconUrl:
-        typeof data.faviconUrl === 'string' && /^https?:\/\//i.test(data.faviconUrl)
-          ? data.faviconUrl
-          : undefined,
-      embeddable: typeof data.embeddable === 'boolean' ? data.embeddable : true,
-      blockReason: typeof data.blockReason === 'string' ? data.blockReason : undefined,
-      readerText: typeof data.readerText === 'string' ? data.readerText : undefined,
+      ok: Boolean(data.ok),
+      url: getSafeWebUrl(data.url || safeUrl) || safeUrl,
+      title: (data.title || hostFallback).slice(0, 120),
+      description: (data.description || '').slice(0, 320),
+      faviconUrl: data.faviconUrl || faviconFallback || undefined,
+      embeddable: data.embeddable !== false,
+      blockReason: data.blockReason,
+      readerText: data.readerText,
       links: Array.isArray(data.links) ? data.links : undefined,
-      contentType: typeof data.contentType === 'string' ? data.contentType : undefined,
     };
   } catch {
-    return fallback;
+    return {
+      ok: false,
+      url: safeUrl,
+      title: hostFallback,
+      description: '',
+      faviconUrl: faviconFallback || undefined,
+      embeddable: true,
+    };
   } finally {
-    clearTimeout(timer);
-  }
-}
-
-export function getFaviconForUrl(url: string): string | null {
-  const safe = getSafeWebUrl(url);
-  if (!safe) return null;
-  try {
-    const parsed = new URL(safe);
-    return `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(parsed.hostname)}`;
-  } catch {
-    return null;
+    window.clearTimeout(timer);
   }
 }

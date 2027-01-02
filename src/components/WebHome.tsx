@@ -30,7 +30,12 @@ interface WebHomeProps {
   webConversations: ChatConversation[];
   onOpenWeb: (conversationId: string) => void;
   onCreateWebModal: () => void;
-  onQuickOpenUrl: (url: string, name?: string, description?: string, category?: WebCategory) => Promise<void>;
+  onQuickOpenUrl: (
+    url: string,
+    name?: string,
+    description?: string,
+    category?: WebCategory
+  ) => Promise<void>;
   onRenameWeb: (conversationId: string, newTitle: string) => Promise<void>;
   onDeleteWeb: (conversationId: string) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -46,29 +51,24 @@ const CATEGORY_FILTERS: { id: 'all' | WebCategory; label: string }[] = [
   { id: 'custom', label: 'Custom' },
 ];
 
-function WebFavicon({ url, faviconUrl, size = 'md' }: { url: string; faviconUrl?: string; size?: 'sm' | 'md' }) {
+function WebFavicon({ src, title }: { src?: string; title: string }) {
   const [failed, setFailed] = useState(false);
-  const src = faviconUrl || getFaviconForUrl(url);
-  const boxCls = size === 'sm' ? 'h-8 w-8 rounded-lg' : 'h-9 w-9 rounded-lg';
-  const iconCls = size === 'sm' ? 'h-4 w-4' : 'h-4.5 w-4.5';
-
-  if (src && !failed) {
+  if (!src || failed) {
     return (
-      <span className={`${boxCls} bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 overflow-hidden`}>
-        <img
-          src={src}
-          alt=""
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="h-5 w-5 object-contain"
-        />
+      <span className="h-9 w-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+        <Globe className="h-4.5 w-4.5" strokeWidth={1.85} />
       </span>
     );
   }
-
   return (
-    <span className={`${boxCls} bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0`}>
-      <Globe className={iconCls} strokeWidth={1.85} />
+    <span className="h-9 w-9 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 overflow-hidden">
+      <img
+        src={src}
+        alt={title}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="h-5 w-5 object-contain"
+      />
     </span>
   );
 }
@@ -84,83 +84,73 @@ export function WebHome({
 }: WebHomeProps) {
   const [quickUrl, setQuickUrl] = useState('');
   const [openingQuick, setOpeningQuick] = useState(false);
-  const [quickError, setQuickError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | WebCategory>('all');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [creatingPresetId, setCreatingPresetId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [openingPresetId, setOpeningPresetId] = useState<string | null>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
 
-  const items = useMemo(() => {
-    return webConversations
-      .map((conv) => {
-        const cfg = getWebConfig(conv);
-        return {
-          conv,
-          cfg: cfg || {
-            kind: 'gvone-web' as const,
-            url: '',
-            title: conv.title || 'Website',
-            description: '',
-            category: 'custom' as WebCategory,
-            updatedAt: conv.createdAt,
-          },
-        };
-      })
-      .sort((a, b) => (b.conv.lastMessageAt || b.conv.createdAt).localeCompare(a.conv.lastMessageAt || a.conv.createdAt));
-  }, [webConversations]);
+  const items = useMemo(
+    () =>
+      webConversations.map((conv) => ({
+        conv,
+        config: getWebConfig(conv),
+      })),
+    [webConversations]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter(({ conv, cfg }) => {
-      if (category !== 'all' && cfg.category !== category) return false;
+    return items.filter(({ conv, config }) => {
+      const cat = config?.category || 'custom';
+      if (category !== 'all' && cat !== category) return false;
       if (!q) return true;
-      return (
-        cfg.title.toLowerCase().includes(q) ||
-        cfg.description.toLowerCase().includes(q) ||
-        cfg.url.toLowerCase().includes(q) ||
-        conv.title.toLowerCase().includes(q)
-      );
+      const title = (config?.title || conv.title || '').toLowerCase();
+      const url = (config?.url || '').toLowerCase();
+      const desc = (config?.description || '').toLowerCase();
+      return title.includes(q) || url.includes(q) || desc.includes(q) || cat.includes(q);
     });
   }, [items, query, category]);
 
-  const handleQuickSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setQuickError(null);
+  const handleQuickSubmit = async (e?: FormEvent) => {
+    e?.preventDefault();
     const raw = (quickInputRef.current?.value || quickUrl).trim();
-    const safe = getSafeWebUrl(raw);
-    if (!safe) {
-      setQuickError('Paste a valid website URL (for example wikipedia.org or https://example.com).');
-      quickInputRef.current?.focus();
+    const safeUrl = getSafeWebUrl(raw);
+    if (!safeUrl) {
+      onNotify('Paste a valid website link (for example https://wikipedia.org).');
       return;
     }
     setOpeningQuick(true);
     try {
-      await onQuickOpenUrl(safe);
+      await onQuickOpenUrl(safeUrl, undefined, undefined, 'custom');
       setQuickUrl('');
-    } catch (err) {
-      setQuickError(err instanceof Error ? err.message : 'Could not open website.');
     } finally {
       setOpeningQuick(false);
     }
   };
 
   const handlePasteQuick = async () => {
-    setQuickError(null);
     const text = await readClipboardText();
     if (text && text.trim()) {
       setQuickUrl(text.trim());
-      if (quickInputRef.current) {
-        quickInputRef.current.value = text.trim();
-        quickInputRef.current.focus();
+      if (quickInputRef.current) quickInputRef.current.value = text.trim();
+      const safe = getSafeWebUrl(text.trim());
+      if (safe) {
+        setOpeningQuick(true);
+        try {
+          await onQuickOpenUrl(safe, undefined, undefined, 'custom');
+          setQuickUrl('');
+        } finally {
+          setOpeningQuick(false);
+        }
       }
       return;
     }
     quickInputRef.current?.focus();
-    setQuickError(text === '' ? 'Clipboard is empty.' : 'Long-press the link box and tap Paste.');
+    onNotify(text === '' ? 'Clipboard is empty.' : 'Long-press the link bar and tap Paste.');
   };
 
   const handleRenameCommit = async (conversationId: string) => {
@@ -174,12 +164,11 @@ export function WebHome({
     setRenameDraft('');
   };
 
-  const handleCopyUrl = (id: string, url: string) => {
-    if (!url) return;
+  const handleCopyUrl = (conversationId: string, url: string) => {
     navigator.clipboard?.writeText(url).catch(() => {});
-    setCopiedId(id);
+    setCopiedId(conversationId);
     onNotify('Website link copied.');
-    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    window.setTimeout(() => setCopiedId((prev) => (prev === conversationId ? null : prev)), 1500);
   };
 
   return (
@@ -192,7 +181,7 @@ export function WebHome({
               Web
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-xl">
-              Paste any website link to open it inside GVONE, save quick bookmarks, and share sites with groups.
+              Paste any website link to open it inside GVONE alongside your chats, groups, and Spaces.
             </p>
           </div>
           <button
@@ -205,73 +194,59 @@ export function WebHome({
           </button>
         </div>
 
-        {/* Instant Paste-to-Open Bar */}
-        <section className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-3.5 sm:p-4 space-y-2.5">
-          <form onSubmit={handleQuickSubmit} noValidate className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <div className="flex-1 min-w-0 flex items-center gap-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 h-10 focus-within:border-[var(--accent-primary)]/70">
-              <Globe className="h-4 w-4 text-[var(--text-muted)] shrink-0" />
-              <input
-                ref={quickInputRef}
-                type="text"
-                inputMode="url"
-                enterKeyHint="go"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={quickUrl}
-                onChange={(e) => {
-                  setQuickUrl(e.target.value);
-                  setQuickError(null);
-                }}
-                placeholder="Paste any website link (e.g. wikipedia.org or https://...)"
-                className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
-              />
-              {quickUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuickUrl('');
-                    setQuickError(null);
-                  }}
-                  aria-label="Clear URL"
-                  className="h-6 w-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void handlePasteQuick()}
-                className="h-7 px-2.5 rounded-md bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0"
-              >
-                <ClipboardPaste className="h-3 w-3" />
-                <span>Paste</span>
-              </button>
-            </div>
+        {/* Instant Paste & Open Bar */}
+        <form
+          onSubmit={(e) => void handleQuickSubmit(e)}
+          className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2 flex items-center gap-2 focus-within:border-[var(--accent-primary)]/60"
+        >
+          <span className="h-9 w-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] flex items-center justify-center shrink-0">
+            <Globe className="h-4 w-4" />
+          </span>
+          <input
+            ref={quickInputRef}
+            type="text"
+            inputMode="url"
+            enterKeyHint="go"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={quickUrl}
+            onChange={(e) => setQuickUrl(e.target.value)}
+            placeholder="Paste a website link (e.g. https://wikipedia.org)..."
+            className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+          />
+          {quickUrl && (
             <button
-              type="submit"
-              disabled={openingQuick}
-              className="h-10 px-4 rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:opacity-90 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity disabled:opacity-60 whitespace-nowrap shrink-0"
+              type="button"
+              onClick={() => setQuickUrl('')}
+              aria-label="Clear link"
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
             >
-              {openingQuick ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Opening...</span>
-                </>
-              ) : (
-                <>
-                  <ArrowUpRight className="h-4 w-4" />
-                  <span>Open &amp; Save</span>
-                </>
-              )}
+              <X className="h-3.5 w-3.5" />
             </button>
-          </form>
-          {quickError && (
-            <p role="alert" className="text-xs text-red-500 px-0.5">
-              {quickError}
-            </p>
           )}
-        </section>
+          <button
+            type="button"
+            disabled={openingQuick}
+            onClick={() => void handlePasteQuick()}
+            className="h-9 px-3 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Paste</span>
+          </button>
+          <button
+            type="submit"
+            disabled={openingQuick}
+            className="h-9 px-4 rounded-lg bg-[var(--accent-primary)] text-[var(--accent-primary-ink)] hover:opacity-90 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            {openingQuick ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            )}
+            <span>{openingQuick ? 'Opening...' : 'Open'}</span>
+          </button>
+        </form>
 
         {/* Filter & Search Bar */}
         {items.length > 0 && (
@@ -301,7 +276,7 @@ export function WebHome({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search Websites..."
+                placeholder="Search websites..."
                 className="w-full h-9 pl-8.5 pr-8 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-primary)]/60"
               />
               {query && (
@@ -323,18 +298,23 @@ export function WebHome({
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Your Websites
+                Saved Websites
               </h2>
               <span className="text-xs text-[var(--text-muted)] font-mono tabular-nums">
                 {filtered.length} {filtered.length === 1 ? 'site' : 'sites'}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {filtered.map(({ conv, cfg }) => {
+              {filtered.map(({ conv, config }) => {
+                const title = config?.title || conv.title || 'Website';
+                const url = config?.url || '';
+                const host = getWebHostLabel(url);
+                const favicon = config?.faviconUrl || getFaviconForUrl(url);
                 const isRenaming = renamingId === conv.id;
                 const isDeleting = confirmDeleteId === conv.id;
-                const host = getWebHostLabel(cfg.url);
+                const isCopied = copiedId === conv.id;
                 const memberCount = conv.participantIds.length;
+
                 return (
                   <div
                     key={conv.id}
@@ -369,23 +349,26 @@ export function WebHome({
                           onClick={() => onOpenWeb(conv.id)}
                           className="flex-1 min-w-0 text-left flex items-start gap-3"
                         >
-                          <WebFavicon url={cfg.url} faviconUrl={cfg.faviconUrl} />
+                          <WebFavicon src={favicon} title={title} />
                           <span className="min-w-0 flex-1">
                             <span className="block text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                              {cfg.title || conv.title}
+                              {title}
                             </span>
-                            <span className="block text-xs text-[var(--text-secondary)] line-clamp-2 mt-0.5 leading-relaxed">
-                              {cfg.description || cfg.url || 'Pinned website'}
+                            <span className="block text-xs text-[var(--text-muted)] font-mono truncate mt-0.5">
+                              {host}
                             </span>
+                            {config?.description && (
+                              <span className="block text-xs text-[var(--text-secondary)] line-clamp-2 mt-1 leading-relaxed">
+                                {config.description}
+                              </span>
+                            )}
                           </span>
                         </button>
                       )}
                     </div>
 
-                    <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[11.5px] text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)] mt-auto">
-                      <span>{getWebCategoryLabel(cfg.category)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate max-w-[140px]">{host}</span>
+                    <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-[11.5px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-subtle)] mt-auto">
+                      <span>{getWebCategoryLabel(config?.category)}</span>
                       {memberCount > 1 && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -395,14 +378,24 @@ export function WebHome({
                           </span>
                         </>
                       )}
+                      {config?.bookmarks && config.bookmarks.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            {config.bookmarks.length} {config.bookmarks.length === 1 ? 'bookmark' : 'bookmarks'}
+                          </span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{formatSidebarTimestamp(conv.lastMessageAt || conv.createdAt)}</span>
+                      <span className="tabular-nums">
+                        {formatSidebarTimestamp(conv.lastMessageAt || conv.createdAt)}
+                      </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
                       {isDeleting ? (
                         <div className="flex items-center gap-2 w-full">
-                          <span className="text-xs text-red-500 flex-1">Remove this site?</span>
+                          <span className="text-xs text-red-500 flex-1">Remove this website?</span>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
@@ -432,27 +425,27 @@ export function WebHome({
                             <ArrowUpRight className="h-3.5 w-3.5" />
                           </button>
                           <div className="flex items-center gap-0.5">
-                            {cfg.url && (
+                            {url && (
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyUrl(conv.id, cfg.url)}
+                                  onClick={() => handleCopyUrl(conv.id, url)}
                                   title="Copy link"
-                                  aria-label={`Copy link for ${cfg.title}`}
+                                  aria-label={`Copy link for ${title}`}
                                   className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
                                 >
-                                  {copiedId === conv.id ? (
+                                  {isCopied ? (
                                     <Check className="h-3.5 w-3.5 text-[var(--accent-secondary)]" />
                                   ) : (
                                     <Copy className="h-3.5 w-3.5" />
                                   )}
                                 </button>
                                 <a
-                                  href={cfg.url}
+                                  href={url}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   title="Open in new tab"
-                                  aria-label={`Open ${cfg.title} in new tab`}
+                                  aria-label={`Open ${title} in new tab`}
                                   className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" />
@@ -463,10 +456,10 @@ export function WebHome({
                               type="button"
                               onClick={() => {
                                 setRenamingId(conv.id);
-                                setRenameDraft(cfg.title || conv.title);
+                                setRenameDraft(title);
                               }}
-                              title="Rename website"
-                              aria-label={`Rename ${cfg.title}`}
+                              title="Rename"
+                              aria-label={`Rename ${title}`}
                               className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -475,7 +468,7 @@ export function WebHome({
                               type="button"
                               onClick={() => setConfirmDeleteId(conv.id)}
                               title="Remove website"
-                              aria-label={`Remove ${cfg.title}`}
+                              aria-label={`Remove ${title}`}
                               className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-red-500 hover:bg-red-500/10"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -502,10 +495,10 @@ export function WebHome({
               <Globe className="h-5 w-5" />
             </span>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Open your first website in GVONE
+              Open your first website inside GVONE
             </h2>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-              Paste any URL above to browse right inside your workspace, invite group members, or launch a starter site below.
+              Paste any URL into the bar above to pin it in your list—complete with live preview, reader mode, quick bookmarks, and group sharing.
             </p>
           </div>
         )}
@@ -514,44 +507,50 @@ export function WebHome({
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Starter Websites
+              Quick Websites
             </h2>
             <span className="text-xs text-[var(--text-muted)]">
-              One-tap launch · Shareable with groups
+              One-tap launch inside GVONE
             </span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {WEB_STARTER_PRESETS.map((preset) => {
-              const busy = creatingPresetId === preset.id;
+              const busy = openingPresetId === preset.id;
               return (
                 <button
                   key={preset.id}
                   type="button"
-                  disabled={Boolean(creatingPresetId)}
+                  disabled={Boolean(openingPresetId)}
                   onClick={async () => {
-                    setCreatingPresetId(preset.id);
+                    setOpeningPresetId(preset.id);
                     try {
-                      await onQuickOpenUrl(preset.url, preset.name, preset.description, preset.category);
+                      await onQuickOpenUrl(
+                        preset.url,
+                        preset.name,
+                        preset.description,
+                        preset.category
+                      );
                     } finally {
-                      setCreatingPresetId(null);
+                      setOpeningPresetId(null);
                     }
                   }}
                   className="text-left rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/45 p-4 flex flex-col gap-2 transition-colors disabled:opacity-60"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <WebFavicon url={preset.url} size="sm" />
-                      <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                        {preset.name}
-                      </span>
+                    <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                      {preset.name}
                     </span>
-                    <Plus className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+                    {busy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)] shrink-0" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0" />
+                    )}
                   </div>
                   <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2">
                     {preset.description}
                   </p>
-                  <span className="text-[11px] text-[var(--text-muted)] mt-auto pt-1">
-                    {busy ? 'Opening...' : `${getWebCategoryLabel(preset.category)} · ${getWebHostLabel(preset.url)}`}
+                  <span className="text-[11px] text-[var(--text-muted)] font-mono mt-auto pt-1 truncate">
+                    {getWebCategoryLabel(preset.category)} · {getWebHostLabel(preset.url)}
                   </span>
                 </button>
               );

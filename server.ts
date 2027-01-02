@@ -1154,44 +1154,46 @@ async function startServer() {
     }
   });
 
-  function checkIframeBlocked(headers: Headers): { embeddable: boolean; blockReason?: string } {
-    const xfo = (headers.get('x-frame-options') || '').trim().toLowerCase();
-    if (xfo) {
-      if (xfo.includes('deny') || xfo.includes('sameorigin')) {
-        return {
-          embeddable: false,
-          blockReason: `This site sets X-Frame-Options: ${headers.get('x-frame-options')}.`,
-        };
-      }
-    }
-    const csp = headers.get('content-security-policy') || '';
-    if (csp) {
-      const match = csp.match(/frame-ancestors\s+([^;]+)/i);
-      if (match) {
-        const directive = match[1].trim().toLowerCase();
-        if (directive === "'none'" || (!directive.includes('*') && !directive.includes('https:'))) {
-          return {
-            embeddable: false,
-            blockReason: 'This site restricts embedding via Content-Security-Policy.',
-          };
-        }
-      }
-    }
-    return { embeddable: true };
-  }
-
   function decodeHtmlEntities(input: string): string {
     return input
+      .replace(/&nbsp;/gi, ' ')
       .replace(/&amp;/gi, '&')
       .replace(/&lt;/gi, '<')
       .replace(/&gt;/gi, '>')
       .replace(/&quot;/gi, '"')
       .replace(/&#39;|&apos;/gi, "'")
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&#(\d+);/g, (_m, n) => {
-        const code = Number(n);
-        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+      .replace(/&#(\d+);/g, (_, code) => {
+        const n = Number(code);
+        return Number.isFinite(n) && n > 0 && n < 1114111 ? String.fromCodePoint(n) : '';
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+        const n = parseInt(hex, 16);
+        return Number.isFinite(n) && n > 0 && n < 1114111 ? String.fromCodePoint(n) : '';
       });
+  }
+
+  function checkIframeBlocked(headers: Headers): { embeddable: boolean; blockReason?: string } {
+    const xfo = (headers.get('x-frame-options') || '').trim().toLowerCase();
+    if (xfo.includes('deny') || xfo.includes('sameorigin')) {
+      return {
+        embeddable: false,
+        blockReason: `Site sets X-Frame-Options: ${headers.get('x-frame-options')}`,
+      };
+    }
+    const csp = (headers.get('content-security-policy') || '').toLowerCase();
+    if (csp) {
+      const faMatch = csp.match(/frame-ancestors\s+([^;]+)/i);
+      if (faMatch && faMatch[1]) {
+        const value = faMatch[1].trim();
+        if (value !== '*' && !value.includes('https:') && !value.includes('http:')) {
+          return {
+            embeddable: false,
+            blockReason: 'Site restricts embedding via Content-Security-Policy frame-ancestors.',
+          };
+        }
+      }
+    }
+    return { embeddable: true };
   }
 
   app.post('/api/web/preview', async (req, res) => {
@@ -1202,121 +1204,144 @@ async function startServer() {
       return;
     }
 
+    const fallbackHost = safeUrl.hostname.replace(/^www\./i, '') || safeUrl.hostname;
+    const fallbackFavicon = `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(safeUrl.hostname)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
+
     try {
       const response = await fetch(safeUrl.toString(), {
         signal: controller.signal,
         redirect: 'follow',
         headers: {
-          'User-Agent': 'GvoneWebPreview/1.0 (+https://gvone.local)',
+          'User-Agent': 'Mozilla/5.0 (compatible; GVONEWebPreview/1.0)',
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
         },
       });
-      const finalUrlObj = isSafeExternalUrl(response.url || safeUrl.toString());
-      if (!finalUrlObj) {
-        res.status(400).json({ error: 'Website redirected to an unsupported address.' });
+      const finalParsed = isSafeExternalUrl(response.url) || safeUrl;
+      const finalUrl = finalParsed.toString();
+      const embedCheck = checkIframeBlocked(response.headers);
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const finalHost = finalParsed.hostname.replace(/^www\./i, '') || fallbackHost;
+      const finalFavicon = `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(finalParsed.hostname)}`;
+
+      if (!contentType.includes('text/html') && !contentType.includes('application/xhtml') && !contentType.includes('text/plain')) {
+        res.json({
+          ok: response.ok,
+          url: finalUrl,
+          title: finalHost,
+          description: '',
+          faviconUrl: finalFavicon,
+          embeddable: embedCheck.embeddable,
+          blockReason: embedCheck.blockReason,
+        });
         return;
       }
 
-      const frameCheck = checkIframeBlocked(response.headers);
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      let title = finalUrlObj.hostname.replace(/^www\./i, '');
-      let description = '';
-      let faviconUrl: string | undefined;
-      let readerText = '';
-      const links: Array<{ label: string; url: string }> = [];
+      const rawBody = (await response.text()).slice(0, 700 * 1024);
 
-      if (response.ok && contentType.includes('text/html')) {
-        const html = (await response.text()).slice(0, 600 * 1024);
+      if (contentType.includes('text/plain')) {
+        res.json({
+          ok: response.ok,
+          url: finalUrl,
+          title: finalHost,
+          description: rawBody.trim().slice(0, 200),
+          faviconUrl: finalFavicon,
+          embeddable: embedCheck.embeddable,
+          blockReason: embedCheck.blockReason,
+          readerText: rawBody.trim().slice(0, 12000),
+        });
+        return;
+      }
 
-        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-        if (titleMatch?.[1]) {
-          const t = decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-          if (t) title = t.slice(0, 100);
-        }
+      const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const ogTitleMatch =
+        rawBody.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+        rawBody.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
+      const descMatch =
+        rawBody.match(/<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]+content=["']([^"']+)["']/i) ||
+        rawBody.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["'](?:description|og:description)["']/i);
+      const iconMatch =
+        rawBody.match(/<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']/i) ||
+        rawBody.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']/i);
 
-        const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)
-          || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
-        if (ogTitle?.[1] && (!titleMatch || title.length < 3)) {
-          title = decodeHtmlEntities(ogTitle[1]).trim().slice(0, 100);
-        }
-
-        const descMatch = html.match(/<meta[^>]+(?:name=["']description["']|property=["']og:description["'])[^>]+content=["']([^"']+)["']/i)
-          || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:name=["']description["']|property=["']og:description["'])/i);
-        if (descMatch?.[1]) {
-          description = decodeHtmlEntities(descMatch[1]).replace(/\s+/g, ' ').trim().slice(0, 260);
-        }
-
-        const iconMatch = html.match(/<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["']([^"']+)["']/i)
-          || html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["'][^"']*icon[^"']*["']/i);
-        if (iconMatch?.[1]) {
-          try {
-            const absIcon = new URL(iconMatch[1], finalUrlObj.toString());
-            if (isSafeExternalUrl(absIcon.toString())) {
-              faviconUrl = absIcon.toString().slice(0, 260);
-            }
-          } catch {
-            // ignore
+      let faviconUrl = finalFavicon;
+      if (iconMatch?.[1]) {
+        try {
+          const resolvedIcon = new URL(decodeHtmlEntities(iconMatch[1].trim()), finalUrl);
+          if (isSafeExternalUrl(resolvedIcon.toString())) {
+            faviconUrl = resolvedIcon.toString();
           }
-        }
-
-        const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-        const bodyHtml = bodyMatch ? bodyMatch[1] : html;
-        const cleanedHtml = bodyHtml
-          .replace(/<(script|style|noscript|svg|template|iframe|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
-
-        const blocks = cleanedHtml.match(/<(h1|h2|h3|p|li|blockquote)[^>]*>[\s\S]*?<\/\1>/gi) || [];
-        const lines: string[] = [];
-        const seenLines = new Set<string>();
-        for (const blk of blocks) {
-          const text = decodeHtmlEntities(blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-          if (text.length < 18 || text.length > 600) continue;
-          const key = text.toLowerCase().slice(0, 60);
-          if (seenLines.has(key)) continue;
-          seenLines.add(key);
-          lines.push(text);
-          if (lines.length >= 24) break;
-        }
-        readerText = lines.join('\n\n').slice(0, 6000);
-
-        const anchorRe = /<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-        const seenUrls = new Set<string>();
-        let m: RegExpExecArray | null;
-        while ((m = anchorRe.exec(cleanedHtml)) !== null && links.length < 12) {
-          const rawHref = m[1].trim();
-          if (/^(javascript|mailto|tel|data):/i.test(rawHref)) continue;
-          const label = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-          if (label.length < 3 || label.length > 72) continue;
-          try {
-            const abs = new URL(rawHref, finalUrlObj.toString()).toString();
-            if (!isSafeExternalUrl(abs) || seenUrls.has(abs)) continue;
-            seenUrls.add(abs);
-            links.push({ label, url: abs });
-          } catch {
-            // ignore
-          }
+        } catch {
+          // Keep fallback favicon
         }
       }
 
+      const title = decodeHtmlEntities((ogTitleMatch?.[1] || titleMatch?.[1] || finalHost).replace(/\s+/g, ' ').trim()).slice(0, 120) || finalHost;
+      const description = decodeHtmlEntities((descMatch?.[1] || '').replace(/\s+/g, ' ').trim()).slice(0, 280);
+
+      // Extract safe links (max 12 unique)
+      const seenLinks = new Set<string>([finalUrl]);
+      const links: Array<{ label: string; url: string }> = [];
+      const linkRegex = /<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let linkMatch: RegExpExecArray | null;
+      while ((linkMatch = linkRegex.exec(rawBody)) !== null && links.length < 12) {
+        const hrefRaw = decodeHtmlEntities(linkMatch[1].trim());
+        const label = decodeHtmlEntities(linkMatch[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 80);
+        if (!hrefRaw || label.length < 4) continue;
+        try {
+          const abs = new URL(hrefRaw, finalUrl);
+          const safeAbs = isSafeExternalUrl(abs.toString());
+          if (!safeAbs) continue;
+          const normalized = safeAbs.toString();
+          if (seenLinks.has(normalized)) continue;
+          seenLinks.add(normalized);
+          links.push({ label, url: normalized });
+        } catch {
+          continue;
+        }
+      }
+
+      // Extract clean reader text from main/article/body
+      const cleanedHtml = rawBody
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<(?:nav|header|footer|aside)[\s\S]*?<\/(?:nav|header|footer|aside)>/gi, ' ');
+      const bodyScope =
+        cleanedHtml.match(/<(?:article|main)[^>]*>([\s\S]*?)<\/(?:article|main)>/i)?.[1] ||
+        cleanedHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ||
+        cleanedHtml;
+      const readerParagraphs: string[] = [];
+      const paraRegex = /<(?:p|h1|h2|h3|li)[^>]*>([\s\S]*?)<\/(?:p|h1|h2|h3|li)>/gi;
+      let pMatch: RegExpExecArray | null;
+      let totalChars = 0;
+      while ((pMatch = paraRegex.exec(bodyScope)) !== null && totalChars < 12000) {
+        const text = decodeHtmlEntities(pMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+        if (text.length < 24) continue;
+        readerParagraphs.push(text);
+        totalChars += text.length;
+      }
+
       res.json({
-        ok: true,
-        url: finalUrlObj.toString(),
+        ok: response.ok,
+        url: finalUrl,
         title,
         description,
         faviconUrl,
-        embeddable: frameCheck.embeddable,
-        blockReason: frameCheck.blockReason,
-        readerText: readerText || undefined,
+        embeddable: embedCheck.embeddable,
+        blockReason: embedCheck.blockReason,
+        readerText: readerParagraphs.join('\n\n') || undefined,
         links: links.length > 0 ? links : undefined,
-        contentType: contentType || undefined,
       });
     } catch {
       res.json({
-        ok: true,
+        ok: false,
         url: safeUrl.toString(),
-        title: safeUrl.hostname.replace(/^www\./i, ''),
+        title: fallbackHost,
         description: '',
+        faviconUrl: fallbackFavicon,
         embeddable: true,
       });
     } finally {
@@ -3118,26 +3143,21 @@ async function startServer() {
       if (msg.type === 'conversation:web') {
         const title = sanitizeText(payload.title, 100) || 'Website';
         const configJson = sanitizeText(payload.configJson, 2000);
+        let hostLabel = 'Website opened';
+        try {
+          const parsed = JSON.parse(configJson) as { url?: string };
+          if (parsed.url) {
+            hostLabel = new URL(parsed.url).hostname.replace(/^www\./i, '') || hostLabel;
+          }
+        } catch {
+          // Keep fallback
+        }
         const participantIdsRaw: unknown[] = Array.isArray(payload.participantIds) ? payload.participantIds : [];
         const validSet = new Set<string>([currentUser.id]);
         for (const id of participantIdsRaw) {
           if (typeof id === 'string' && store.users.some((u) => u.id === id)) {
             validSet.add(id);
           }
-        }
-        let hostLabel = 'Website pinned';
-        try {
-          const parsed = JSON.parse(configJson) as { url?: string };
-          if (parsed?.url) {
-            const safe = isSafeExternalUrl(parsed.url);
-            if (!safe) {
-              reply('error', { message: 'Enter a valid http:// or https:// website URL.' });
-              return;
-            }
-            hostLabel = safe.hostname.replace(/^www\./i, '');
-          }
-        } catch {
-          // ignore
         }
         const now = new Date().toISOString();
         const conv: StoredConversation = {

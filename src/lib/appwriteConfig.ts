@@ -1,4 +1,13 @@
-import type { AppwriteConfig, BotConversationConfig, BotProvider, ChatConversation, ChatUser } from '../types/chat';
+import type {
+  AppwriteConfig,
+  BotConversationConfig,
+  BotProvider,
+  ChatConversation,
+  ChatUser,
+  WebBookmark,
+  WebCategory,
+  WebConversationConfig,
+} from '../types/chat';
 
 const STORAGE_KEY = 'relay_appwrite_config_v1';
 const THEME_KEY = 'relay_theme_v1';
@@ -275,16 +284,38 @@ export function isWebConversation(conv: Pick<ChatConversation, 'directKey'>): bo
   return key === WEB_KEY_PREFIX || key.startsWith(`${WEB_KEY_PREFIX}:`);
 }
 
-export function getWebHostLabel(url?: string): string {
-  if (!url) return 'Website';
+export function getSafeWebUrl(raw: string): string | null {
+  const cleaned = (raw || '').trim().replace(/^["'`]+|["'`]+$/g, '');
+  if (!cleaned) return null;
+  let candidate = cleaned;
+  if (!/^https?:\/\//i.test(candidate)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(candidate)) return null;
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$|\?|:|#)/i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else {
+      return null;
+    }
+  }
   try {
-    return new URL(url).hostname.replace(/^www\./i, '');
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.toString();
   } catch {
-    return url.slice(0, 32) || 'Website';
+    return null;
   }
 }
 
-export function getWebCategoryLabel(category?: string): string {
+export function getWebHostLabel(url?: string): string {
+  if (!url) return 'website';
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '') || 'website';
+  } catch {
+    return 'website';
+  }
+}
+
+export function getWebCategoryLabel(category?: WebCategory | string): string {
   switch (category) {
     case 'tools':
       return 'Tools';
@@ -301,110 +332,71 @@ export function getWebCategoryLabel(category?: string): string {
   }
 }
 
-export function getSafeWebUrl(raw: string): string | null {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return null;
-  let candidate = trimmed;
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
-    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/|$|\?|#|:)/i.test(candidate)) {
-      candidate = `https://${candidate}`;
-    } else {
-      return null;
-    }
-  }
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
+const VALID_WEB_CATEGORIES = new Set<WebCategory>([
+  'tools',
+  'docs',
+  'news',
+  'media',
+  'social',
+  'custom',
+]);
 
-export function serializeWebConfig(config: {
-  kind: 'gvone-web';
-  url: string;
-  title: string;
-  description: string;
-  category: 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
-  faviconUrl?: string;
-  bookmarks?: Array<{ id: string; label: string; url: string }>;
-  updatedAt: string;
-}): string {
-  const safeBookmarks = Array.isArray(config.bookmarks)
+export function serializeWebConfig(config: WebConversationConfig): string {
+  const bookmarks: WebBookmark[] | undefined = Array.isArray(config.bookmarks)
     ? config.bookmarks
         .slice(0, 12)
-        .map((b) => ({
-          id: String(b.id || '').slice(0, 24),
-          label: String(b.label || '').trim().slice(0, 48),
-          url: getSafeWebUrl(b.url) || '',
+        .map((bm) => ({
+          id: String(bm.id || `bm_${Date.now().toString(36)}`).slice(0, 48),
+          label: String(bm.label || 'Link').trim().slice(0, 48),
+          url: getSafeWebUrl(bm.url) || '',
         }))
-        .filter((b) => b.label && b.url)
+        .filter((bm) => bm.url && bm.label)
     : undefined;
+
   return JSON.stringify({
     kind: 'gvone-web',
     url: getSafeWebUrl(config.url) || '',
-    title: String(config.title || 'Website').trim().slice(0, 80),
+    title: String(config.title || getWebHostLabel(config.url) || 'Website').trim().slice(0, 80),
     description: String(config.description || '').trim().slice(0, 240),
-    category: config.category || 'custom',
-    faviconUrl:
-      config.faviconUrl && /^https?:\/\//i.test(config.faviconUrl)
-        ? config.faviconUrl.slice(0, 240)
-        : undefined,
-    bookmarks: safeBookmarks && safeBookmarks.length > 0 ? safeBookmarks : undefined,
+    category: VALID_WEB_CATEGORIES.has(config.category) ? config.category : 'custom',
+    faviconUrl: config.faviconUrl ? String(config.faviconUrl).trim().slice(0, 400) : undefined,
+    bookmarks: bookmarks && bookmarks.length > 0 ? bookmarks : undefined,
     updatedAt: config.updatedAt || new Date().toISOString(),
   });
 }
 
 export function getWebConfig(
   conv: Pick<ChatConversation, 'directKey' | 'description' | 'title' | 'id' | 'createdAt'>
-): {
-  kind: 'gvone-web';
-  url: string;
-  title: string;
-  description: string;
-  category: 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
-  faviconUrl?: string;
-  bookmarks?: Array<{ id: string; label: string; url: string }>;
-  updatedAt: string;
-} | null {
+): WebConversationConfig | null {
   if (!isWebConversation(conv)) return null;
   const raw = (conv.description || '').trim();
-  const validCats = new Set(['tools', 'docs', 'news', 'media', 'social', 'custom']);
   if (raw.startsWith('{')) {
     try {
       const parsed = JSON.parse(raw) as Record<string, any>;
-      const safeUrl = typeof parsed.url === 'string' ? getSafeWebUrl(parsed.url) || '' : '';
-      const bookmarks = Array.isArray(parsed.bookmarks)
-        ? parsed.bookmarks
-            .filter(
-              (b: any) =>
-                b &&
-                typeof b.label === 'string' &&
-                typeof b.url === 'string' &&
-                getSafeWebUrl(b.url)
-            )
-            .slice(0, 12)
-            .map((b: any, i: number) => ({
-              id: typeof b.id === 'string' && b.id ? b.id : `bm_${i}`,
-              label: b.label.trim().slice(0, 48),
-              url: getSafeWebUrl(b.url)!,
-            }))
-        : undefined;
+      const safeUrl = getSafeWebUrl(typeof parsed.url === 'string' ? parsed.url : '') || '';
+      const rawBookmarks = Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [];
+      const bookmarks: WebBookmark[] = rawBookmarks
+        .slice(0, 12)
+        .map((bm: any, idx: number) => ({
+          id: typeof bm?.id === 'string' && bm.id.trim() ? bm.id.trim().slice(0, 48) : `bm_${idx}`,
+          label: typeof bm?.label === 'string' ? bm.label.trim().slice(0, 48) : '',
+          url: typeof bm?.url === 'string' ? getSafeWebUrl(bm.url) || '' : '',
+        }))
+        .filter((bm) => bm.label && bm.url);
       return {
         kind: 'gvone-web',
         url: safeUrl,
         title:
           typeof parsed.title === 'string' && parsed.title.trim()
-            ? parsed.title.trim()
+            ? parsed.title.trim().slice(0, 80)
             : conv.title || getWebHostLabel(safeUrl),
-        description: typeof parsed.description === 'string' ? parsed.description.trim() : '',
-        category: validCats.has(parsed.category) ? parsed.category : 'custom',
+        description: typeof parsed.description === 'string' ? parsed.description.trim().slice(0, 240) : '',
+        category: VALID_WEB_CATEGORIES.has(parsed.category) ? parsed.category : 'custom',
         faviconUrl:
-          typeof parsed.faviconUrl === 'string' && /^https?:\/\//i.test(parsed.faviconUrl)
-            ? parsed.faviconUrl
+          typeof parsed.faviconUrl === 'string' && parsed.faviconUrl.trim()
+            ? parsed.faviconUrl.trim().slice(0, 400)
             : undefined,
-        bookmarks,
+        bookmarks: bookmarks.length > 0 ? bookmarks : undefined,
         updatedAt:
           typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
             ? parsed.updatedAt.trim()
@@ -425,57 +417,58 @@ export function getWebConfig(
   };
 }
 
-export const WEB_STARTER_PRESETS: Array<{
+export interface WebStarterPreset {
   id: string;
   name: string;
   url: string;
   description: string;
-  category: 'tools' | 'docs' | 'news' | 'media' | 'social' | 'custom';
-}> = [
+  category: WebCategory;
+}
+
+export const WEB_STARTER_PRESETS: WebStarterPreset[] = [
   {
     id: 'wikipedia',
     name: 'Wikipedia',
     url: 'https://en.m.wikipedia.org/wiki/Main_Page',
-    description: 'Open encyclopedia for quick research and shared group reading.',
+    description: 'Free encyclopedia in clean mobile view.',
     category: 'docs',
   },
   {
     id: 'openstreetmap',
     name: 'OpenStreetMap',
-    url: 'https://www.openstreetmap.org',
-    description: 'Collaborative world map for locations, routes, and planning.',
+    url: 'https://www.openstreetmap.org/export/embed.html?bbox=-122.52,37.70,-122.35,37.82&layer=mapnik',
+    description: 'Interactive world map inside GVONE.',
     category: 'tools',
   },
   {
     id: 'excalidraw',
     name: 'Excalidraw',
     url: 'https://excalidraw.com',
-    description: 'Virtual hand-drawn whiteboard for diagrams and brainstorming.',
+    description: 'Virtual hand-drawn whiteboard for sketching.',
     category: 'tools',
   },
   {
     id: 'archive',
     name: 'Internet Archive',
     url: 'https://archive.org',
-    description: 'Digital library of books, web pages, audio, and videos.',
+    description: 'Digital library of books, audio, and web pages.',
     category: 'media',
   },
   {
     id: 'duckduckgo',
     name: 'DuckDuckGo Lite',
     url: 'https://lite.duckduckgo.com/lite/',
-    description: 'Fast, minimal web search inside your workspace.',
+    description: 'Fast lightweight private web search.',
     category: 'tools',
   },
   {
     id: 'npr-text',
     name: 'NPR Text News',
     url: 'https://text.npr.org',
-    description: 'Fast, distraction-free world news and headlines.',
+    description: 'Fast, distraction-free news headlines.',
     category: 'news',
   },
 ];
-
 
 export function loadAppwriteConfig(): AppwriteConfig {
   try {

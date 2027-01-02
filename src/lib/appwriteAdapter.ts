@@ -1690,14 +1690,16 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
         throw new Error('Conversations table is required in Appwrite to sync Websites.');
       }
       const cleanTitle = title.trim() || 'Website';
-      let hostLabel = 'Website pinned';
+      const members = Array.from(new Set([currentUser.id, ...participantIds]));
+      let hostLabel = 'Website opened';
       try {
         const parsed = JSON.parse(configJson) as { url?: string };
-        if (parsed?.url) hostLabel = new URL(parsed.url).hostname.replace(/^www\./i, '');
+        if (parsed.url) {
+          hostLabel = new URL(parsed.url).hostname.replace(/^www\./i, '') || hostLabel;
+        }
       } catch {
-        // ignore
+        // Keep fallback
       }
-      const members = Array.from(new Set([currentUser.id, ...participantIds]));
       const now = new Date().toISOString();
       const rowId = ID.unique();
       let created: AnyRecord;
@@ -1720,7 +1722,7 @@ export function createAppwriteAdapter(config: AppwriteConfig): ChatAdapter {
           typingJson: '{}',
         });
       } catch (err) {
-        throw friendlyAppwriteError(err, 'Creating Website');
+        throw friendlyAppwriteError(err, 'Creating website workspace');
       }
       const mapped = mapConversation(created);
       conversationsCache.set(mapped.id, mapped);

@@ -104,11 +104,11 @@ export function NewChatModal({
   const [rssUrl, setRssUrl] = useState('');
   const [rssTitle, setRssTitle] = useState('');
 
-  // Web Creator state
+  // Website state
   const [webUrl, setWebUrl] = useState('');
   const [webTitle, setWebTitle] = useState('');
   const [webDesc, setWebDesc] = useState('');
-  const [webCategory, setWebCategory] = useState<WebCategory>('tools');
+  const [webCategory, setWebCategory] = useState<WebCategory>('custom');
 
   // Space Creator state
   const [spaceMode, setSpaceMode] = useState<'ai' | 'template'>('ai');
@@ -144,23 +144,19 @@ export function NewChatModal({
   const [error, setError] = useState<string | null>(null);
   const [rssFetchFailedUrl, setRssFetchFailedUrl] = useState<string | null>(null);
   const [botKeyFocused, setBotKeyFocused] = useState(false);
-  const [spaceKeyFocused, setSpaceKeyFocused] = useState(false);
   const pointerDownOnBackdropRef = useRef(false);
   const rssInputRef = useRef<HTMLInputElement>(null);
   const webInputRef = useRef<HTMLInputElement>(null);
   const mcpInputRef = useRef<HTMLInputElement>(null);
   const botKeyInputRef = useRef<HTMLInputElement>(null);
-  const spaceKeyInputRef = useRef<HTMLInputElement>(null);
   const rssUrlRef = useRef(rssUrl);
   const webUrlRef = useRef(webUrl);
   const botEndpointRef = useRef(botEndpoint);
   const botApiKeyRef = useRef(botApiKey);
-  const spaceApiKeyRef = useRef(spaceApiKey);
   rssUrlRef.current = rssUrl;
   webUrlRef.current = webUrl;
   botEndpointRef.current = botEndpoint;
   botApiKeyRef.current = botApiKey;
-  spaceApiKeyRef.current = spaceApiKey;
 
   const setRssValue = (next: string) => {
     rssUrlRef.current = next;
@@ -194,18 +190,10 @@ export function NewChatModal({
     }
   };
 
-  const setSpaceKeyValue = (next: string) => {
-    spaceApiKeyRef.current = next;
-    setSpaceApiKey(next);
-    if (spaceKeyInputRef.current && spaceKeyInputRef.current.value !== next) {
-      spaceKeyInputRef.current.value = next;
-    }
-  };
-
   // Native DOM listeners + lightweight 150ms watcher bypass React's valueTracker so
   // Android keyboard clipboard-strip pastes (Gboard / Samsung Keyboard) always update state.
   useEffect(() => {
-    if (!open || (tab !== 'rss' && tab !== 'bot' && tab !== 'web' && tab !== 'space')) return;
+    if (!open || (tab !== 'rss' && tab !== 'bot' && tab !== 'web')) return;
 
     const cleanups: (() => void)[] = [];
     const bindInput = (
@@ -265,11 +253,6 @@ export function NewChatModal({
         setBotApiKey(live);
         setError(null);
       });
-    } else if (tab === 'space' && spaceMode === 'ai') {
-      bindInput(spaceKeyInputRef.current, spaceApiKeyRef, (live) => {
-        setSpaceApiKey(live);
-        setError(null);
-      });
     }
 
     const pollId = window.setInterval(() => {
@@ -301,24 +284,13 @@ export function NewChatModal({
           setError(null);
         }
       }
-      if (
-        tab === 'space' &&
-        spaceMode === 'ai' &&
-        spaceKeyInputRef.current &&
-        spaceKeyInputRef.current.value !== spaceApiKeyRef.current
-      ) {
-        const live = spaceKeyInputRef.current.value;
-        spaceApiKeyRef.current = live;
-        setSpaceApiKey(live);
-        setError(null);
-      }
     }, 150);
 
     return () => {
       cleanups.forEach((fn) => fn());
       window.clearInterval(pollId);
     };
-  }, [open, tab, botProvider, spaceMode]);
+  }, [open, tab, botProvider]);
 
   useEffect(() => {
     if (open && initialTab) {
@@ -326,7 +298,7 @@ export function NewChatModal({
       setError(null);
     }
     if (open) {
-      setSpaceKeyValue(loadSpaceAiKey());
+      setSpaceApiKey(loadSpaceAiKey());
     }
   }, [open, initialTab]);
 
@@ -627,9 +599,7 @@ export function NewChatModal({
       setError('Describe the mini-app you want GVONE AI to build.');
       return;
     }
-    const liveKey = spaceKeyInputRef.current?.value ?? spaceApiKey;
-    const cleanedKey = cleanApiKey(liveKey);
-    if (cleanedKey !== spaceApiKey) setSpaceKeyValue(cleanedKey);
+    const cleanedKey = cleanApiKey(spaceApiKey);
     const trimmedEndpoint = normalizeFeedUrl(spaceEndpoint);
     if (spaceProvider === 'openai' && trimmedEndpoint && !/^https?:\/\/.+/i.test(trimmedEndpoint)) {
       setError('Custom base URL must start with http:// or https://.');
@@ -669,11 +639,10 @@ export function NewChatModal({
     e?.preventDefault();
     if (!onCreateWeb) return;
     setError(null);
-    const rawUrl = (webInputRef.current?.value || webUrl).trim();
-    const safeUrl = getSafeWebUrl(rawUrl);
+    const raw = (webInputRef.current?.value || webUrlRef.current || webUrl).trim();
+    const safeUrl = getSafeWebUrl(raw);
     if (!safeUrl) {
-      setError('Enter or paste a valid website URL (for example wikipedia.org or https://example.com).');
-      webInputRef.current?.focus();
+      setError('Enter a valid website link (for example https://wikipedia.org).');
       return;
     }
     setSubmitting(true);
@@ -688,11 +657,11 @@ export function NewChatModal({
       setWebValue('');
       setWebTitle('');
       setWebDesc('');
-      setWebCategory('tools');
+      setWebCategory('custom');
       setSelectedIds([]);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create website.');
+      setError(err instanceof Error ? err.message : 'Could not open website.');
     } finally {
       setSubmitting(false);
     }
@@ -1350,66 +1319,32 @@ export function NewChatModal({
                 )}
 
                 <div className="space-y-1.5">
-                  <div
-                    className={`flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] border px-2 py-1 transition-all ${
-                      spaceApiKey.trim()
-                        ? 'border-[#10B981]/60 ring-2 ring-[#10B981]/15'
-                        : 'border-[var(--border-subtle)] focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/15'
-                    }`}
-                  >
+                  <div className="flex items-center gap-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-2 py-1 focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-primary)]/15">
                     <input
-                      ref={spaceKeyInputRef}
-                      type="text"
-                      enterKeyHint="go"
-                      defaultValue={spaceApiKey}
-                      onFocus={() => setSpaceKeyFocused(true)}
-                      onBlur={() => setSpaceKeyFocused(false)}
+                      type={showSpaceKey ? 'text' : 'password'}
+                      value={spaceApiKey}
+                      onChange={(e) => setSpaceApiKey(e.target.value)}
                       autoComplete="off"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
                       placeholder={
                         spaceProvider === 'gemini'
                           ? 'Optional Gemini API key (uses server key if configured)'
                           : 'OpenAI / Omniroute API key (sk-...)'
                       }
-                      className={`flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono ${
-                        !showSpaceKey && spaceApiKey.trim() && !spaceKeyFocused ? 'mask-secret' : ''
-                      }`}
+                      className="flex-1 min-w-0 bg-transparent px-1 py-1 text-xs text-[var(--text-primary)] outline-none font-mono"
                     />
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void readClipboardInto(
-                            (text) => {
-                              setSpaceKeyValue(cleanApiKey(text));
-                            },
-                            spaceKeyInputRef
-                          );
-                        }}
-                        className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 active:scale-95 transition-all"
-                        aria-label="Paste API key"
-                      >
-                        <ClipboardPaste className="h-3 w-3" />
-                        <span>Paste</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowSpaceKey((v) => !v)}
-                        aria-label={showSpaceKey ? 'Hide key' : 'Show key'}
-                        className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
-                      >
-                        {showSpaceKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSpaceKey((v) => !v)}
+                      aria-label={showSpaceKey ? 'Hide key' : 'Show key'}
+                      className="h-7 w-7 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      {showSpaceKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
                   </div>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                     <span className="inline-flex items-center gap-1">
                       <ShieldCheck className="h-3.5 w-3.5 text-[#059669] dark:text-[#10B981] shrink-0" />
-                      {spaceApiKey.trim()
-                        ? `Key ready (••••${spaceApiKey.trim().slice(-4)})`
-                        : 'Device-only key, never stored in Appwrite or generated apps'}
+                      Device-only key, never stored in Appwrite or generated apps
                     </span>
                     <label className="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
                       <input
@@ -1461,7 +1396,7 @@ export function NewChatModal({
         {tab === 'web' && onCreateWeb && (
           <form
             id="new-chat-web-form"
-            onSubmit={handleWebSubmit}
+            onSubmit={(e) => void handleWebSubmit(e)}
             noValidate
             className="p-4 sm:p-5 border-b border-[var(--border-subtle)] dark:border-white/[0.08] space-y-3 shrink-0"
           >
@@ -1491,15 +1426,12 @@ export function NewChatModal({
                 <button
                   type="button"
                   onClick={() => {
-                    void readClipboardText().then((text) => {
-                      if (text && text.trim()) {
+                    void readClipboardInto(
+                      (text) => {
                         setWebValue(text.trim());
-                        setError(null);
-                      } else {
-                        webInputRef.current?.focus();
-                        setError(text === '' ? 'Clipboard is empty.' : 'Long-press the URL field and tap Paste.');
-                      }
-                    });
+                      },
+                      webInputRef
+                    );
                   }}
                   className="h-7 px-2 rounded-md bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.12] dark:hover:bg-white/[0.16] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0 active:scale-95 transition-all"
                   aria-label="Paste website URL"
@@ -1510,7 +1442,7 @@ export function NewChatModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px] gap-2">
               <input
                 type="text"
                 value={webTitle}
@@ -1521,14 +1453,14 @@ export function NewChatModal({
               <select
                 value={webCategory}
                 onChange={(e) => setWebCategory(e.target.value as WebCategory)}
-                className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none"
+                className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none"
               >
+                <option value="custom">Website</option>
                 <option value="tools">Tools</option>
                 <option value="docs">Docs</option>
                 <option value="news">News</option>
                 <option value="media">Media</option>
                 <option value="social">Social</option>
-                <option value="custom">Custom</option>
               </select>
             </div>
 
@@ -1536,12 +1468,12 @@ export function NewChatModal({
               type="text"
               value={webDesc}
               onChange={(e) => setWebDesc(e.target.value)}
-              placeholder="Optional description or group note"
+              placeholder="Optional note or description"
               className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
             />
 
             <div className="flex flex-wrap gap-1.5">
-              {WEB_STARTER_PRESETS.slice(0, 4).map((preset) => (
+              {WEB_STARTER_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
@@ -1805,7 +1737,7 @@ export function NewChatModal({
               ) : (
                 <Globe className="h-3.5 w-3.5" />
               )}
-              <span>{submitting ? 'Opening...' : 'Open & Create'}</span>
+              <span>{submitting ? 'Opening...' : 'Open Website'}</span>
             </button>
           </div>
         )}

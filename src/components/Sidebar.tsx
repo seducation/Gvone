@@ -605,7 +605,7 @@ export function Sidebar({
               {filter === 'spaces'
                 ? 'No Spaces yet'
                 : filter === 'web'
-                  ? 'No Websites yet'
+                  ? 'No websites yet'
                   : filter === 'all' && !search
                     ? 'No conversations yet'
                     : 'No chats match this view'}
@@ -693,7 +693,16 @@ export function Sidebar({
                     />
                   )}
 
-                  {isSpaceConversation(conv) ? (
+                  {isWebConversation(conv) ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectConversation(conv.id)}
+                      aria-label={`Open website ${display.title}`}
+                      className="relative z-10 h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
+                    >
+                      <Globe className="h-[16px] w-[16px]" strokeWidth={1.85} />
+                    </button>
+                  ) : isSpaceConversation(conv) ? (
                     <button
                       type="button"
                       onClick={() => onSelectConversation(conv.id)}
@@ -701,15 +710,6 @@ export function Sidebar({
                       className="relative z-10 h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
                     >
                       <Layers className="h-[16px] w-[16px]" strokeWidth={1.85} />
-                    </button>
-                  ) : isWebConversation(conv) ? (
-                    <button
-                      type="button"
-                      onClick={() => onSelectConversation(conv.id)}
-                      aria-label={`Open Website ${display.title}`}
-                      className="relative z-10 h-9 w-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)] border border-[var(--accent-primary)]/25 flex items-center justify-center shrink-0 hover:opacity-90 transition-colors active:scale-95"
-                    >
-                      <Globe className="h-[16px] w-[16px]" strokeWidth={1.85} />
                     </button>
                   ) : isBotConversation(conv) ? (
                     <button
@@ -855,19 +855,19 @@ export function Sidebar({
                               )
                             )}
                             <span className="text-[12.5px] text-[var(--text-secondary)] truncate">
-                              {isSpaceConversation(conv)
+                              {isWebConversation(conv)
                                 ? (() => {
-                                    const sc = getSpaceConfig(conv);
-                                    return sc
-                                      ? `Space · v${sc.version}`
-                                      : conv.lastMessageText || 'GVONE Space';
+                                    const wc = getWebConfig(conv);
+                                    return wc?.url
+                                      ? `Web · ${getWebHostLabel(wc.url)}`
+                                      : conv.lastMessageText || 'Website';
                                   })()
-                                : isWebConversation(conv)
+                                : isSpaceConversation(conv)
                                   ? (() => {
-                                      const wc = getWebConfig(conv);
-                                      return wc?.url
-                                        ? `Web · ${getWebHostLabel(wc.url)}`
-                                        : conv.lastMessageText || 'Website';
+                                      const sc = getSpaceConfig(conv);
+                                      return sc
+                                        ? `Space · v${sc.version}`
+                                        : conv.lastMessageText || 'GVONE Space';
                                     })()
                                   : conv.lastMessageText || 'No messages yet'}
                             </span>
